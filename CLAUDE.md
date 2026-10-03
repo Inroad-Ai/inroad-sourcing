@@ -53,6 +53,20 @@ Same layer split as `inroad-api`:
   `core/` reads `os.environ` directly.
 - `utils/` — small, pure, dependency-free helpers (domain normalization).
   Nothing here touches Postgres, Redis, or HTTP.
+- `domain/` — pure domain types (dataclasses, enums, policy objects) with
+  no SQLAlchemy, no httpx, no Pydantic. `app/domain/website_discovery.py`'s
+  `WebsiteDiscoveryResult` is the first example - it has to stay
+  serializable and reusable (e.g. by a future crawler) without dragging in
+  persistence or transport concerns.
+- `net/` — the network boundary. `SafeFetcher` is the only thing allowed
+  to call `httpx` for discovery traffic; `ssrf.py`/`backend.py` are the
+  only place a raw socket gets opened. Nothing outside `net/` should need
+  to import `httpx` or `httpcore` directly.
+- `discovery/` — parsing and policy components (URL normalization, scope
+  policy, HTML/robots/sitemap parsing, classification, prioritization,
+  selection), each one a single responsibility and independently unit
+  testable. These components don't call the network themselves - they're
+  called by a `services/` orchestrator that owns the `SafeFetcher`.
 
 A `pipelines/` layer (LangGraph or similar) gets added only once a feature
 actually needs graph orchestration, not ahead of it.
@@ -87,11 +101,54 @@ status API. See README for the API contract and example requests.
   public-facing through the status API. Never put a raw exception string,
   stack trace, or anything internal there - log full detail with
   `logger.exception`, persist a short, generic, pre-defined message.
-- **No research yet:** `app/jobs/research_company.py`'s placeholder does
-  nothing but prove the lifecycle executes. A completed run means the
-  placeholder ran successfully, not that any company data was fetched.
-  Don't let a future PR quietly redefine "completed" without updating this
-  file and the README.
+- **PR #3 replaced the placeholder** with real website discovery (see
+  the next section). A completed run now means discovery finished, not
+  that a full company dossier exists. Don't let a future PR quietly
+  redefine "completed" again without updating this file and the README.
+
+## Website discovery (PR #3)
+
+The first real research step: given a run's `domain`, discover and
+prioritize useful first-party company URLs from the homepage's own links,
+`robots.txt`, and sitemaps. No recursive crawling, no ATS calls, no LLM,
+no browser automation - see README's "Website discovery" section for the
+full behavioral contract (sources, security model, limits/partial
+results, scope policy, classification/priority).
+
+- **Layering is load-bearing, don't collapse it:**
+  `app/jobs/research_company.py` (thin, claims the run and delegates) ->
+  `app/services/company_research.py` (orchestration seam for future
+  research steps) -> `app/services/website_discovery.py` (the actual
+  pipeline) -> `app/discovery/*` (parsing/policy components, each one
+  responsibility) -> `app/net/fetcher.py`'s `SafeFetcher` (the only module
+  that calls `httpx` for discovery traffic). Don't add discovery logic
+  directly to the arq job, and don't call `httpx` from anywhere except
+  `SafeFetcher` - that's what keeps SSRF protection, timeouts, and the
+  request budget impossible to accidentally bypass.
+- **SSRF protection is centralized and not optional:**
+  `app/net/backend.py`'s `SSRFSafeNetworkBackend` resolves and validates
+  every hostname before connecting (`app/net/ssrf.py`), including on
+  every redirect hop - never add a second HTTP client or transport that
+  bypasses it. Don't weaken TLS verification to work around a certificate
+  issue; fix the actual cause.
+- **The request/time budget is one object, not scattered counters:**
+  `app/domain/budget.py`'s `DiscoveryBudget` is threaded through every
+  component that makes a request or examines a URL. A new discovery
+  source must consume this budget, not add its own ad-hoc limit.
+- **Persistence:** `sourcing.research_runs.discovery_result` (a nullable
+  JSONB column, migration `67e0baeb7a23`) holds the serialized
+  `WebsiteDiscoveryResult`, versioned via a `schema_version` field
+  (`app/db/discovery_result.py` owns the `to_dict`/`from_dict` boundary -
+  the domain dataclasses in `app/domain/website_discovery.py` never touch
+  JSON directly). No separate discovery-results table exists yet; don't
+  add one speculatively ahead of a PR that actually needs it (e.g.
+  storing multiple snapshots over time).
+- **Scope policy:** only `SiteScope.ROOT_SITE` candidates are ever
+  fetched. `SAME_ORGANIZATION_SUBDOMAIN` and `EXTERNAL` candidates are
+  recorded (useful for a future ATS-detection PR) but must never be
+  fetched from this service in this PR - don't "helpfully" start crawling
+  a discovered `careers.company.com` link without a deliberate decision
+  to extend scope.
 
 ## Security boundary
 
@@ -151,13 +208,17 @@ template with placeholder values.
 
 ## What not to build without being asked
 
-Crawling, scraping, sitemap/robots.txt handling, ATS integrations, people
-discovery, contact enrichment, LLM calls, company intelligence, or
-matching/ranking are all explicitly out of scope until a task asks for them
-by name. This repo's early PRs are foundation work: config, database, redis,
-health checks, logging, Docker, CI, then the execution-plumbing contract
-(company research job lifecycle). Don't get ahead of the task - a PR that
-proves the lifecycle is not the PR that implements the crawler.
+As of PR #3, single-page website discovery (homepage links, `robots.txt`,
+sitemaps, classification, prioritization) exists - but **recursive/
+controlled crawling** (following discovered links to fetch more pages),
+**ATS integrations** (calling Greenhouse/Lever/Ashby, even for a link this
+service already discovered), **people/contact discovery**, **contact
+enrichment** (Apollo/Hunter), **LLM calls of any kind**, **browser
+automation** (Playwright/Selenium), **Olostep or any other fetch
+fallback**, **company intelligence/fact extraction**, and
+**matching/ranking** are all still explicitly out of scope until a task
+asks for them by name. Don't get ahead of the task - a PR that discovers
+URLs is not the PR that crawls them or extracts facts from them.
 
 ## Ambiguity
 

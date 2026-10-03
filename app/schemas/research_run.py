@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.website_discovery import WebsiteDiscoveryResultSchema
+
 
 class ResearchRunStatus(StrEnum):
     pending = "pending"
@@ -39,3 +41,4 @@ class CompanyResearchResult(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: ResearchRunError | None = None
+    discovery: WebsiteDiscoveryResultSchema | None = None
