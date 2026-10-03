@@ -1,0 +1,30 @@
+# Local dependencies only: Postgres and Redis, shared with inroad-api's own
+# compose file in spirit (same images, same credentials) but run under this
+# repo's own container/volume names so the two can run side by side without
+# port or name collisions.
+services:
+  postgres:
+    image: postgres:15
+    container_name: inroad-sourcing-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: inroad
+      POSTGRES_PASSWORD: inroad
+      POSTGRES_DB: inroad
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    container_name: inroad-sourcing-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+volumes:
+  postgres_data:
+  redis_data:
