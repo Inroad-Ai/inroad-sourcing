@@ -2,16 +2,28 @@
 no-op, success path, and failure path. The job opens its own session via
 async_session_factory, so tests monkeypatch that to hand back the test's
 own db_session instead of a real connection - same pattern as
-inroad-api's match_companies job tests."""
+inroad-api's match_companies job tests.
+
+CompanyResearchService itself is monkeypatched here - this file tests the
+job's claim/complete/fail lifecycle, not website discovery behavior, which
+has its own test suite (tests/test_website_discovery_service.py etc)."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
 
 from app.db import research_run as research_run_db
+from app.domain.website_discovery import (
+    DiscoveryFailureReason,
+    DiscoveryFatalError,
+    DiscoveryStats,
+    WebsiteDiscoveryResult,
+)
 from app.jobs import research_company as research_company_module
+from app.services.company_research import CompanyResearchService
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,11 +36,27 @@ def _patch_session_factory(monkeypatch, db_session) -> None:
     monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
 
 
+def _fake_discovery_result(domain: str) -> WebsiteDiscoveryResult:
+    return WebsiteDiscoveryResult(
+        domain=domain,
+        root_url=f"https://{domain}",
+        pages=[],
+        discovered_at=datetime.now(UTC),
+        stats=DiscoveryStats(),
+        warnings=[],
+    )
+
+
 async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     run, _ = await research_run_db.create_or_get_existing(
         db_session, request_id="job-success", domain="stripe.com"
     )
+
+    async def fake_run(self, domain: str) -> WebsiteDiscoveryResult:
+        return _fake_discovery_result(domain)
+
+    monkeypatch.setattr(CompanyResearchService, "run", fake_run)
 
     await research_company_module.research_company({}, str(run.id))
 
@@ -37,6 +65,8 @@ async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     assert fetched.started_at is not None
     assert fetched.completed_at is not None
     assert fetched.error_code is None
+    assert fetched.discovery_result is not None
+    assert fetched.discovery_result["domain"] == "stripe.com"
 
 
 async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
@@ -51,11 +81,12 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 
     called = False
 
-    async def unreachable():
+    async def unreachable(self, domain: str) -> WebsiteDiscoveryResult:
         nonlocal called
         called = True
+        return _fake_discovery_result(domain)
 
-    monkeypatch.setattr(research_company_module, "_do_placeholder_work", unreachable)
+    monkeypatch.setattr(CompanyResearchService, "run", unreachable)
 
     await research_company_module.research_company({}, str(run.id))
 
@@ -85,10 +116,10 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
         db_session, request_id="job-failure", domain="stripe.com"
     )
 
-    async def boom():
+    async def boom(self, domain: str) -> WebsiteDiscoveryResult:
         raise ValueError("secret internal detail that must not leak")
 
-    monkeypatch.setattr(research_company_module, "_do_placeholder_work", boom)
+    monkeypatch.setattr(CompanyResearchService, "run", boom)
 
     with pytest.raises(ValueError):
         await research_company_module.research_company({}, str(run.id))
@@ -101,3 +132,23 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
     # exception text - that's an internal detail, logged but not persisted
     # to a field the status API exposes.
     assert "secret internal detail" not in (fetched.error_message or "")
+
+
+async def test_job_marks_run_failed_on_discovery_fatal_error(db_session, monkeypatch):
+    _patch_session_factory(monkeypatch, db_session)
+    run, _ = await research_run_db.create_or_get_existing(
+        db_session, request_id="job-discovery-fatal", domain="unreachable.example"
+    )
+
+    async def fatal(self, domain: str) -> WebsiteDiscoveryResult:
+        raise DiscoveryFatalError(DiscoveryFailureReason.DNS_FAILURE, "could not resolve homepage")
+
+    monkeypatch.setattr(CompanyResearchService, "run", fatal)
+
+    with pytest.raises(DiscoveryFatalError):
+        await research_company_module.research_company({}, str(run.id))
+
+    fetched = await research_run_db.get_by_id(db_session, run_id=run.id)
+    assert fetched.status == "failed"
+    assert fetched.error_code == "discovery_failed"
+    assert "could not resolve homepage" not in (fetched.error_message or "")
