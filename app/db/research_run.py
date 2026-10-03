@@ -5,7 +5,7 @@ request_id, not a session user."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -75,11 +75,17 @@ async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
     return result.rowcount > 0
 
 
-async def mark_completed(db: AsyncSession, *, run_id: UUID) -> None:
+async def mark_completed(
+    db: AsyncSession, *, run_id: UUID, discovery_result: dict[str, Any] | None = None
+) -> None:
     await db.execute(
         update(ResearchRun)
         .where(ResearchRun.id == run_id)
-        .values(status="completed", completed_at=datetime.now(UTC))
+        .values(
+            status="completed",
+            completed_at=datetime.now(UTC),
+            discovery_result=discovery_result,
+        )
     )
     await db.commit()
 

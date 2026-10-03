@@ -44,17 +44,125 @@ POST /v1/company-research -> sourcing API -> Postgres run -> Redis/arq
   concurrent requests with the same `request_id` race safely at the
   database and resolve to the same run.
 
-**A completed run currently means the placeholder job executed
-successfully. It does not mean company information was fetched** - no
-crawling, scraping, ATS discovery, or research of any kind happens yet.
+**PR #3** replaces the placeholder job with the first real research step:
+**website discovery**. Given a company domain, the sourcing worker now
+discovers, normalizes, classifies, prioritizes, and returns the most
+useful first-party company URLs - homepage, careers/jobs, team/leadership,
+product, engineering, news/blog, contact - using only low-cost first-party
+sources (the homepage's own links, `robots.txt`, and sitemaps). A
+completed run's `discovery` field holds the typed result:
+
+```
+research_company(run_id) -> CompanyResearchService -> WebsiteDiscoveryService
+    -> resolve canonical root -> fetch homepage -> extract links
+    -> fetch robots.txt (from the resolved root) -> discover sitemap(s)
+    -> parse sitemap/sitemap-index -> normalize -> scope -> dedupe
+    -> classify -> prioritize -> select -> WebsiteDiscoveryResult
+```
+
+**Website Discovery discovers useful company URLs. It does not recursively
+crawl those URLs or extract company facts yet** - that's a future PR. See
+"Website discovery" below for the full contract.
+
+**A completed run now means website discovery finished (fully or
+partially, see "Partial results" below). It still does not mean a company
+dossier was generated** - no fact extraction, ATS job fetching, or LLM
+processing happens yet.
 
 ## What this does NOT do yet
 
-No crawling, scraping, sitemap or robots.txt handling, ATS integrations,
-real company research, people/contact discovery, enrichment (Apollo/Hunter),
-LLM calls, or matching/ranking. Nothing has been migrated out of
-`inroad-api`; its company research flow is untouched. See `CLAUDE.md` for
-the architectural boundary this service does and doesn't own.
+No recursive crawling (homepage links are output, not followed), no ATS
+integrations (an external careers link like a Greenhouse board is
+discovered and recorded, never called), no people/contact discovery, no
+enrichment (Apollo/Hunter), no LLM calls, no browser automation
+(Playwright), no Olostep fallback, and no matching/ranking. Nothing has
+been migrated out of `inroad-api`; its company research flow is untouched.
+See `CLAUDE.md` for the architectural boundary this service does and
+doesn't own.
+
+## Website discovery
+
+### Sources
+
+In order, each one optional except the homepage:
+
+1. **Homepage** - fetched first; its final, post-redirect URL becomes the
+   canonical `root_url` that every later step is derived from. Its `<a
+   href>` links are extracted as candidates (output only - not followed).
+2. **`robots.txt`** - fetched from the canonical root (`{root_url}/robots.txt`),
+   parsed only for `Sitemap:` declarations.
+3. **Sitemap(s)** - the sitemap(s) `robots.txt` declared, or
+   `{root_url}/sitemap.xml` as a fallback if none were declared. Sitemap
+   indexes are followed up to a strict depth limit.
+
+Robots.txt and the sitemap fallback are always resolved against the
+canonical root established by the homepage fetch - if the homepage
+redirects to a different host, robots/sitemap requests go to the new host,
+never the one the caller originally supplied.
+
+### Security model (SSRF)
+
+Every discovery fetch goes through `SafeFetcher`
+(`app/net/fetcher.py`), the one module that calls `httpx`. Before any TCP
+connection is opened, the target hostname is resolved and every resolved
+IP is checked against loopback, private (RFC 1918), link-local, multicast,
+unspecified/reserved ranges, and known cloud metadata addresses
+(169.254.169.254, the AWS IMDSv2 IPv6 address) - see `app/net/ssrf.py`.
+This happens in a custom `httpcore.AsyncNetworkBackend`
+(`app/net/backend.py`), not a string check on the URL, so a hostname that
+*resolves* to an unsafe address is rejected even though the URL itself
+looks public. Redirects are never auto-followed by the HTTP client -
+`SafeFetcher` owns a manual, bounded redirect loop so each hop is
+independently revalidated before being followed; a public URL that
+redirects to a private address is rejected.
+
+**Known limitation, stated honestly:** hostname resolution and the TCP
+connect happen back-to-back in the same call, which minimizes but does not
+eliminate a DNS-rebinding race between this process's resolution and the
+OS's connect. TLS certificate verification is never weakened - SNI and
+hostname verification always use the original hostname, independent of
+which validated IP the connection was pinned to.
+
+### Limits and partial results
+
+A single `DiscoveryBudget` (`app/domain/budget.py`), not scattered
+counters, enforces every numeric limit in `DiscoveryPolicy`
+(`app/domain/website_discovery.py`): total requests, sitemap count/depth,
+URLs examined, response/decompressed byte caps, and an overall time
+budget. Response and decompression limits are enforced while streaming,
+not after buffering - a sitemap that would decompress far past the limit
+is caught mid-decompression, never fully expanded in memory.
+
+An optional source failing (robots.txt missing or malformed, one sitemap
+in a set being broken, a limit being hit) produces a `DiscoveryWarning`
+and the run continues with whatever was already found - it does not fail
+the whole run. Only a homepage that can't be safely resolved or fetched is
+fatal (`DiscoveryFatalError`, surfaced through the run's `error` field as
+the generic `discovery_failed` code).
+
+### Same-site / scope policy
+
+Every candidate URL is classified into one of three scopes
+(`app/discovery/scope_policy.py`, using `tldextract`'s registrable-domain
+parsing - never a naive `hostname.endswith(domain)`):
+
+- `root_site` - the exact resolved host or its `www.` equivalent. **Only
+  this scope is ever fetched.**
+- `same_organization_subdomain` - shares the registrable domain (e.g.
+  `careers.company.com`). Recorded as a candidate, never fetched in this
+  PR.
+- `external` - a different registrable domain entirely (e.g. a Greenhouse
+  board). Recorded with enough metadata for a future ATS-detection PR to
+  use, never fetched.
+
+### Classification and priority
+
+Deterministic, no LLM: `app/discovery/classifier.py` assigns a `PageType`
+from the URL path and anchor text; `app/discovery/prioritizer.py` holds
+the one priority table every page type maps to. Final selection
+(`app/discovery/selector.py`) caps per-category representation so a
+sitemap with hundreds of blog posts can't crowd out the one careers page -
+selection is deterministic, not random.
 
 ## Security
 
@@ -144,7 +252,9 @@ curl -X POST http://localhost:8001/v1/company-research \
 # -> 202 {"id": "...", "domain": "stripe.com", "status": "pending", ...}
 
 curl http://localhost:8001/v1/company-research/<id>
-# -> 200 {"status": "completed", ...} once the worker has processed it
+# -> 200 {"status": "completed", "discovery": {"schema_version": 1,
+#   "root_url": "https://stripe.com", "pages": [...], "stats": {...},
+#   "warnings": [...]}, ...} once the worker has processed it
 
 # Same request_id again returns the same run, does not enqueue a second job:
 curl -X POST http://localhost:8001/v1/company-research \
@@ -158,6 +268,30 @@ curl -X POST http://localhost:8001/v1/company-research \
   -d '{"domain": "other.com", "request_id": "some-caller-id"}'
 # -> 409 {"error": {"code": "request_id_conflict", ...}}
 ```
+
+## Running website discovery manually
+
+Outside the full job lifecycle, for quick manual checks against real
+sites:
+
+```bash
+uv run python -c "
+import asyncio
+from app.services.website_discovery import WebsiteDiscoveryService
+
+async def main():
+    result = await WebsiteDiscoveryService().discover('stripe.com')
+    print(result.root_url, result.stats)
+    for p in result.pages:
+        print(' ', p.page_type.value, p.priority, p.url)
+
+asyncio.run(main())
+"
+```
+
+This calls the real network (subject to the SSRF/size/timeout limits above)
+- don't run it against a target you don't have permission to probe, and
+don't do this in CI.
 
 ## Health and readiness
 
