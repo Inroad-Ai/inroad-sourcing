@@ -1,0 +1,220 @@
+"""The only module that issues outbound HTTP requests for discovery. Owns
+SSRF validation (via SSRFSafeTransport), a bounded manual redirect loop
+(each hop independently revalidated), explicit timeouts, streamed
+size-limited reads, incremental gzip decompression with its own limit,
+bounded retries, and the shared DiscoveryBudget. Nothing upstream of this
+module touches httpx directly."""
+
+from __future__ import annotations
+
+import logging
+import zlib
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+from app.domain.budget import BudgetExceededError, DiscoveryBudget
+from app.domain.website_discovery import DiscoveryFailureReason, DiscoveryPolicy
+from app.net.ssrf import UnsafeURLError, validate_url_shape
+from app.net.transport import SSRFSafeTransport
+
+logger = logging.getLogger(__name__)
+
+USER_AGENT = "InroadSourcingBot/1.0 (+https://inroad.ai/bot)"
+
+# Narrow on purpose: retrying a malformed request, an SSRF rejection, or an
+# oversized response would just repeat the same failure. Only genuinely
+# transient conditions are retried.
+_RETRYABLE_STATUS_CODES = {502, 503, 504}
+_MAX_RETRIES = 2
+
+
+class FetchError(Exception):
+    def __init__(self, reason: DiscoveryFailureReason, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
+@dataclass(frozen=True)
+class FetchedResponse:
+    url: str
+    status_code: int
+    content_type: str | None
+    body: bytes
+
+    @property
+    def is_success(self) -> bool:
+        return 200 <= self.status_code < 300
+
+
+class SafeFetcher:
+    def __init__(
+        self, policy: DiscoveryPolicy, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        self._policy = policy
+        self._transport = transport if transport is not None else SSRFSafeTransport()
+        self._client = httpx.AsyncClient(
+            transport=self._transport,
+            follow_redirects=False,
+            timeout=httpx.Timeout(
+                connect=policy.connect_timeout_seconds,
+                read=policy.read_timeout_seconds,
+                write=policy.write_timeout_seconds,
+                pool=policy.pool_timeout_seconds,
+            ),
+            headers={"User-Agent": USER_AGENT},
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def fetch(
+        self,
+        url: str,
+        *,
+        budget: DiscoveryBudget,
+        accept_content_types: tuple[str, ...] | None = None,
+    ) -> FetchedResponse:
+        current_url = url
+        for _redirect_count in range(self._policy.max_redirects + 1):
+            try:
+                hostname = validate_url_shape(current_url)
+            except UnsafeURLError as exc:
+                raise FetchError(DiscoveryFailureReason.UNSAFE_URL, str(exc)) from exc
+            del hostname  # validated for shape; SSRFSafeNetworkBackend re-resolves at connect time
+
+            response = await self._fetch_once(current_url, budget=budget)
+
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    raise FetchError(
+                        DiscoveryFailureReason.REDIRECT_REJECTED,
+                        f"redirect response from {current_url} had no Location header",
+                    )
+                current_url = urljoin(current_url, location)
+                continue
+
+            body = await self._read_limited_body(response)
+            # A 4xx/5xx body is whatever the server felt like sending (often
+            # an HTML error page) - content-type expectations only make
+            # sense to enforce on a successful response.
+            content_type = (
+                _validate_content_type(response, accept_content_types)
+                if response.is_success
+                else response.headers.get("content-type")
+            )
+            return FetchedResponse(
+                url=str(response.url),
+                status_code=response.status_code,
+                content_type=content_type,
+                body=body,
+            )
+
+        raise FetchError(
+            DiscoveryFailureReason.TOO_MANY_REDIRECTS,
+            f"exceeded max_redirects ({self._policy.max_redirects}) fetching {url}",
+        )
+
+    async def _fetch_once(self, url: str, *, budget: DiscoveryBudget) -> httpx.Response:
+        last_exc: Exception | None = None
+        for attempt in range(_MAX_RETRIES + 1):
+            try:
+                budget.consume_request()
+            except BudgetExceededError as exc:
+                raise FetchError(exc.reason, exc.message) from exc
+
+            try:
+                request = self._client.build_request("GET", url)
+                response = await self._client.send(request, stream=True)
+            except httpx.ConnectTimeout as exc:
+                last_exc = exc
+                raise FetchError(
+                    DiscoveryFailureReason.CONNECT_TIMEOUT, f"connect timeout fetching {url}"
+                ) from exc
+            except httpx.ReadTimeout as exc:
+                last_exc = exc
+                raise FetchError(
+                    DiscoveryFailureReason.READ_TIMEOUT, f"read timeout fetching {url}"
+                ) from exc
+            except httpx.ConnectError as exc:
+                raise FetchError(
+                    DiscoveryFailureReason.UNSAFE_URL
+                    if "unsafe" in str(exc).lower() or "resolved to" in str(exc).lower()
+                    else DiscoveryFailureReason.DNS_FAILURE,
+                    str(exc),
+                ) from exc
+            except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+                last_exc = exc
+                if attempt < _MAX_RETRIES:
+                    continue
+                raise FetchError(
+                    DiscoveryFailureReason.DNS_FAILURE, f"network error fetching {url}: {exc}"
+                ) from exc
+
+            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
+                await response.aclose()
+                continue
+
+            return response
+
+        assert last_exc is not None
+        raise FetchError(DiscoveryFailureReason.DNS_FAILURE, str(last_exc))
+
+    async def _read_limited_body(self, response: httpx.Response) -> bytes:
+        max_bytes = self._policy.max_response_bytes
+        is_gzip = "gzip" in (response.headers.get("content-encoding") or "").lower()
+
+        chunks: list[bytes] = []
+        total = 0
+        decompressor = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16) if is_gzip else None
+        decompressed_total = 0
+
+        try:
+            async for chunk in response.aiter_raw():
+                total += len(chunk)
+                if total > max_bytes:
+                    raise FetchError(
+                        DiscoveryFailureReason.RESPONSE_TOO_LARGE,
+                        f"response from {response.url} exceeded max_response_bytes",
+                    )
+                if decompressor is not None:
+                    decompressed = decompressor.decompress(
+                        chunk, self._policy.max_decompressed_bytes - decompressed_total + 1
+                    )
+                    decompressed_total += len(decompressed)
+                    if decompressed_total > self._policy.max_decompressed_bytes:
+                        raise FetchError(
+                            DiscoveryFailureReason.RESPONSE_TOO_LARGE,
+                            f"decompressed body from {response.url} exceeded "
+                            "max_decompressed_bytes",
+                        )
+                    chunks.append(decompressed)
+                else:
+                    chunks.append(chunk)
+        finally:
+            await response.aclose()
+
+        return b"".join(chunks)
+
+
+def _validate_content_type(
+    response: httpx.Response, accept_content_types: tuple[str, ...] | None
+) -> str | None:
+    content_type = response.headers.get("content-type")
+    if accept_content_types is None or content_type is None:
+        return content_type
+    base_type = content_type.split(";")[0].strip().lower()
+    if base_type in accept_content_types:
+        return content_type
+    raise FetchError(
+        DiscoveryFailureReason.UNSUPPORTED_CONTENT,
+        f"unexpected content-type {content_type!r} from {response.url}",
+    )
+
+
+def strip_fragment(url: str) -> str:
+    parts = urlsplit(url)
+    return parts._replace(fragment="").geturl()

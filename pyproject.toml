@@ -15,6 +15,12 @@ dependencies = [
     "alembic>=1.13.0",
     # Background jobs
     "arq>=0.28.0",
+    # Website discovery: HTML link extraction, safe sitemap XML parsing
+    # (XXE/entity-expansion protection), and registrable-domain parsing
+    # for the same-site scope policy.
+    "beautifulsoup4>=4.15.0",
+    "defusedxml>=0.7.1",
+    "tldextract>=5.3.2",
 ]
 
 [dependency-groups]
