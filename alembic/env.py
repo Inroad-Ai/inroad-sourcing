@@ -25,6 +25,20 @@ config.set_main_option("sqlalchemy.url", db_url)
 target_metadata = Base.metadata
 
 
+def include_name(name: str | None, type_: str, parent_names: dict) -> bool:
+    """The database is shared with every other Inroad service (one cluster,
+    one schema per service - see inroad-docs's six-month-plan.md §12).
+    Without this filter, `include_schemas=True` makes autogenerate reflect
+    and diff every schema on the connection, including inroad-api's
+    `public` tables, and offer to drop all of them. Sourcing's migrations
+    may only ever see and touch its own schema."""
+    if type_ == "schema":
+        return name == SCHEMA
+    if type_ == "table":
+        return parent_names.get("schema_name") == SCHEMA
+    return True
+
+
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
@@ -34,6 +48,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         version_table_schema=SCHEMA,
         include_schemas=True,
+        include_name=include_name,
     )
 
     with context.begin_transaction():
@@ -43,13 +58,19 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     # Sourcing owns its own schema in the shared cluster; create it here so
     # a fresh database doesn't need a manual step before the first migration.
+    # Committed on its own: context.begin_transaction() below opens its own
+    # transaction for the actual migration, and this statement needs to be
+    # durable before that starts, not rolled back with it if anything later
+    # fails.
     connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"'))
+    connection.commit()
 
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
         version_table_schema=SCHEMA,
         include_schemas=True,
+        include_name=include_name,
     )
 
     with context.begin_transaction():

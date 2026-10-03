@@ -1,6 +1,5 @@
 """Declarative base for sourcing's own tables. Alembic autogenerate targets
-this base's metadata. No models exist yet - the first one to land picks up
-this base and gets the `sourcing` schema for free."""
+this base's metadata."""
 
 from __future__ import annotations
 
@@ -12,3 +11,9 @@ SCHEMA = "sourcing"
 
 class Base(DeclarativeBase):
     metadata = MetaData(schema=SCHEMA)
+
+
+def in_list(column: str, values: tuple[str, ...]) -> str:
+    """Renders a CHECK constraint's `column IN (...)` clause."""
+    joined = ", ".join(f"'{value}'" for value in values)
+    return f"{column} in ({joined})"
