@@ -16,6 +16,7 @@ from app.core.redis import get_redis_pool
 from app.db import research_run as research_run_db
 from app.models.research_run import ResearchRun
 from app.schemas.research_run import CompanyResearchResult, ResearchRunError, ResearchRunStatus
+from app.schemas.website_discovery import WebsiteDiscoveryResultSchema
 from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,9 @@ def _to_result(run: ResearchRun) -> CompanyResearchResult:
     error = None
     if run.error_code is not None:
         error = ResearchRunError(code=run.error_code, message=run.error_message or "")
+    discovery = None
+    if run.discovery_result is not None:
+        discovery = WebsiteDiscoveryResultSchema.model_validate(run.discovery_result)
     return CompanyResearchResult(
         id=run.id,
         request_id=run.request_id,
@@ -126,4 +130,5 @@ def _to_result(run: ResearchRun) -> CompanyResearchResult:
         started_at=run.started_at,
         completed_at=run.completed_at,
         error=error,
+        discovery=discovery,
     )

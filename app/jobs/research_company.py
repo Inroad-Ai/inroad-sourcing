@@ -1,8 +1,8 @@
-"""arq job for the company-research run. Deliberately does no research -
-proves request -> run -> queue -> worker -> status lifecycle only. Claims
-the run row, does placeholder work, marks it completed; any exception
-marks it failed instead. Real crawling/scraping/extraction is a future PR,
-not this one."""
+"""arq job for the company-research run. Claims the run row, delegates the
+actual research to CompanyResearchService, and records the outcome. The
+job itself knows nothing about discovery internals - see
+app/services/company_research.py and app/services/website_discovery.py for
+where that logic actually lives."""
 
 from __future__ import annotations
 
@@ -11,7 +11,10 @@ from typing import Any
 from uuid import UUID
 
 from app.core.database import async_session_factory
+from app.db import discovery_result as discovery_result_db
 from app.db import research_run as research_run_db
+from app.domain.website_discovery import DiscoveryFatalError
+from app.services.company_research import CompanyResearchService
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +23,14 @@ logger = logging.getLogger(__name__)
 # through the public status endpoint.
 _UNEXPECTED_ERROR_CODE = "unexpected_error"
 _UNEXPECTED_ERROR_MESSAGE = "The research job failed unexpectedly."
+_DISCOVERY_FAILED_ERROR_CODE = "discovery_failed"
+_DISCOVERY_FAILED_ERROR_MESSAGE = "Website discovery failed."
 
 
 async def research_company(ctx: dict[str, Any], run_id: str) -> None:
     """Takes the research_runs id the service already created, not a bare
     domain - an arq retry or redelivery of this exact job resumes/no-ops
-    against the same row instead of running the placeholder twice, see
+    against the same row instead of running the work twice, see
     claim_run."""
     run_uuid = UUID(run_id)
     async with async_session_factory() as db:
@@ -40,17 +45,20 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
             )
             return
 
+        run = await research_run_db.get_by_id(db, run_id=run_uuid)
+        assert run is not None  # claim_run just succeeded against this row
+
         logger.info(
             "research.started",
-            extra={"extra_fields": {"sourcing_run_id": run_id}},
+            extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
         )
 
         try:
-            await _do_placeholder_work()
-        except Exception:
+            result = await CompanyResearchService().run(run.domain)
+        except DiscoveryFatalError:
             logger.exception(
                 "research.failed",
-                extra={"extra_fields": {"sourcing_run_id": run_id}},
+                extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
             )
             # A poisoned transaction from the failure above could make
             # writing through `db` raise PendingRollbackError and mask the
@@ -61,19 +69,28 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                 await research_run_db.mark_failed(
                     failure_db,
                     run_id=run_uuid,
+                    error_code=_DISCOVERY_FAILED_ERROR_CODE,
+                    error_message=_DISCOVERY_FAILED_ERROR_MESSAGE,
+                )
+            raise
+        except Exception:
+            logger.exception(
+                "research.failed",
+                extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
+            )
+            async with async_session_factory() as failure_db:
+                await research_run_db.mark_failed(
+                    failure_db,
+                    run_id=run_uuid,
                     error_code=_UNEXPECTED_ERROR_CODE,
                     error_message=_UNEXPECTED_ERROR_MESSAGE,
                 )
             raise
         else:
-            await research_run_db.mark_completed(db, run_id=run_uuid)
+            await research_run_db.mark_completed(
+                db, run_id=run_uuid, discovery_result=discovery_result_db.to_dict(result)
+            )
             logger.info(
                 "research.completed",
-                extra={"extra_fields": {"sourcing_run_id": run_id}},
+                extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
             )
-
-
-async def _do_placeholder_work() -> None:
-    """Stands in for the real research pipeline (crawling, ATS discovery,
-    extraction, etc), none of which exists yet. Proves the job executes
-    between claim and completion - nothing more."""
