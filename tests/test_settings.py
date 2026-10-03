@@ -6,7 +6,10 @@ from app.core.settings import Settings
 
 
 def test_defaults_to_development_with_no_database_url():
-    settings = Settings(_env_file=None)
+    # database_url passed explicitly rather than left to the environment:
+    # CI sets a real DATABASE_URL for the rest of the suite, and
+    # _env_file=None only skips the .env file, not process env vars.
+    settings = Settings(_env_file=None, database_url="")
     assert settings.env == "development"
     assert settings.database_url == ""
 
