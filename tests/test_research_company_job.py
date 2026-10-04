@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.db import research_run as research_run_db
+from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.domain.website_discovery import (
     DiscoveryFailureReason,
     DiscoveryFatalError,
@@ -23,7 +24,7 @@ from app.domain.website_discovery import (
     WebsiteDiscoveryResult,
 )
 from app.jobs import research_company as research_company_module
-from app.services.company_research import CompanyResearchService
+from app.services.company_research import CompanyResearchResult, CompanyResearchService
 
 pytestmark = pytest.mark.asyncio
 
@@ -47,14 +48,28 @@ def _fake_discovery_result(domain: str) -> WebsiteDiscoveryResult:
     )
 
 
+def _fake_research_result(domain: str) -> CompanyResearchResult:
+    discovery = _fake_discovery_result(domain)
+    crawl = WebsiteCrawlResult(
+        domain=domain,
+        root_url=discovery.root_url,
+        documents=[],
+        started_at=datetime.now(UTC),
+        completed_at=datetime.now(UTC),
+        stats=CrawlStats(),
+        warnings=[],
+    )
+    return CompanyResearchResult(discovery=discovery, crawl=crawl)
+
+
 async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     run, _ = await research_run_db.create_or_get_existing(
         db_session, request_id="job-success", domain="stripe.com"
     )
 
-    async def fake_run(self, domain: str) -> WebsiteDiscoveryResult:
-        return _fake_discovery_result(domain)
+    async def fake_run(self, domain: str) -> CompanyResearchResult:
+        return _fake_research_result(domain)
 
     monkeypatch.setattr(CompanyResearchService, "run", fake_run)
 
@@ -67,6 +82,8 @@ async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     assert fetched.error_code is None
     assert fetched.discovery_result is not None
     assert fetched.discovery_result["domain"] == "stripe.com"
+    assert fetched.crawl_summary is not None
+    assert fetched.crawl_summary["document_count"] == 0
 
 
 async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
@@ -81,10 +98,10 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 
     called = False
 
-    async def unreachable(self, domain: str) -> WebsiteDiscoveryResult:
+    async def unreachable(self, domain: str) -> CompanyResearchResult:
         nonlocal called
         called = True
-        return _fake_discovery_result(domain)
+        return _fake_research_result(domain)
 
     monkeypatch.setattr(CompanyResearchService, "run", unreachable)
 
@@ -116,7 +133,7 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
         db_session, request_id="job-failure", domain="stripe.com"
     )
 
-    async def boom(self, domain: str) -> WebsiteDiscoveryResult:
+    async def boom(self, domain: str) -> CompanyResearchResult:
         raise ValueError("secret internal detail that must not leak")
 
     monkeypatch.setattr(CompanyResearchService, "run", boom)
@@ -140,7 +157,7 @@ async def test_job_marks_run_failed_on_discovery_fatal_error(db_session, monkeyp
         db_session, request_id="job-discovery-fatal", domain="unreachable.example"
     )
 
-    async def fatal(self, domain: str) -> WebsiteDiscoveryResult:
+    async def fatal(self, domain: str) -> CompanyResearchResult:
         raise DiscoveryFatalError(DiscoveryFailureReason.DNS_FAILURE, "could not resolve homepage")
 
     monkeypatch.setattr(CompanyResearchService, "run", fatal)

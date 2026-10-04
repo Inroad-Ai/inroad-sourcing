@@ -11,8 +11,10 @@ from typing import Any
 from uuid import UUID
 
 from app.core.database import async_session_factory
+from app.db import crawl_result as crawl_result_db
 from app.db import discovery_result as discovery_result_db
 from app.db import research_run as research_run_db
+from app.db import source_document as source_document_db
 from app.domain.website_discovery import DiscoveryFatalError
 from app.services.company_research import CompanyResearchService
 
@@ -87,10 +89,22 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                 )
             raise
         else:
+            await source_document_db.bulk_insert(
+                db, research_run_id=run_uuid, documents=result.crawl.documents
+            )
             await research_run_db.mark_completed(
-                db, run_id=run_uuid, discovery_result=discovery_result_db.to_dict(result)
+                db,
+                run_id=run_uuid,
+                discovery_result=discovery_result_db.to_dict(result.discovery),
+                crawl_summary=crawl_result_db.to_summary_dict(result.crawl),
             )
             logger.info(
                 "research.completed",
-                extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
+                extra={
+                    "extra_fields": {
+                        "sourcing_run_id": run_id,
+                        "domain": run.domain,
+                        "documents": len(result.crawl.documents),
+                    }
+                },
             )
