@@ -37,6 +37,11 @@ class ResearchRun(Base):
     # and app/db/discovery_result.py for the to_dict/from_dict boundary).
     # The domain type is never coupled to this column directly.
     discovery_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Serialized crawl summary ONLY (stats/warnings/timestamps) - never the
+    # documents themselves, which live in sourcing.source_documents. See
+    # app/db/crawl_result.py for the to_summary_dict/from_summary_dict
+    # boundary.
+    crawl_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
