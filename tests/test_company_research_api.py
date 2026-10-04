@@ -6,14 +6,21 @@ the service function in isolation."""
 
 from __future__ import annotations
 
+import json
 import uuid
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.database import get_db
+from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
+from app.domain.website_discovery import DiscoveryStats, WebsiteDiscoveryResult
+from app.jobs import research_company as research_company_module
 from app.main import app
 from app.services import research_run as research_run_service
+from app.services.company_research import CompanyResearchResult, CompanyResearchService
 
 pytestmark = pytest.mark.asyncio
 
@@ -115,3 +122,60 @@ async def test_get_existing_run_returns_its_current_state(client):
     assert fetched.status_code == 200
     assert fetched.json()["id"] == run_id
     assert fetched.json()["status"] == "pending"
+
+
+async def test_completed_run_response_includes_bounded_crawl_summary(
+    client, db_session, monkeypatch
+):
+    """The crawl field must be present with the expected nested shape, and
+    must NEVER include clean_text or any document body - the API response
+    stays bounded regardless of how much text a crawl actually produced."""
+
+    async def fake_run(self, domain: str) -> CompanyResearchResult:
+        discovery = WebsiteDiscoveryResult(
+            domain=domain,
+            root_url=f"https://{domain}",
+            pages=[],
+            discovered_at=datetime.now(UTC),
+            stats=DiscoveryStats(),
+            warnings=[],
+        )
+        crawl = WebsiteCrawlResult(
+            domain=domain,
+            root_url=discovery.root_url,
+            documents=[],
+            started_at=datetime.now(UTC),
+            completed_at=datetime.now(UTC),
+            stats=CrawlStats(fetched_pages=3, planned_pages=3),
+            warnings=[],
+        )
+        return CompanyResearchResult(discovery=discovery, crawl=crawl)
+
+    monkeypatch.setattr(CompanyResearchService, "run", fake_run)
+
+    @asynccontextmanager
+    async def fake_factory():
+        yield db_session
+
+    monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
+
+    async with client as c:
+        created = await c.post(
+            "/v1/company-research",
+            json={"domain": "stripe.com", "request_id": "api-req-crawl-summary"},
+        )
+        run_id = created.json()["id"]
+
+        await research_company_module.research_company({}, run_id)
+
+        fetched = await c.get(f"/v1/company-research/{run_id}")
+
+    body = fetched.json()
+    assert body["status"] == "completed"
+    assert body["crawl"] is not None
+    assert body["crawl"]["document_count"] == 0
+    assert body["crawl"]["stats"]["fetched_pages"] == 3
+    assert "warnings" in body["crawl"]
+
+    raw_response_text = json.dumps(body)
+    assert "clean_text" not in raw_response_text

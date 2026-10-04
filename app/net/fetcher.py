@@ -2,32 +2,57 @@
 SSRF validation (via SSRFSafeTransport), a bounded manual redirect loop
 (each hop independently revalidated), explicit timeouts, streamed
 size-limited reads, incremental gzip decompression with its own limit,
-bounded retries, and the shared DiscoveryBudget. Nothing upstream of this
-module touches httpx directly."""
+bounded retries, and the shared Budget (DiscoveryBudget or CrawlBudget).
+Nothing upstream of this module touches httpx directly."""
 
 from __future__ import annotations
 
 import logging
 import zlib
 from dataclasses import dataclass
+from typing import Protocol
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from app.domain.budget import BudgetExceededError, DiscoveryBudget
-from app.domain.website_discovery import DiscoveryFailureReason, DiscoveryPolicy
+from app.domain.budget import Budget, BudgetExceededError
+from app.domain.website_discovery import DiscoveryFailureReason
+from app.net.identity import CRAWLER_USER_AGENT
 from app.net.ssrf import UnsafeURLError, validate_url_shape
 from app.net.transport import SSRFSafeTransport
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "InroadSourcingBot/1.0 (+https://inroad.ai/bot)"
+USER_AGENT = CRAWLER_USER_AGENT
 
 # Narrow on purpose: retrying a malformed request, an SSRF rejection, or an
 # oversized response would just repeat the same failure. Only genuinely
 # transient conditions are retried.
 _RETRYABLE_STATUS_CODES = {502, 503, 504}
 _MAX_RETRIES = 2
+
+
+class FetchPolicy(Protocol):
+    """Structural type for whatever policy SafeFetcher needs - satisfied
+    by both DiscoveryPolicy and CrawlPolicy without either depending on
+    the other or on a shared base class, same pattern as Budget. Read-only
+    properties, not plain attributes, since both concrete policies are
+    frozen dataclasses."""
+
+    @property
+    def max_redirects(self) -> int: ...
+    @property
+    def max_response_bytes(self) -> int: ...
+    @property
+    def max_decompressed_bytes(self) -> int: ...
+    @property
+    def connect_timeout_seconds(self) -> float: ...
+    @property
+    def read_timeout_seconds(self) -> float: ...
+    @property
+    def write_timeout_seconds(self) -> float: ...
+    @property
+    def pool_timeout_seconds(self) -> float: ...
 
 
 class FetchError(Exception):
@@ -43,15 +68,24 @@ class FetchedResponse:
     status_code: int
     content_type: str | None
     body: bytes
+    # Kept deliberately narrow - only what a future freshness/caching PR
+    # needs, never arbitrary response headers. No conditional-request
+    # logic uses these yet.
+    etag: str | None = None
+    last_modified: str | None = None
 
     @property
     def is_success(self) -> bool:
         return 200 <= self.status_code < 300
 
+    @property
+    def raw_size_bytes(self) -> int:
+        return len(self.body)
+
 
 class SafeFetcher:
     def __init__(
-        self, policy: DiscoveryPolicy, *, transport: httpx.AsyncBaseTransport | None = None
+        self, policy: FetchPolicy, *, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
         self._policy = policy
         self._transport = transport if transport is not None else SSRFSafeTransport()
@@ -74,7 +108,7 @@ class SafeFetcher:
         self,
         url: str,
         *,
-        budget: DiscoveryBudget,
+        budget: Budget,
         accept_content_types: tuple[str, ...] | None = None,
     ) -> FetchedResponse:
         current_url = url
@@ -111,6 +145,8 @@ class SafeFetcher:
                 status_code=response.status_code,
                 content_type=content_type,
                 body=body,
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
             )
 
         raise FetchError(
@@ -118,7 +154,7 @@ class SafeFetcher:
             f"exceeded max_redirects ({self._policy.max_redirects}) fetching {url}",
         )
 
-    async def _fetch_once(self, url: str, *, budget: DiscoveryBudget) -> httpx.Response:
+    async def _fetch_once(self, url: str, *, budget: Budget) -> httpx.Response:
         last_exc: Exception | None = None
         for attempt in range(_MAX_RETRIES + 1):
             try:

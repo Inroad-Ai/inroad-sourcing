@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.website_crawl import CrawlSummarySchema
 from app.schemas.website_discovery import WebsiteDiscoveryResultSchema
 
 
@@ -42,3 +43,4 @@ class CompanyResearchResult(BaseModel):
     completed_at: datetime | None = None
     error: ResearchRunError | None = None
     discovery: WebsiteDiscoveryResultSchema | None = None
+    crawl: CrawlSummarySchema | None = None
