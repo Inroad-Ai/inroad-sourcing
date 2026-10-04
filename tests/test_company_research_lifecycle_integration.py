@@ -29,8 +29,10 @@ from app.jobs.research_company import research_company
 from app.main import app
 from app.services import research_run as research_run_service
 from app.services.company_research import CompanyResearchService
+from app.services.extraction import CompanyExtractionService
 from app.services.website_crawl import WebsiteCrawlService
 from app.services.website_discovery import WebsiteDiscoveryService
+from tests.fake_llm_provider import FakeStructuredLLMProvider
 from tests.mock_transport import StreamingMockTransport, streaming_response
 
 pytestmark = pytest.mark.asyncio
@@ -52,15 +54,32 @@ def _patch_session_factory(monkeypatch, db_session) -> None:
     monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
 
 
+def _patch_llm_provider(monkeypatch) -> None:
+    """The job always constructs AnthropicProvider() as an argument to
+    CompanyResearchService(...), before that class's own __init__ (mocked
+    or not) ever runs - so every test exercising the job needs this
+    patched regardless of whether it also mocks the service's transport.
+    No test in this suite calls a real LLM API."""
+    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+
+
 def _mock_company_research_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
+    _patch_llm_provider(monkeypatch)
+
     def fake_init(self, **kwargs):
         self._discovery = WebsiteDiscoveryService(transport=transport)
         self._crawl = WebsiteCrawlService(transport=transport)
+        self._extraction = CompanyExtractionService(
+            provider=FakeStructuredLLMProvider(),
+            research_run_id=kwargs["research_run_id"],
+        )
 
     monkeypatch.setattr(CompanyResearchService, "__init__", fake_init)
 
 
 async def test_full_lifecycle_pending_to_completed(db_session, monkeypatch):
+    _patch_llm_provider(monkeypatch)
+
     async def override_get_db():
         yield db_session
 

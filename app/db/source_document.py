@@ -14,14 +14,28 @@ from app.models.source_document import SourceDocument
 
 
 async def bulk_insert(
-    db: AsyncSession, *, research_run_id: UUID, documents: list[CleanDocument]
+    db: AsyncSession,
+    *,
+    research_run_id: UUID,
+    documents: list[CleanDocument],
+    document_ids: dict[str, UUID] | None = None,
 ) -> None:
     """Does not commit - caller commits alongside mark_completed in the
     same transaction, so a run never ends up 'completed' with its
-    documents missing."""
+    documents missing.
+
+    `document_ids` (normalized_url -> UUID), when given, pins each row's
+    id to the value app/domain/extraction.py's assign_source_document_id
+    already deterministically computed for it before extraction ran -
+    this is what lets evidence_excerpts.source_document_id reference the
+    right row even though that row didn't exist yet when the evidence was
+    produced. Falls back to the column's own server_default
+    (gen_random_uuid()) when not given, unchanged from PR #4 behavior."""
     for doc in documents:
+        row_id = (document_ids or {}).get(doc.normalized_url)
         db.add(
             SourceDocument(
+                **({"id": row_id} if row_id is not None else {}),
                 research_run_id=research_run_id,
                 normalized_url=doc.normalized_url,
                 final_url=doc.final_url,

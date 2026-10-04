@@ -22,6 +22,12 @@ dependencies = [
     "defusedxml>=0.7.1",
     "tldextract>=5.3.2",
     "protego>=0.7.0",
+    # Structured LLM extraction (PR #5): Anthropic is the sole concrete
+    # provider for app.domain.llm.StructuredLLMProvider, and tenacity is
+    # the one retry layer (the SDK's own retry is disabled) - see
+    # app/llm/anthropic_provider.py.
+    "anthropic>=1.11.0",
+    "tenacity>=9.0.0",
 ]
 
 [dependency-groups]
