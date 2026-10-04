@@ -42,6 +42,10 @@ class ResearchRun(Base):
     # app/db/crawl_result.py for the to_summary_dict/from_summary_dict
     # boundary.
     crawl_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Serialized extraction summary ONLY (counts/stats/warnings) - never
+    # the facts/evidence themselves, which live in sourcing.structured_facts
+    # and sourcing.evidence_excerpts. See app/db/extraction_result.py.
+    extraction_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

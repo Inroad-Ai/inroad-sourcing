@@ -1,8 +1,17 @@
 """arq job for the company-research run. Claims the run row, delegates the
 actual research to CompanyResearchService, and records the outcome. The
-job itself knows nothing about discovery internals - see
-app/services/company_research.py and app/services/website_discovery.py for
-where that logic actually lives."""
+job itself knows nothing about discovery/crawl/extraction internals - see
+app/services/company_research.py and its sub-services for where that
+logic actually lives.
+
+CompanyResearchService.run() never touches Postgres - discovery, crawl,
+and extraction (including every LLM call) happen entirely in memory, see
+that module's docstring. This job is the only place that opens a DB
+session for this run, and it does so twice: never while research is
+running, and exactly once at the end to persist everything from this run
+together in one short transaction (source_documents, structured_facts,
+evidence_excerpts, extraction_summary, mark_completed) - so the run can
+never end up 'completed' with any of those partially missing."""
 
 from __future__ import annotations
 
@@ -13,9 +22,13 @@ from uuid import UUID
 from app.core.database import async_session_factory
 from app.db import crawl_result as crawl_result_db
 from app.db import discovery_result as discovery_result_db
+from app.db import evidence_excerpt as evidence_excerpt_db
+from app.db import extraction_result as extraction_result_db
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
+from app.db import structured_fact as structured_fact_db
 from app.domain.website_discovery import DiscoveryFatalError
+from app.llm.anthropic_provider import AnthropicProvider
 from app.services.company_research import CompanyResearchService
 
 logger = logging.getLogger(__name__)
@@ -56,7 +69,8 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
         )
 
         try:
-            result = await CompanyResearchService().run(run.domain)
+            service = CompanyResearchService(provider=AnthropicProvider(), research_run_id=run_uuid)
+            result = await service.run(run.domain)
         except DiscoveryFatalError:
             logger.exception(
                 "research.failed",
@@ -90,13 +104,23 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
             raise
         else:
             await source_document_db.bulk_insert(
-                db, research_run_id=run_uuid, documents=result.crawl.documents
+                db,
+                research_run_id=run_uuid,
+                documents=result.crawl.documents,
+                document_ids=result.extraction.document_ids,
+            )
+            fact_rows = await structured_fact_db.bulk_insert(
+                db, research_run_id=run_uuid, facts=result.extraction.facts
+            )
+            await evidence_excerpt_db.bulk_insert(
+                db, facts=result.extraction.facts, fact_rows=fact_rows
             )
             await research_run_db.mark_completed(
                 db,
                 run_id=run_uuid,
                 discovery_result=discovery_result_db.to_dict(result.discovery),
                 crawl_summary=crawl_result_db.to_summary_dict(result.crawl),
+                extraction_summary=extraction_result_db.to_summary_dict(result.extraction),
             )
             logger.info(
                 "research.completed",
@@ -105,6 +129,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                         "sourcing_run_id": run_id,
                         "domain": run.domain,
                         "documents": len(result.crawl.documents),
+                        "facts": len(result.extraction.facts),
                     }
                 },
             )

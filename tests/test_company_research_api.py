@@ -15,12 +15,18 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.database import get_db
+from app.domain.extraction import (
+    EXTRACTION_SCHEMA_VERSION,
+    CompanyExtractionResult,
+    ExtractionStats,
+)
 from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.domain.website_discovery import DiscoveryStats, WebsiteDiscoveryResult
 from app.jobs import research_company as research_company_module
 from app.main import app
 from app.services import research_run as research_run_service
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
+from tests.fake_llm_provider import FakeStructuredLLMProvider
 
 pytestmark = pytest.mark.asyncio
 
@@ -149,9 +155,18 @@ async def test_completed_run_response_includes_bounded_crawl_summary(
             stats=CrawlStats(fetched_pages=3, planned_pages=3),
             warnings=[],
         )
-        return CompanyResearchResult(discovery=discovery, crawl=crawl)
+        extraction = CompanyExtractionResult(
+            facts=[],
+            started_at=datetime.now(UTC),
+            completed_at=datetime.now(UTC),
+            stats=ExtractionStats(),
+            warnings=[],
+            schema_version=EXTRACTION_SCHEMA_VERSION,
+        )
+        return CompanyResearchResult(discovery=discovery, crawl=crawl, extraction=extraction)
 
     monkeypatch.setattr(CompanyResearchService, "run", fake_run)
+    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
 
     @asynccontextmanager
     async def fake_factory():
@@ -176,6 +191,129 @@ async def test_completed_run_response_includes_bounded_crawl_summary(
     assert body["crawl"]["document_count"] == 0
     assert body["crawl"]["stats"]["fetched_pages"] == 3
     assert "warnings" in body["crawl"]
+    assert body["extraction"] is not None
+    assert body["extraction"]["fact_count"] == 0
+    assert "stats" in body["extraction"]
+    assert "warnings" in body["extraction"]
 
     raw_response_text = json.dumps(body)
     assert "clean_text" not in raw_response_text
+
+
+async def test_completed_run_extraction_summary_never_leaks_prompts_or_clean_text(
+    client, db_session, monkeypatch
+):
+    """The extraction field is bounded to counts/stats/warnings - never
+    facts, evidence, prompts, or raw document text, even when real facts
+    were produced."""
+    from app.domain.extraction import (
+        ExtractorType,
+        FactType,
+        ValidatedFact,
+        VerifiedEvidence,
+    )
+    from app.domain.website_crawl import CleanDocument
+    from app.domain.website_discovery import PageType
+
+    async def fake_run(self, domain: str) -> CompanyResearchResult:
+        discovery = WebsiteDiscoveryResult(
+            domain=domain,
+            root_url=f"https://{domain}",
+            pages=[],
+            discovered_at=datetime.now(UTC),
+            stats=DiscoveryStats(),
+            warnings=[],
+        )
+        document = CleanDocument(
+            url=f"https://{domain}/about",
+            final_url=f"https://{domain}/about",
+            normalized_url=f"https://{domain}/about",
+            canonical_url=None,
+            page_type=PageType.ABOUT,
+            depth=0,
+            http_status=200,
+            content_type="text/html",
+            fetched_at=datetime.now(UTC),
+            raw_size_bytes=100,
+            etag=None,
+            last_modified=None,
+            raw_content_hash="raw-hash",
+            clean_content_hash="clean-hash",
+            clean_text="Acme builds payment infrastructure, a secret prompt string.",
+            clean_text_length=60,
+            original_clean_text_length=60,
+            truncated=False,
+            title=None,
+            description=None,
+            language="en",
+            parent_url=None,
+        )
+        crawl = WebsiteCrawlResult(
+            domain=domain,
+            root_url=discovery.root_url,
+            documents=[document],
+            started_at=datetime.now(UTC),
+            completed_at=datetime.now(UTC),
+            stats=CrawlStats(),
+            warnings=[],
+        )
+        source_document_id = uuid.uuid4()
+        fact = ValidatedFact(
+            fact_type=FactType.COMPANY_DESCRIPTION,
+            value={"text": "Acme builds payment infrastructure, a secret prompt string."},
+            identity_key="company_description",
+            extractor_type=ExtractorType.COMPANY_PROFILE,
+            extractor_version="v1",
+            provider="fake",
+            model="fake-model",
+            evidence=[
+                VerifiedEvidence(
+                    source_document_id=source_document_id,
+                    excerpt="Acme builds payment infrastructure",
+                    chunk_index=0,
+                    start_offset=None,
+                    end_offset=None,
+                )
+            ],
+        )
+        extraction = CompanyExtractionResult(
+            facts=[fact],
+            started_at=datetime.now(UTC),
+            completed_at=datetime.now(UTC),
+            stats=ExtractionStats(facts_accepted=1),
+            warnings=[],
+            schema_version=EXTRACTION_SCHEMA_VERSION,
+            document_ids={document.normalized_url: source_document_id},
+        )
+        return CompanyResearchResult(discovery=discovery, crawl=crawl, extraction=extraction)
+
+    monkeypatch.setattr(CompanyResearchService, "run", fake_run)
+    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+
+    @asynccontextmanager
+    async def fake_factory():
+        yield db_session
+
+    monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
+
+    async with client as c:
+        created = await c.post(
+            "/v1/company-research",
+            json={"domain": "stripe.com", "request_id": "api-req-extraction-bounded"},
+        )
+        run_id = created.json()["id"]
+
+        await research_company_module.research_company({}, run_id)
+
+        fetched = await c.get(f"/v1/company-research/{run_id}")
+
+    body = fetched.json()
+    assert body["extraction"]["fact_count"] == 1
+    # The summary is counts/stats/warnings only - no "facts" key, no
+    # "evidence" key, and the fact's own value text never appears in the
+    # bounded response (it lives in sourcing.structured_facts, not here).
+    assert "facts" not in body["extraction"]
+    assert "evidence" not in body["extraction"]
+    raw_response_text = json.dumps(body)
+    assert "Acme builds payment infrastructure" not in raw_response_text
+    assert "secret prompt string" not in raw_response_text
