@@ -81,6 +81,7 @@ async def mark_completed(
     run_id: UUID,
     discovery_result: dict[str, Any] | None = None,
     crawl_summary: dict[str, Any] | None = None,
+    extraction_summary: dict[str, Any] | None = None,
 ) -> None:
     await db.execute(
         update(ResearchRun)
@@ -90,6 +91,7 @@ async def mark_completed(
             completed_at=datetime.now(UTC),
             discovery_result=discovery_result,
             crawl_summary=crawl_summary,
+            extraction_summary=extraction_summary,
         )
     )
     await db.commit()

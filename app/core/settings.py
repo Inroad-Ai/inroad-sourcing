@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     database_url: str = ""
     redis_url: str = "redis://localhost:6379"
 
+    # LLM provider config - operational, not policy. See
+    # app/domain/extraction.py's ExtractionPolicy for the separate,
+    # non-env-driven application-policy limits (max_documents, etc).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-haiku-4-5-20251001"
+    llm_max_output_tokens: int = 4096
+    llm_timeout_seconds: float = 60.0
+
     @model_validator(mode="after")
     def _require_database_url_outside_development(self) -> Settings:
         if self.env != "development" and not self.database_url:

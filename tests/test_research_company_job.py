@@ -16,6 +16,11 @@ from datetime import UTC, datetime
 import pytest
 
 from app.db import research_run as research_run_db
+from app.domain.extraction import (
+    EXTRACTION_SCHEMA_VERSION,
+    CompanyExtractionResult,
+    ExtractionStats,
+)
 from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.domain.website_discovery import (
     DiscoveryFailureReason,
@@ -25,6 +30,7 @@ from app.domain.website_discovery import (
 )
 from app.jobs import research_company as research_company_module
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
+from tests.fake_llm_provider import FakeStructuredLLMProvider
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,6 +41,14 @@ def _patch_session_factory(monkeypatch, db_session) -> None:
         yield db_session
 
     monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
+
+
+def _patch_llm_provider(monkeypatch) -> None:
+    """CompanyResearchService.run is monkeypatched in these tests, but
+    __init__ (and the job's AnthropicProvider() construction) still runs
+    first - no test in this suite should construct a real provider or
+    need ANTHROPIC_API_KEY set."""
+    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
 
 
 def _fake_discovery_result(domain: str) -> WebsiteDiscoveryResult:
@@ -59,11 +73,20 @@ def _fake_research_result(domain: str) -> CompanyResearchResult:
         stats=CrawlStats(),
         warnings=[],
     )
-    return CompanyResearchResult(discovery=discovery, crawl=crawl)
+    extraction = CompanyExtractionResult(
+        facts=[],
+        started_at=datetime.now(UTC),
+        completed_at=datetime.now(UTC),
+        stats=ExtractionStats(),
+        warnings=[],
+        schema_version=EXTRACTION_SCHEMA_VERSION,
+    )
+    return CompanyResearchResult(discovery=discovery, crawl=crawl, extraction=extraction)
 
 
 async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
+    _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
         db_session, request_id="job-success", domain="stripe.com"
     )
@@ -84,6 +107,8 @@ async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     assert fetched.discovery_result["domain"] == "stripe.com"
     assert fetched.crawl_summary is not None
     assert fetched.crawl_summary["document_count"] == 0
+    assert fetched.extraction_summary is not None
+    assert fetched.extraction_summary["fact_count"] == 0
 
 
 async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
@@ -129,6 +154,7 @@ async def test_job_no_ops_when_run_already_completed(db_session, monkeypatch):
 
 async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
+    _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
         db_session, request_id="job-failure", domain="stripe.com"
     )
@@ -153,6 +179,7 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
 
 async def test_job_marks_run_failed_on_discovery_fatal_error(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
+    _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
         db_session, request_id="job-discovery-fatal", domain="unreachable.example"
     )
