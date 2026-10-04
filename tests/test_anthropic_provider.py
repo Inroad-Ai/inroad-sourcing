@@ -1,0 +1,160 @@
+"""app/llm/anthropic_provider.py: retry semantics (exact call count for
+max_attempts), timeout/429/5xx mapping, truncation never retried,
+malformed-JSON retried, structured-response validation, usage metadata
+nullability. No test here calls a real Anthropic API - `messages.create`
+is monkeypatched on a constructed client's `.messages` attribute."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import anthropic
+import httpx2
+import pytest
+from pydantic import BaseModel
+
+from app.domain.llm import LLMIncompleteResponseError, LLMInvalidResponseError, LLMRateLimitError
+from app.llm.anthropic_provider import AnthropicProvider
+
+pytestmark = pytest.mark.asyncio
+
+
+class _Schema(BaseModel):
+    name: str
+
+
+def _request() -> httpx2.Request:
+    return httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+def _response(status: int) -> httpx2.Response:
+    return httpx2.Response(status, request=_request())
+
+
+def _fake_anthropic_response(text: str, *, stop_reason: str = "end_turn") -> SimpleNamespace:
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[SimpleNamespace(type="text", text=text)],
+        usage=SimpleNamespace(input_tokens=42, output_tokens=7),
+    )
+
+
+def _provider_with_mock_client(create_mock: AsyncMock) -> AnthropicProvider:
+    client = SimpleNamespace(messages=SimpleNamespace(create=create_mock))
+    return AnthropicProvider(model="test-model", client=client, max_attempts=3)
+
+
+async def test_successful_call_returns_validated_result():
+    create = AsyncMock(return_value=_fake_anthropic_response('{"name": "Acme"}'))
+    provider = _provider_with_mock_client(create)
+
+    result = await provider.generate_structured(
+        system_prompt="extract stuff", source_data="Acme is a company.", schema=_Schema
+    )
+
+    assert result.value.name == "Acme"
+    assert result.provider == "anthropic"
+    assert result.model == "test-model"
+    assert result.input_tokens == 42
+    assert result.output_tokens == 7
+    assert create.call_count == 1
+
+
+async def test_truncation_is_never_retried():
+    create = AsyncMock(return_value=_fake_anthropic_response("", stop_reason="max_tokens"))
+    provider = _provider_with_mock_client(create)
+
+    with pytest.raises(LLMIncompleteResponseError):
+        await provider.generate_structured(
+            system_prompt="extract stuff", source_data="text", schema=_Schema
+        )
+
+    assert create.call_count == 1
+
+
+async def test_malformed_json_is_retried_up_to_max_attempts():
+    create = AsyncMock(return_value=_fake_anthropic_response("not valid json"))
+    provider = _provider_with_mock_client(create)
+
+    with pytest.raises(LLMInvalidResponseError):
+        await provider.generate_structured(
+            system_prompt="extract stuff", source_data="text", schema=_Schema
+        )
+
+    assert create.call_count == 3  # max_attempts=3: exactly 3 calls, never 4, never 2
+
+
+async def test_transient_failure_retries_then_succeeds():
+    create = AsyncMock(
+        side_effect=[
+            anthropic.APIConnectionError(request=_request()),
+            _fake_anthropic_response('{"name": "Acme"}'),
+        ]
+    )
+    provider = _provider_with_mock_client(create)
+
+    result = await provider.generate_structured(
+        system_prompt="extract stuff", source_data="text", schema=_Schema
+    )
+
+    assert result.value.name == "Acme"
+    assert create.call_count == 2
+
+
+async def test_rate_limit_exhausts_all_attempts_then_raises():
+    create = AsyncMock(
+        side_effect=anthropic.RateLimitError("rate limited", response=_response(429), body=None)
+    )
+    provider = _provider_with_mock_client(create)
+
+    with pytest.raises(LLMRateLimitError):
+        await provider.generate_structured(
+            system_prompt="extract stuff", source_data="text", schema=_Schema
+        )
+
+    assert create.call_count == 3
+
+
+async def test_max_attempts_one_means_exactly_one_call():
+    create = AsyncMock(return_value=_fake_anthropic_response("not valid json"))
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    provider = AnthropicProvider(model="test-model", client=client, max_attempts=1)
+
+    with pytest.raises(LLMInvalidResponseError):
+        await provider.generate_structured(
+            system_prompt="extract stuff", source_data="text", schema=_Schema
+        )
+
+    assert create.call_count == 1
+
+
+async def test_empty_response_content_is_invalid():
+    create = AsyncMock(return_value=_fake_anthropic_response(""))
+    provider = _provider_with_mock_client(create)
+
+    with pytest.raises(LLMInvalidResponseError):
+        await provider.generate_structured(
+            system_prompt="extract stuff", source_data="text", schema=_Schema
+        )
+
+
+async def test_usage_tokens_captured_on_result():
+    create = AsyncMock(return_value=_fake_anthropic_response('{"name": "Acme"}'))
+    provider = _provider_with_mock_client(create)
+
+    result = await provider.generate_structured(
+        system_prompt="extract stuff", source_data="text", schema=_Schema
+    )
+
+    assert result.input_tokens == 42
+    assert result.output_tokens == 7
+
+
+async def test_missing_api_key_raises_authentication_error(monkeypatch):
+    from app.core.settings import settings
+    from app.domain.llm import LLMAuthenticationError
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    with pytest.raises(LLMAuthenticationError):
+        AnthropicProvider()

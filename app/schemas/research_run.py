@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.extraction import ExtractionSummarySchema
 from app.schemas.website_crawl import CrawlSummarySchema
 from app.schemas.website_discovery import WebsiteDiscoveryResultSchema
 
@@ -44,3 +45,4 @@ class CompanyResearchResult(BaseModel):
     error: ResearchRunError | None = None
     discovery: WebsiteDiscoveryResultSchema | None = None
     crawl: CrawlSummarySchema | None = None
+    extraction: ExtractionSummarySchema | None = None
