@@ -5,20 +5,33 @@ itself (enqueue_job is captured instead of actually round-tripping
 through a real Redis instance) - everything else (HTTP layer, service,
 repository, real Postgres, the worker job function) runs for real. Faking
 anything more than the queue transport here would prove nothing about the
-actual lifecycle this PR is supposed to establish."""
+actual lifecycle this PR is supposed to establish.
+
+The two crawl-stage scenarios below (robots-blocked-everything, arq
+redelivery) additionally mock CompanyResearchService's transport so they
+don't depend on live network - the original discovery-only lifecycle test
+above does hit the real stripe.com, a pre-existing property of this test
+file predating this PR."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from uuid import UUID
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.core.database import get_db
+from app.db import source_document as source_document_db
 from app.jobs import research_company as research_company_module
 from app.jobs.research_company import research_company
 from app.main import app
 from app.services import research_run as research_run_service
+from app.services.company_research import CompanyResearchService
+from app.services.website_crawl import WebsiteCrawlService
+from app.services.website_discovery import WebsiteDiscoveryService
+from tests.mock_transport import StreamingMockTransport, streaming_response
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,6 +42,22 @@ class _CapturingPool:
 
     async def enqueue_job(self, name: str, *args) -> None:
         self.enqueued.append((name, args))
+
+
+def _patch_session_factory(monkeypatch, db_session) -> None:
+    @asynccontextmanager
+    async def fake_factory():
+        yield db_session
+
+    monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
+
+
+def _mock_company_research_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
+    def fake_init(self, **kwargs):
+        self._discovery = WebsiteDiscoveryService(transport=transport)
+        self._crawl = WebsiteCrawlService(transport=transport)
+
+    monkeypatch.setattr(CompanyResearchService, "__init__", fake_init)
 
 
 async def test_full_lifecycle_pending_to_completed(db_session, monkeypatch):
@@ -59,11 +88,7 @@ async def test_full_lifecycle_pending_to_completed(db_session, monkeypatch):
             # Worker executes the job it was handed. Only the session
             # factory is patched, same as every other job test, so the
             # worker runs against the same transaction as the API's request.
-            @asynccontextmanager
-            async def fake_factory():
-                yield db_session
-
-            monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
+            _patch_session_factory(monkeypatch, db_session)
 
             await research_company({}, run_id)
 
@@ -74,5 +99,101 @@ async def test_full_lifecycle_pending_to_completed(db_session, monkeypatch):
             assert body["started_at"] is not None
             assert body["completed_at"] is not None
             assert body["error"] is None
+            assert body["crawl"] is not None
+            assert body["crawl"]["document_count"] >= 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_lifecycle_with_site_blocked_by_robots_still_completes(db_session, monkeypatch):
+    """A site whose robots.txt disallows everything is a real, meaningful
+    (if low-yield) crawl outcome - zero source documents, completed status,
+    not a failure (see app/services/company_research.py's §10 partial-
+    failure semantics)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return streaming_response(
+                200,
+                content=b"User-agent: *\nDisallow: /\n",
+                headers={"content-type": "text/plain"},
+            )
+        return streaming_response(
+            200,
+            content=b'<html><body><a href="/about">About</a></body></html>',
+            headers={"content-type": "text/html"},
+        )
+
+    _mock_company_research_transport(monkeypatch, StreamingMockTransport(handler))
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    pool = _CapturingPool()
+    monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post(
+                "/v1/company-research",
+                json={"domain": "blocked-example.com", "request_id": "e2e-robots-blocked"},
+            )
+            run_id = created.json()["id"]
+
+            _patch_session_factory(monkeypatch, db_session)
+
+            await research_company({}, run_id)
+
+            completed = await client.get(f"/v1/company-research/{run_id}")
+            body = completed.json()
+
+            assert body["status"] == "completed"
+            assert body["crawl"]["document_count"] == 0
+            assert body["crawl"]["stats"]["blocked_by_robots"] >= 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_arq_redelivery_does_not_duplicate_source_documents(db_session, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return streaming_response(404)
+        return streaming_response(
+            200,
+            content=b"<html><body><p>hi</p></body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    _mock_company_research_transport(monkeypatch, StreamingMockTransport(handler))
+
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    pool = _CapturingPool()
+    monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post(
+                "/v1/company-research",
+                json={"domain": "redelivery-example.com", "request_id": "e2e-redelivery"},
+            )
+            run_id = created.json()["id"]
+
+            _patch_session_factory(monkeypatch, db_session)
+
+            await research_company({}, run_id)
+            # A redelivered/retried copy of the same job: claim_run no-ops
+            # before CompanyResearchService ever runs again, so no second
+            # round of source_documents should be inserted.
+            await research_company({}, run_id)
+
+            rows = await source_document_db.get_by_research_run_id(
+                db_session, research_run_id=UUID(run_id)
+            )
+            assert len({r.normalized_url for r in rows}) == len(rows)
+            assert len(rows) >= 1
     finally:
         app.dependency_overrides.clear()
