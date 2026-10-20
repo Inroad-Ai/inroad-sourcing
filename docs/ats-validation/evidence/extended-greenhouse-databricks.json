@@ -1,0 +1,149 @@
+{
+  "provider": "greenhouse",
+  "board": "databricks",
+  "region": "global",
+  "facts": {
+    "listing_shape": [
+      "jobs",
+      "meta"
+    ],
+    "entries": 900,
+    "meta": {
+      "total": 900
+    },
+    "meta_total_equals_entries": true,
+    "fields_present_on_every_entry": {
+      "id": true,
+      "title": true,
+      "absolute_url": true,
+      "location": true,
+      "updated_at": true,
+      "first_published": true,
+      "content": true,
+      "departments": true
+    },
+    "company_name_in_list": true,
+    "ids": {
+      "count": 900,
+      "missing": 0,
+      "types": {
+        "int": 900
+      },
+      "unique": 900,
+      "duplicates": 0,
+      "accepted_by_service_charset": 900,
+      "max_length": 10
+    },
+    "internal_job_id_equals_id": 0,
+    "job_urls": {
+      "present": 900,
+      "absent": 0,
+      "https": 900,
+      "stored_by_service": 900,
+      "on_provider_hosts": 0,
+      "on_other_hosts": 900,
+      "top_hosts": {
+        "databricks.com": 900
+      },
+      "contains_job_id": 900,
+      "max_length": 75,
+      "query_strings": 900
+    },
+    "first_published": {
+      "present": 900,
+      "absent": 0,
+      "parsed_in_range": 900,
+      "dropped_unparseable_or_out_of_range": 0
+    },
+    "updated_at": {
+      "present": 900,
+      "absent": 0,
+      "parsed_in_range": 900,
+      "dropped_unparseable_or_out_of_range": 0
+    },
+    "description_raw": {
+      "present": 900,
+      "absent": 0,
+      "with_literal_tags": 0,
+      "entity_escaped_tags": 900,
+      "with_amp_entities": 900,
+      "non_ascii": 900,
+      "replacement_chars": 0,
+      "max_chars": 22699,
+      "over_input_cap": 0
+    },
+    "board_info": {
+      "status": 200,
+      "has_name": true
+    },
+    "token_case": {
+      "swapped_token": null,
+      "status": null,
+      "same_ids_as_original": null
+    }
+  },
+  "fetch": {
+    "requests": 2,
+    "statuses": {
+      "200": 2
+    },
+    "content_types": [
+      "application/json"
+    ],
+    "ended_on_a_different_url": 0,
+    "fetch_errors": []
+  },
+  "sizes": {
+    "largest_response_decoded_bytes": 9873525,
+    "largest_response_gzip_estimate_bytes": 951995,
+    "production_decompressed_cap_bytes": 12582912,
+    "exceeds_production_decompressed_cap": false,
+    "fraction_of_decompressed_cap": 0.78
+  },
+  "adapter_replay": {
+    "default_capabilities_default_policy": {
+      "outcome": "incomplete",
+      "reason": "unverified_provider_behavior",
+      "jobs": 900,
+      "seen_ids": 900,
+      "entries": 900,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    },
+    "all_capabilities_what_if_default_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 900,
+      "seen_ids": 900,
+      "entries": 900,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    },
+    "all_capabilities_what_if_capture_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 900,
+      "seen_ids": 900,
+      "entries": 900,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    }
+  },
+  "description_after_normalization": {
+    "jobs": 900,
+    "with_description": 900,
+    "skipped_by_budget": 0,
+    "residual_tags": 0,
+    "residual_escaped_tags": 900,
+    "residual_amp_entities": 900,
+    "truncated_at_cap": 1,
+    "locations_empty": 0,
+    "workplace_mapped": 0,
+    "employment_mapped": 0,
+    "posted_at_present": 900
+  },
+  "requests_made": 0
+}

@@ -259,3 +259,107 @@ def test_json_nan_and_infinity_timestamps_cannot_crash_normalization():
 @pytest.mark.parametrize("value", ["http://[::1", "https://[bad/path", "http://[::1]x"])
 def test_safe_url_never_raises_on_malformed_hosts(value):
     assert normalize.safe_url(value) is None
+
+
+# --- skipped vs absent descriptions -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "budget", "expected"),
+    [
+        ("<p>text</p>", normalize.TextBudget(1_000), ("text", False)),
+        ("<p>text</p>", normalize.TextBudget(2), (None, True)),  # exists, unread
+        ("<p>text</p>", None, ("text", False)),  # no budget, never skipped
+        ("plain text", normalize.TextBudget(0), ("plain text", False)),  # plain is not budgeted
+        ("", normalize.TextBudget(0), (None, False)),  # nothing there
+        ("   ", normalize.TextBudget(0), (None, False)),
+        (None, normalize.TextBudget(0), (None, False)),
+        (123, normalize.TextBudget(0), (None, False)),
+        ("<script>x</script>", normalize.TextBudget(1_000), (None, False)),  # parsed: empty text
+    ],
+)
+def test_describe_tells_a_skipped_description_from_an_absent_one(value, budget, expected):
+    assert normalize.describe(value, budget=budget) == expected
+
+
+def test_build_job_marks_only_budget_skipped_descriptions():
+    def build(description, budget):
+        return normalize.build_job(
+            external_id="1",
+            title="T",
+            source_url="https://x.com/1",
+            description=description,
+            text_budget=budget,
+        )
+
+    skipped = build("<p>needs parsing</p>", normalize.TextBudget(3))
+    assert (skipped.description_text, skipped.description_skipped) == (None, True)
+
+    absent = build(None, normalize.TextBudget(3))
+    assert (absent.description_text, absent.description_skipped) == (None, False)
+
+    read = build("<p>fits</p>", normalize.TextBudget(1_000))
+    assert (read.description_text, read.description_skipped) == ("fits", False)
+
+
+def test_the_skipped_flag_is_not_part_of_the_content_hash():
+    """Skipped and absent descriptions hash alike (both have no text), so the
+    flag is what has to carry the difference to the write path."""
+    args = {"external_id": "1", "title": "T", "source_url": "https://x.com/1"}
+    skipped = normalize.build_job(
+        **args, description="<p>x</p>", text_budget=normalize.TextBudget(0)
+    )
+    absent = normalize.build_job(**args, description=None)
+    assert skipped.content_hash == absent.content_hash
+    assert skipped.description_skipped and not absent.description_skipped
+
+
+# --- entity-escaped markup (Greenhouse `content`) ---------------------------------------------
+
+
+ESCAPED = (
+    "&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;We build &amp;amp; ship "
+    "software.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Python&lt;/li&gt;&lt;li&gt;SQL&lt;/li&gt;&lt;/ul&gt;"
+    "&lt;/div&gt;"
+)
+
+
+def test_escaped_markup_becomes_clean_text_end_to_end():
+    text = normalize.describe(normalize.unescape_markup(ESCAPED))[0]
+    assert text == "We build & ship software.\nPython\nSQL"
+    # ...whereas without the unescape the tags survive, which is the defect.
+    leaked = normalize.describe(ESCAPED)[0]
+    assert leaked is not None and "&lt;p&gt;" in leaked
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (ESCAPED, "unescaped"),
+        ("&lt;p&gt;5 &amp;lt; 6&lt;/p&gt;", "unescaped"),  # a second layer is left for the parser
+        ("<p>Real tags and an escaped &lt;b&gt; mention</p>", "untouched"),  # has a literal '<'
+        ("Plain text with &amp; and no markup", "untouched"),  # no '&lt;'
+        ("salary &gt; 100k", "untouched"),  # '&gt;' alone is not escaped markup
+        ("", "untouched"),
+    ],
+)
+def test_only_entity_escaped_markup_is_unescaped(value, expected):
+    result = normalize.unescape_markup(value)
+    assert (result != value) == (expected == "unescaped")
+
+
+@pytest.mark.parametrize("value", [None, 5, b"&lt;p&gt;", ["&lt;p&gt;"], {"a": "&lt;"}])
+def test_unescape_markup_passes_non_strings_through(value):
+    assert normalize.unescape_markup(value) is value
+
+
+def test_a_second_escaping_layer_is_decoded_by_the_parser_not_left_as_markup():
+    text = normalize.describe(normalize.unescape_markup("&lt;p&gt;5 &amp;lt; 6&lt;/p&gt;"))[0]
+    assert text == "5 < 6"
+
+
+def test_unescaping_is_linear_on_large_inputs():
+    started = time.perf_counter()
+    result = normalize.unescape_markup("&lt;p&gt;" + "x &amp; y " * 1_000_000 + "&lt;/p&gt;")
+    assert time.perf_counter() - started < 2.0
+    assert result.startswith("<p>")

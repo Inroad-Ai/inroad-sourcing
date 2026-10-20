@@ -172,6 +172,7 @@ async def test_a_job_persistence_failure_never_fails_a_healthy_run(db_session, w
     assert result.status.value == "completed"
     assert result.jobs is not None and result.jobs.status == "failed"
     assert result.jobs.boards[0].persistence == "persist_failed"
+    assert result.jobs.boards[0].persistence_error == "unexpected_error"
     assert "on fire" not in result.model_dump_json()
     assert await count(db_session, JobPosting) == 0
 

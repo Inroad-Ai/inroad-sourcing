@@ -13,6 +13,7 @@ class BoardReportSchema(BaseModel):
     outcome: str
     reason: str | None = None
     persistence: str
+    persistence_error: str | None = None  # absent in summaries written before this field
     entries_seen: int
     jobs_normalized: int
     dropped_malformed: int

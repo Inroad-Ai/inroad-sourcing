@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.job_board import (
     DEFAULT_LIFECYCLE_POLICY,
+    DEFAULT_PERSISTENCE_POLICY,
     ApplyReport,
     ApplyStatus,
     BoardDiscoverySource,
@@ -56,6 +57,7 @@ from app.domain.job_board import (
     DiscoveredBoard,
     LifecyclePolicy,
     NormalizedJob,
+    PersistencePolicy,
     ScanOutcome,
     ScanReason,
 )
@@ -88,13 +90,18 @@ async def apply_board_scan(
     board: DiscoveredBoard,
     scan: BoardScan,
     lifecycle: LifecyclePolicy = DEFAULT_LIFECYCLE_POLICY,
+    persistence: PersistencePolicy = DEFAULT_PERSISTENCE_POLICY,
 ) -> ApplyReport:
     """Does not commit. Idempotent per (research_run_id, board): a second
-    delivery of the same scan changes nothing."""
+    delivery of the same scan changes nothing. A database timeout (see
+    PersistencePolicy) raises like any other database error, and the caller's
+    rollback leaves nothing behind - so the scan is simply applied by the
+    next delivery."""
     if scan.outcome is ScanOutcome.FAILED and scan.reason is ScanReason.BOARD_NOT_FOUND:
         # A token that names no board is noise, not a discovery worth keeping.
         return ApplyReport(status=ApplyStatus.NOT_RECORDED)
 
+    await _bound_waits(db, persistence)
     observed_at = await _clamp_to_db_clock(db, scan.observed_at, lifecycle)
     board_id, watermark = await _lock_board(db, board)
 
@@ -107,9 +114,12 @@ async def apply_board_scan(
         watermark is None or observed_at >= watermark + lifecycle.absence_spacing
     )
     jobs_closed = 0
+    jobs_upserted = 0
 
+    # A FAILED scan has no usable listing: whatever it carries is ignored,
+    # never written, and never counted.
     if scan.outcome is not ScanOutcome.FAILED:
-        await _apply_presence(db, board_id, scan, observed_at, complete)
+        jobs_upserted = await _apply_presence(db, board_id, scan, observed_at, complete)
     if complete:
         await _stamp_checked(db, board_id, observed_at)
     if absence_counted:
@@ -118,10 +128,23 @@ async def apply_board_scan(
     await _update_board_clock(db, board_id, observed_at, complete, absence_counted)
     return ApplyReport(
         status=ApplyStatus.APPLIED,
-        jobs_upserted=len(scan.jobs),
+        jobs_upserted=jobs_upserted,
         jobs_closed=jobs_closed,
         absence_counted=absence_counted,
     )
+
+
+async def _bound_waits(db: AsyncSession, persistence: PersistencePolicy) -> None:
+    """Transaction-local timeouts (set_config(..., is_local=true) is SET
+    LOCAL with bind parameters): they end with this transaction, so a pooled
+    connection never carries them into someone else's work."""
+    for setting, value in (
+        ("lock_timeout", persistence.lock_timeout),
+        ("statement_timeout", persistence.statement_timeout),
+    ):
+        await db.execute(
+            select(func.set_config(setting, f"{int(value.total_seconds() * 1000)}ms", True))
+        )
 
 
 async def _clamp_to_db_clock(
@@ -283,41 +306,64 @@ def _job_row(
 
 async def _apply_presence(
     db: AsyncSession, board_id: UUID, scan: BoardScan, observed_at: datetime, complete: bool
-) -> None:
-    table = JobPosting.__table__
+) -> int:
+    """Upserts the scan's jobs and refreshes presence. Returns jobs written."""
     checked_at = observed_at if complete else None
-    rows = {job.external_id: _job_row(job, board_id, observed_at, checked_at) for job in scan.jobs}
+    # Keyed by external_id: a duplicate inside one INSERT ... ON CONFLICT
+    # would make Postgres refuse to touch the same row twice.
+    jobs = {job.external_id: job for job in scan.jobs}
 
-    for start in range(0, len(rows), _INSERT_CHUNK):
-        chunk = list(rows.values())[start : start + _INSERT_CHUNK]
-        stmt = pg_insert(JobPosting).values(chunk)
-        new = stmt.excluded
-        is_newer = new.last_seen_at > table.c.last_seen_at
-        # Content is rewritten only by a newer scan that actually differs:
-        # an unchanged job (same content_hash) keeps its stored text, so a
-        # rescan does not re-write every description. The presence and
-        # timestamp columns below are updated regardless.
-        content_changed = and_(is_newer, new.content_hash.is_distinct_from(table.c.content_hash))
-        set_ = {
-            column: case((content_changed, new[column]), else_=table.c[column])
-            for column in _CONTENT_COLUMNS
-        }
-        set_.update(_presence_state(new.last_seen_at))
-        await db.execute(
-            stmt.on_conflict_do_update(
-                constraint="job_postings_board_id_external_id_key", set_=set_
-            )
-        )
+    # Jobs whose description was skipped (HTML budget) have an unknown
+    # description, not an absent one: they are upserted separately so the
+    # stored text is preserved.
+    for preserve_description in (False, True):
+        group = [
+            _job_row(job, board_id, observed_at, checked_at)
+            for job in jobs.values()
+            if job.description_skipped is preserve_description
+        ]
+        for start in range(0, len(group), _INSERT_CHUNK):
+            await _upsert_jobs(db, group[start : start + _INSERT_CHUNK], preserve_description)
 
     # Identified entries whose fields failed normalization are still proof
     # the job exists: refresh their presence so they are never read as absent.
-    unparsed = scan.seen_external_ids - rows.keys()
+    unparsed = scan.seen_external_ids - jobs.keys()
     if unparsed:
         await db.execute(
             update(JobPosting)
             .where(JobPosting.board_id == board_id, JobPosting.external_id.in_(unparsed))
             .values(**_presence_state(_at(observed_at)))
         )
+    return len(jobs)
+
+
+async def _upsert_jobs(
+    db: AsyncSession, rows: list[dict[str, Any]], preserve_description: bool
+) -> None:
+    table = JobPosting.__table__
+    stmt = pg_insert(JobPosting).values(rows)
+    new = stmt.excluded
+    is_newer = new.last_seen_at > table.c.last_seen_at
+    # Content is rewritten only by a newer scan that actually differs: an
+    # unchanged job (same content_hash) keeps its stored text, so a rescan
+    # does not re-write every description. The presence and timestamp
+    # columns below are updated regardless.
+    content_changed = and_(is_newer, new.content_hash.is_distinct_from(table.c.content_hash))
+    set_: dict[str, Any] = {
+        column: case((content_changed, new[column]), else_=table.c[column])
+        for column in _CONTENT_COLUMNS
+    }
+    if preserve_description:
+        # Other fields may legitimately have changed, but this scan could not
+        # read the description, so the stored one is kept. content_hash is
+        # still replaced (it was computed without the description), which
+        # makes the next scan that can read it compare as changed and
+        # restore full consistency.
+        set_["description_text"] = table.c.description_text
+    set_.update(_presence_state(new.last_seen_at))
+    await db.execute(
+        stmt.on_conflict_do_update(constraint="job_postings_board_id_external_id_key", set_=set_)
+    )
 
 
 async def _stamp_checked(db: AsyncSession, board_id: UUID, observed_at: datetime) -> None:

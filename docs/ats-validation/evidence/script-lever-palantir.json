@@ -1,0 +1,42 @@
+{
+  "provider": "lever",
+  "board": {
+    "default_page_size_no_limit": 309,
+    "created_at_in_list": true,
+    "limit_1000": {
+      "url": "https://api.lever.co/v0/postings/palantir?mode=json&skip=0&limit=1000",
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "bytes": 6008342,
+      "entries": 309
+    },
+    "limit_5": {
+      "url": "https://api.lever.co/v0/postings/palantir?mode=json&skip=0&limit=5",
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "bytes": 83429,
+      "entries": 5
+    },
+    "skip_past_end": {
+      "url": "https://api.lever.co/v0/postings/palantir?mode=json&skip=1000000&limit=100",
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "bytes": 2,
+      "entries": 0
+    }
+  },
+  "case_swapped_token": {
+    "url": "https://api.lever.co/v0/postings/PALANTIR?mode=json&skip=0",
+    "status": 404,
+    "content_type": "application/json; charset=utf-8",
+    "bytes": 41,
+    "entries": null
+  },
+  "nonexistent_board": {
+    "url": "https://api.lever.co/v0/postings/nonexistent-774bf201241e?mode=json&skip=0",
+    "status": 404,
+    "content_type": "application/json; charset=utf-8",
+    "bytes": 41,
+    "entries": null
+  }
+}

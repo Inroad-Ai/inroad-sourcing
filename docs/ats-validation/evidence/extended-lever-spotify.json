@@ -1,0 +1,180 @@
+{
+  "provider": "lever",
+  "board": "spotify",
+  "region": "global",
+  "facts": {
+    "default_listing_entries_no_limit": 81,
+    "walk": {
+      "page_size_requested": 100,
+      "page_sizes": [
+        81,
+        0
+      ],
+      "terminal_page_is_empty_200": true,
+      "terminal_requested_at_skip": 81,
+      "entries_walked": 81,
+      "equals_default_listing_count": true,
+      "same_id_set_as_default_listing": true,
+      "duplicates_across_pages": 0,
+      "pages_not_full_before_the_end": 0,
+      "created_at_descending": false
+    },
+    "ids": {
+      "count": 81,
+      "missing": 0,
+      "types": {
+        "str": 81
+      },
+      "unique": 81,
+      "duplicates": 0,
+      "accepted_by_service_charset": 81,
+      "max_length": 36
+    },
+    "job_urls_hosted": {
+      "present": 81,
+      "absent": 0,
+      "https": 81,
+      "stored_by_service": 81,
+      "on_provider_hosts": 81,
+      "on_other_hosts": 0,
+      "top_hosts": {
+        "jobs.lever.co": 81
+      },
+      "contains_job_id": 81,
+      "max_length": 66,
+      "query_strings": 0
+    },
+    "job_urls_apply": {
+      "present": 81,
+      "absent": 0,
+      "https": 81,
+      "stored_by_service": 81,
+      "on_provider_hosts": 81,
+      "on_other_hosts": 0,
+      "top_hosts": {
+        "jobs.lever.co": 81
+      },
+      "contains_job_id": 81,
+      "max_length": 72,
+      "query_strings": 0
+    },
+    "created_at": {
+      "present": 81,
+      "absent": 0,
+      "parsed_in_range": 81,
+      "dropped_unparseable_or_out_of_range": 0
+    },
+    "workplaceType_values": {
+      "hybrid": 40,
+      "remote": 27,
+      "onsite": 14
+    },
+    "commitment_values": {
+      "Permanent": 75,
+      "None": 3,
+      "Short Term": 2,
+      "Full Time Contractor": 1
+    },
+    "fields_present_on_every_entry": {
+      "id": true,
+      "text": true,
+      "hostedUrl": true,
+      "createdAt": true,
+      "categories": true,
+      "descriptionPlain": true,
+      "description": true,
+      "lists": true
+    },
+    "description_plain_raw": {
+      "present": 69,
+      "absent": 12,
+      "with_literal_tags": 0,
+      "entity_escaped_tags": 0,
+      "with_amp_entities": 0,
+      "non_ascii": 53,
+      "replacement_chars": 0,
+      "max_chars": 1992,
+      "over_input_cap": 0
+    },
+    "description_html_raw": {
+      "present": 81,
+      "absent": 0,
+      "with_literal_tags": 81,
+      "entity_escaped_tags": 0,
+      "with_amp_entities": 39,
+      "non_ascii": 55,
+      "replacement_chars": 0,
+      "max_chars": 2146,
+      "over_input_cap": 0
+    },
+    "token_case": {
+      "swapped_token": "SPOTIFY",
+      "status": 404
+    }
+  },
+  "fetch": {
+    "requests": 4,
+    "statuses": {
+      "200": 3,
+      "404": 1
+    },
+    "content_types": [
+      "application/json; charset=utf-8"
+    ],
+    "ended_on_a_different_url": 0,
+    "fetch_errors": []
+  },
+  "sizes": {
+    "largest_response_decoded_bytes": 783537,
+    "largest_response_gzip_estimate_bytes": 107416,
+    "production_decompressed_cap_bytes": 12582912,
+    "exceeds_production_decompressed_cap": false,
+    "fraction_of_decompressed_cap": 0.06
+  },
+  "adapter_replay": {
+    "default_capabilities_default_policy": {
+      "outcome": "incomplete",
+      "reason": "unverified_provider_behavior",
+      "jobs": 81,
+      "seen_ids": 81,
+      "entries": 81,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 2
+    },
+    "all_capabilities_what_if_default_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 81,
+      "seen_ids": 81,
+      "entries": 81,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 2
+    },
+    "all_capabilities_what_if_capture_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 81,
+      "seen_ids": 81,
+      "entries": 81,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 2
+    }
+  },
+  "description_after_normalization": {
+    "jobs": 81,
+    "with_description": 81,
+    "skipped_by_budget": 0,
+    "residual_tags": 0,
+    "residual_escaped_tags": 0,
+    "residual_amp_entities": 0,
+    "truncated_at_cap": 0,
+    "locations_empty": 0,
+    "workplace_mapped": 81,
+    "employment_mapped": 0,
+    "posted_at_present": 81
+  },
+  "requests_made": 0
+}

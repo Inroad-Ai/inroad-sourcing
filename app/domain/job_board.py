@@ -116,7 +116,15 @@ class NormalizedJob:
     employment_type: EmploymentType | None = None
     posted_at: datetime | None = None
     provider_updated_at: datetime | None = None
+    # None means the provider has no description for this job - a real
+    # removal, which clears any stored one. It is NOT the same as
+    # `description_skipped`.
     description_text: str | None = None
+    # The provider did send a description, but this scan's HTML parsing
+    # budget ran out before it could be read. Its content is unknown, so a
+    # stored description must be kept (see app.db.job_ingest). Not part of
+    # content_hash and never persisted.
+    description_skipped: bool = False
 
 
 class ScanOutcome(StrEnum):
@@ -261,6 +269,42 @@ class LifecyclePolicy:
 DEFAULT_LIFECYCLE_POLICY = LifecyclePolicy()
 
 
+@dataclass(frozen=True)
+class PersistencePolicy:
+    """How long one board's ingestion transaction may wait on the database.
+    Applied with SET LOCAL semantics, so it covers that transaction only and
+    never leaks to the pooled connection's next user.
+
+    lock_timeout bounds waiting for another scan of the SAME board (the only
+    lock these transactions contend on). A healthy holder finishes within
+    seconds - its work is at most ~2,000 job rows - so 10 s only trips on a
+    stuck or very slow holder, and failing is cheap: nothing was written, and
+    the next run rescans the board.
+
+    statement_timeout bounds each statement. The largest is a 500-row upsert
+    (a few MB of text); 30 s is far above that and well below the job's own
+    time limits, so a wedged statement cannot hold the board lock forever."""
+
+    lock_timeout: timedelta = timedelta(seconds=10)
+    statement_timeout: timedelta = timedelta(seconds=30)
+
+
+DEFAULT_PERSISTENCE_POLICY = PersistencePolicy()
+
+
+class PersistErrorCode(StrEnum):
+    """Why persisting a board failed - a closed, generic vocabulary. Never
+    carries database text, which can echo scraped job content."""
+
+    LOCK_TIMEOUT = "lock_timeout"
+    STATEMENT_TIMEOUT = "statement_timeout"
+    DEADLOCK = "deadlock"
+    POOL_TIMEOUT = "pool_timeout"
+    CONNECTION_ERROR = "connection_error"
+    DATABASE_ERROR = "database_error"
+    UNEXPECTED_ERROR = "unexpected_error"
+
+
 class ApplyStatus(StrEnum):
     APPLIED = "applied"
     ALREADY_APPLIED = "already_applied"  # same (run, board) delivered twice
@@ -274,6 +318,8 @@ class ApplyReport:
     jobs_upserted: int = 0
     jobs_closed: int = 0
     absence_counted: bool = False
+    # Set only with PERSIST_FAILED.
+    error_code: PersistErrorCode | None = None
 
 
 class JobScanSink(Protocol):
@@ -299,6 +345,7 @@ class BoardReport:
     outcome: ScanOutcome
     reason: ScanReason | None
     persistence: ApplyStatus
+    persistence_error: PersistErrorCode | None = None
     entries_seen: int = 0
     jobs_normalized: int = 0
     dropped_malformed: int = 0

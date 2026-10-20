@@ -197,6 +197,20 @@ Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
   `app/jobs/job_scan_sink.py` - so an extraction failure cannot discard
   ingested jobs and a job-persistence failure can never fail a run. The
   outcome is reported in `research_runs.jobs_summary`, also on failed runs.
+  Each board's transaction sets transaction-local `lock_timeout` (10 s) and
+  `statement_timeout` (30 s) (`PersistencePolicy`): a timeout is a controlled
+  `persist_failed` with a `persistence_error` code, nothing is written, and
+  the next delivery just applies. Never log a database exception's text or
+  traceback on this path - SQLAlchemy/Postgres echo bound parameters, i.e.
+  scraped descriptions; `app/db/persist_error.py` reduces an error to a code,
+  the exception class and the SQLSTATE, and that is all that is logged.
+- **Descriptions:** `NormalizedJob.description_text=None` means the provider
+  has no description and clears the stored one; `description_skipped=True`
+  means the scan's HTML budget ran out before it could be read, so the stored
+  text is kept (other fields still update). Keep the two distinct.
+  Greenhouse sends `content` entity-escaped (`&lt;p&gt;...`); the Greenhouse
+  adapter unescapes it (`normalize.unescape_markup`) so it is parsed as HTML -
+  which also means it now counts against the HTML budget.
 - **Network:** adapters pass `allowed_hosts` to `SafeFetcher.fetch` - exact
   host, https, port 443, validated on every redirect hop, on top of (never
   instead of) the DNS/IP checks. Hosts are constants in the adapters, never

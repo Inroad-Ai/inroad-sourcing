@@ -205,13 +205,25 @@ research_company(run_id) -> CompanyResearchService
 
   This hits real public APIs - run it by hand against boards you are happy
   to probe (use one with 100+ postings), never in CI.
+
+  `scripts/validate_ats_provider_extended.py` does the fuller check (full Lever
+  walk, `meta.total` equality, IDs, URLs, redirects, description encoding, enum
+  coverage, size vs. caps, and a replay through the real adapters); it is
+  throttled and capped, caches responses outside the repo, and reports
+  `listing_state` so a failed fetch can never look like an empty board.
+  `scripts/analyze_ats_validation_cache.py` re-analyzes that cache offline. The
+  first full run, its evidence and its open decisions are in
+  `docs/ats-validation/REPORT.md`.
 - **Limits** (`JobBoardPolicy`): 3 boards/run, 20 pages/board, 45 requests,
   2,000 jobs/board, 8 MiB compressed / 12 MiB decompressed responses (sized for
   the ~9x worst-case JSON memory inflation across 2 concurrent boards; a larger
   listing fails closed), 5M characters of HTML parsed per scan (descriptions
-  beyond it are dropped, the jobs are kept), 60 s overall.
+  beyond it are skipped - the jobs are kept, and a skipped description never
+  overwrites one already stored), 60 s overall. Each board's database
+  transaction waits at most 10 s for a lock and 30 s per statement.
 - **Reporting.** `GET /v1/company-research/{id}` gains an optional `jobs`
-  summary (per-board outcome, reason and counts - not the jobs themselves),
+  summary (per-board outcome, reason, a `persistence_error` code such as
+  `lock_timeout` when the write failed, and counts - not the jobs themselves),
   also present on failed runs, since job ingestion commits independently of
   extraction. There is no jobs read endpoint yet.
 - **Which pages count.** A board link is only trusted from the home page and
