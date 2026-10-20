@@ -4,6 +4,7 @@ the shared budget/deadline, bounded concurrency, and the sink contract."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 
 import pytest
@@ -21,6 +22,7 @@ from app.domain.job_board import (
     JobBoardPolicy,
     JobIngestionStatus,
     JobProvider,
+    PersistErrorCode,
     ScanOutcome,
     ScanReason,
 )
@@ -207,6 +209,25 @@ async def test_a_raising_sink_is_contained_and_reported():
     (report,) = result.boards
     assert report.persistence is ApplyStatus.PERSIST_FAILED
     assert result.status is JobIngestionStatus.FAILED
+    assert report.persistence_error is PersistErrorCode.UNEXPECTED_ERROR
+
+
+async def test_the_sink_backstop_logs_the_error_class_but_never_its_text(caplog):
+    """A misbehaving sink might raise a database error whose text echoes a
+    scraped description; the service must not copy that into the log."""
+    secret = "SCRAPED-DESCRIPTION-SENTINEL"
+
+    class LeakySink:
+        async def accept(self, board, board_scan):
+            raise RuntimeError(f"INSERT failed [parameters: ('{secret}',)]")
+
+    with caplog.at_level(logging.DEBUG):
+        await stub_services(ok_scan).run([discovered(ACME_GREENHOUSE)], LeakySink())
+
+    (record,) = [r for r in caplog.records if r.getMessage() == "job_ingest.sink_error"]
+    assert record.exc_info is None
+    assert record.extra_fields == {"error_class": "RuntimeError"}
+    assert secret not in caplog.text
 
 
 async def test_unregistered_provider_fails_that_board_only():

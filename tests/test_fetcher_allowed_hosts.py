@@ -9,7 +9,7 @@ import pytest
 
 from app.domain.budget import DiscoveryBudget
 from app.domain.website_discovery import DiscoveryFailureReason, DiscoveryPolicy
-from app.net.fetcher import FetchError, SafeFetcher
+from app.net.fetcher import FetchError, SafeFetcher, _is_unparseable_location
 from app.net.ssrf import UnsafeURLError, validate_allowed_destination
 from tests.mock_transport import StreamingMockTransport, streaming_response
 
@@ -126,3 +126,49 @@ def test_validate_allowed_destination_accepts_exact_host_only():
     validate_allowed_destination("https://api.lever.co:443/v0/x", ALLOWED)
     with pytest.raises(UnsafeURLError):
         validate_allowed_destination("https://api.lever.co:99999/x", ALLOWED)  # invalid port
+
+
+# --- malformed redirect targets are a typed rejection, never an untyped error -----------
+
+MALFORMED_LOCATIONS = [
+    "https://[bad/x",  # urljoin: unbalanced IPv6 bracket -> ValueError
+    "http://[::1",
+    "https://ex\x00ample.com/",  # httpx.InvalidURL: NUL in host
+    "https://" + "a" * 70_000 + ".com/",  # httpx.InvalidURL: oversized host
+]
+
+
+@pytest.mark.parametrize("location", MALFORMED_LOCATIONS)
+@pytest.mark.parametrize("allowed", [ALLOWED, None], ids=["allowed_hosts", "unrestricted"])
+async def test_a_malformed_redirect_location_is_a_typed_rejection(location, allowed):
+    recorder = Recorder(lambda r: streaming_response(302, headers={"location": location}))
+    policy = DiscoveryPolicy()
+    fetcher = SafeFetcher(policy, transport=recorder.transport)
+    try:
+        with pytest.raises(FetchError) as exc_info:
+            await fetcher.fetch(
+                "https://api.lever.co/v0/postings/x",
+                budget=DiscoveryBudget(policy),
+                allowed_hosts=allowed,
+            )
+    finally:
+        await fetcher.aclose()
+
+    assert exc_info.value.reason == DiscoveryFailureReason.REDIRECT_REJECTED
+    # One request, no retries: this is the server's answer, not a transient
+    # fault, and the unparseable target was never requested.
+    assert recorder.hosts == ["api.lever.co"]
+    assert location[:40] not in exc_info.value.message  # attacker-controlled text is not echoed
+
+
+def test_httpx_still_reports_a_bad_location_the_way_the_fetcher_expects():
+    """_is_unparseable_location matches httpx's message. If an httpx upgrade
+    rewords it, this fails - rather than the fetcher quietly going back to
+    retrying a malformed redirect as if it were a network error."""
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(302, headers={"location": "https://ex\x00ample.com/"})
+    )
+    client = httpx.Client(transport=transport, follow_redirects=False)  # public API only
+    with client, pytest.raises(httpx.RemoteProtocolError) as exc_info:
+        client.get("https://api.lever.co/x")
+    assert _is_unparseable_location(exc_info.value)

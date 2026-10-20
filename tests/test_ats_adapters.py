@@ -4,7 +4,9 @@ guarantee. No live ATS."""
 
 from __future__ import annotations
 
+import asyncio
 import gzip
+import html
 import json
 
 import httpx
@@ -360,22 +362,107 @@ async def test_request_budget_exhaustion_fails_the_scan():
 # --- resource bounds ----------------------------------------------------------
 
 
-async def test_html_parsing_is_budgeted_per_scan_and_over_budget_jobs_are_still_ingested():
-    """Ten HTML descriptions against a budget that fits about three: the
-    rest lose their description (counted), but every job is still ingested."""
-    html = "<p>" + "word " * 100 + "</p>"
-    payload = greenhouse_payload([greenhouse_job(i, content=html) for i in range(1, 11)])
-    policy = JobBoardPolicy(max_html_chars_per_scan=len(html) * 3 + 10)
+HTML = "<p>" + "word " * 100 + "</p>"  # 511 characters
+LEVER_PAGE_SIZE = 2
 
-    result = await Run(lambda r: json_response(payload), policy).scan(
-        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+
+def _greenhouse_board(count, body=HTML):
+    payload = greenhouse_payload([greenhouse_job(i, content=body) for i in range(1, count + 1)])
+    return GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE, lambda r: json_response(payload)
+
+
+def _ashby_board(count, body=HTML):
+    ids = [f"{i:08d}-1111-1111-1111-111111111111" for i in range(1, count + 1)]
+    payload = {"jobs": [ashby_job(i, descriptionHtml=body) for i in ids]}
+    return AshbyAdapter(VERIFIED), ACME_ASHBY, lambda r: json_response(payload)
+
+
+def _lever_board(count, body=HTML):
+    postings = [
+        lever_posting(f"p{i}", description=body, descriptionPlain=None) for i in range(1, count + 1)
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        skip = int(request.url.params["skip"])
+        return json_response(postings[skip : skip + LEVER_PAGE_SIZE])
+
+    return LeverAdapter(VERIFIED), ACME_LEVER, handler
+
+
+BOARDS = pytest.mark.parametrize(
+    "make_board",
+    [
+        pytest.param(_greenhouse_board, id="greenhouse"),
+        pytest.param(_lever_board, id="lever-multi-page"),
+        pytest.param(_ashby_board, id="ashby"),
+    ],
+)
+
+
+def _budget_for(descriptions: int) -> JobBoardPolicy:
+    return JobBoardPolicy(
+        max_html_chars_per_scan=len(HTML) * descriptions + 5, page_size=LEVER_PAGE_SIZE
     )
 
+
+@BOARDS
+async def test_html_budget_is_one_allowance_per_scan_not_per_page_or_entry(make_board):
+    """Seven HTML descriptions against room for three. The first three in
+    provider order get text, the rest are skipped (and flagged), every job
+    is still ingested, and the scan is still COMPLETE."""
+    adapter, ref, handler = make_board(7)
+    run = Run(handler, _budget_for(3))
+    result = await run.scan(adapter, ref)
+
     assert result.outcome is ScanOutcome.COMPLETE  # a skipped description is not a skipped job
-    assert len(result.jobs) == 10
-    with_text = [j for j in result.jobs if j.description_text]
-    assert len(with_text) == 3
-    assert result.stats.descriptions_skipped == 7
+    assert len(result.jobs) == 7
+    assert [bool(j.description_text) for j in result.jobs] == [True] * 3 + [False] * 4
+    assert [j.description_skipped for j in result.jobs] == [False] * 3 + [True] * 4
+    assert result.stats.descriptions_skipped == 4
+
+
+async def test_lever_spreads_one_budget_across_pages():
+    adapter, ref, handler = _lever_board(7)  # four data pages of two (the last has one)
+    run = Run(handler, _budget_for(3))
+    result = await run.scan(adapter, ref)
+
+    assert result.stats.pages_fetched == 5  # 4 data pages + the empty page that ends the list
+    # The third description is the first entry of page two, so the allowance
+    # demonstrably carried over the page boundary rather than resetting.
+    assert [j.external_id for j in result.jobs if j.description_text] == ["p1", "p2", "p3"]
+
+
+@BOARDS
+async def test_concurrent_scans_have_independent_budgets(make_board):
+    adapter, ref, handler = make_board(5)
+    policy = _budget_for(2)
+    first, second = await asyncio.gather(
+        Run(handler, policy).scan(adapter, ref),  # one shared adapter instance
+        Run(handler, policy).scan(adapter, ref),
+    )
+    for result in (first, second):
+        assert [bool(j.description_text) for j in result.jobs] == [True] * 2 + [False] * 3
+        assert result.stats.descriptions_skipped == 3
+
+
+@BOARDS
+async def test_a_later_scan_starts_with_a_fresh_budget(make_board):
+    adapter, ref, handler = make_board(4)
+    policy = _budget_for(2)
+    results = [await Run(handler, policy).scan(adapter, ref) for _ in range(2)]
+    assert [r.stats.descriptions_skipped for r in results] == [2, 2]
+    assert all(sum(bool(j.description_text) for j in r.jobs) == 2 for r in results)
+
+
+@BOARDS
+async def test_plain_text_descriptions_do_not_consume_the_html_budget(make_board):
+    adapter, ref, handler = make_board(3, body="plain words " * 50)  # no markup: never parsed
+    result = await Run(handler, JobBoardPolicy(max_html_chars_per_scan=0, page_size=2)).scan(
+        adapter, ref
+    )
+    assert all(j.description_text for j in result.jobs)
+    assert not any(j.description_skipped for j in result.jobs)
+    assert result.stats.descriptions_skipped == 0
 
 
 async def test_the_default_budget_covers_a_realistic_large_board():
@@ -451,3 +538,71 @@ async def test_a_listing_just_under_the_caps_is_still_ingested():
         GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
     )
     assert result.outcome is ScanOutcome.COMPLETE and len(result.jobs) == 299
+
+
+@pytest.mark.parametrize("location", ["https://[bad/x", "https://ex\x00ample.com/"])
+async def test_a_malformed_redirect_is_a_redirect_rejection_not_an_unexpected_error(location):
+    run = Run(lambda r: streaming_response(302, headers={"location": location}))
+    result = await run.scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.REDIRECT_REJECTED)
+
+
+# --- Greenhouse content is entity-escaped markup --------------------------------------
+
+ESCAPED_CONTENT = "&lt;p&gt;We build &amp;amp; ship &lt;b&gt;software&lt;/b&gt;.&lt;/p&gt;"
+
+
+async def test_greenhouse_escaped_content_is_stored_as_clean_text():
+    payload = greenhouse_payload([greenhouse_job(1, content=ESCAPED_CONTENT)])
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    (job,) = result.jobs
+    assert job.description_text == "We build & ship software."
+    assert "&lt;" not in job.description_text and "<" not in job.description_text
+
+
+async def test_greenhouse_content_with_real_tags_is_still_parsed_as_before():
+    payload = greenhouse_payload([greenhouse_job(1, content="<p>We build <b>software</b>.</p>")])
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert result.jobs[0].description_text == "We build software."
+
+
+async def test_unescaped_greenhouse_html_is_charged_to_the_html_budget():
+    """Escaped content used to bypass the budget (no '<' to trigger parsing).
+    Once it is real HTML it must be accounted for like any other."""
+    payload = greenhouse_payload([greenhouse_job(i, content=ESCAPED_CONTENT) for i in range(1, 6)])
+    charged = len(html.unescape(ESCAPED_CONTENT))  # what the parser is actually handed
+    budget_for_two = charged * 2 + 5
+    result = await Run(
+        lambda r: json_response(payload), JobBoardPolicy(max_html_chars_per_scan=budget_for_two)
+    ).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+
+    assert [bool(j.description_text) for j in result.jobs] == [True] * 2 + [False] * 3
+    assert [j.description_skipped for j in result.jobs] == [False] * 2 + [True] * 3
+    assert result.stats.descriptions_skipped == 3
+
+
+async def test_greenhouse_escaped_description_does_not_leak_markup_through_the_database(db_session):
+    """The whole path: escaped payload -> adapter -> database row."""
+    from sqlalchemy import select
+
+    from app.db import job_ingest as job_ingest_db
+    from app.models.job_posting import JobPosting
+    from tests.ats_helpers import discovered
+
+    payload = greenhouse_payload([greenhouse_job(1, content=ESCAPED_CONTENT)])
+    scan = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    await job_ingest_db.apply_board_scan(
+        db_session,
+        research_run_id=None,
+        domain="acme.com",
+        board=discovered(ACME_GREENHOUSE),
+        scan=scan,
+    )
+    row = await db_session.scalar(select(JobPosting))
+    assert row.description_text == "We build & ship software."

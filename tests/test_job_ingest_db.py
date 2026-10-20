@@ -17,12 +17,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ats import normalize
+from app.ats.base import ScanContext
+from app.ats.greenhouse import GreenhouseAdapter
 from app.db import job_ingest as job_ingest_db
 from app.db import research_run as research_run_db
+from app.domain.budget import JobBoardBudget
 from app.domain.job_board import (
     ApplyStatus,
     BoardDiscoverySource,
     BoardRef,
+    JobBoardPolicy,
     JobProvider,
     ScanOutcome,
     ScanReason,
@@ -31,14 +35,20 @@ from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
 from app.models.job_posting import JobPosting
+from app.net.fetcher import SafeFetcher
 from tests.ats_helpers import (
     ACME_GREENHOUSE,
     ACME_LEVER,
     T0,
+    VERIFIED,
     at,
     discovered,
+    greenhouse_job,
+    greenhouse_payload,
     job,
+    json_response,
     scan,
+    transport_for,
 )
 
 DOMAIN = "acme.com"
@@ -648,6 +658,7 @@ async def test_a_failed_scan_carrying_jobs_cannot_insert_or_overwrite_postings(d
     report = await apply(db_session, poisoned)
 
     assert report.status is ApplyStatus.APPLIED and report.absence_counted is False
+    assert report.jobs_upserted == 0  # nothing was written, so nothing is reported as written
     after = await posting(db_session, "1")
     assert (after.title, after.content_hash, after.last_seen_at, after.last_checked_at) == snapshot
     assert await posting(db_session, "2") is None
@@ -841,3 +852,193 @@ async def test_the_same_scans_can_close_a_job_under_one_commit_order_and_not_ano
     late_sighting = [specs[0], specs[1], specs[3], specs[4], specs[2]]  # 510 commits last
     shuffled = await _final_state(db_session, late_sighting)
     assert (shuffled.status, shuffled.missed_scans) == ("closed", 2)
+
+
+# --- skipped descriptions never erase stored ones -------------------------------------
+
+
+async def description_of(db: AsyncSession, external_id: str = "1"):
+    row = await posting(db, external_id)
+    return row.description_text, row.title, row.content_hash
+
+
+def described(external_id="1", title="Engineer", *, body="Full text", skipped=False, digest):
+    return job(
+        external_id,
+        title,
+        content_hash=digest,
+        description_text=None if skipped else body,
+        description_skipped=skipped,
+    )
+
+
+async def test_full_then_skipped_then_full_budget_keeps_the_description(db_session):
+    await apply(db_session, scan([described(digest="full-1")], observed_at=T0))
+    assert await description_of(db_session) == ("Full text", "Engineer", "full-1")
+
+    # The budget ran out for this job. Its title also changed, which is a
+    # legitimate update; its description is unknown, not gone.
+    await apply(
+        db_session,
+        scan(
+            [described(title="Senior Engineer", skipped=True, digest="skip-1")], observed_at=at(2)
+        ),
+    )
+    row = await posting(db_session, "1")
+    assert (row.description_text, row.title, row.last_seen_at) == (
+        "Full text",
+        "Senior Engineer",
+        at(2),
+    )
+
+    await apply(
+        db_session,
+        scan([described(title="Senior Engineer", digest="full-2")], observed_at=at(4)),
+    )
+    assert await description_of(db_session) == ("Full text", "Senior Engineer", "full-2")
+
+
+async def test_a_description_the_provider_removed_is_still_cleared(db_session):
+    """Skipped (unknown) and removed (known to be gone) must stay different."""
+    await apply(db_session, scan([described(digest="has")], observed_at=T0))
+    await apply(
+        db_session,
+        scan([described(body=None, skipped=False, digest="removed")], observed_at=at(2)),
+    )
+    assert (await description_of(db_session))[0] is None
+
+
+async def test_a_job_first_seen_with_a_skipped_description_gets_it_on_the_next_scan(db_session):
+    await apply(db_session, scan([described(skipped=True, digest="skip")], observed_at=T0))
+    assert (await description_of(db_session))[0] is None  # nothing to preserve yet
+
+    await apply(db_session, scan([described(digest="full")], observed_at=at(2)))
+    assert (await description_of(db_session))[0] == "Full text"
+
+
+async def test_a_stale_skipped_scan_cannot_touch_content(db_session):
+    await apply(db_session, scan([described(title="Newest", digest="new")], observed_at=at(5)))
+    await apply(
+        db_session, scan([described(title="Old", skipped=True, digest="old")], observed_at=at(1))
+    )
+    assert await description_of(db_session) == ("Full text", "Newest", "new")
+
+
+async def test_repeated_skipped_scans_do_not_rewrite_content_once_stable(db_session):
+    await apply(db_session, scan([described(digest="full")], observed_at=T0))
+    await apply(
+        db_session, scan([described(title="A", skipped=True, digest="skip")], observed_at=at(1))
+    )
+    # Same hash again: the content gate holds even for a different surface value.
+    await apply(
+        db_session,
+        scan([described(title="IGNORED", skipped=True, digest="skip")], observed_at=at(2)),
+    )
+    row = await posting(db_session, "1")
+    assert (row.title, row.description_text, row.last_seen_at) == ("A", "Full text", at(2))
+
+
+async def test_skipped_and_read_jobs_in_one_scan_are_handled_independently(db_session):
+    await apply(
+        db_session,
+        scan(
+            [
+                described("1", body="Text 1", digest="a1"),
+                described("2", body="Text 2", digest="b1"),
+            ],
+            observed_at=T0,
+        ),
+    )
+    await apply(
+        db_session,
+        scan(
+            [
+                described("1", skipped=True, digest="a2"),  # unknown: keep Text 1
+                described("2", body="Text 2 revised", digest="b2"),  # read: replace
+            ],
+            observed_at=at(2),
+        ),
+    )
+    assert (await description_of(db_session, "1"))[0] == "Text 1"
+    assert (await description_of(db_session, "2"))[0] == "Text 2 revised"
+
+
+async def test_a_skipped_description_still_reopens_a_closed_job_and_resets_its_streak(db_session):
+    await apply(db_session, scan([described(digest="full")], observed_at=T0))
+    await apply(db_session, absent(at(2)))
+    await apply(db_session, absent(at(4)))
+    assert (await posting(db_session, "1")).status == "closed"
+
+    await apply(db_session, scan([described(skipped=True, digest="skip")], observed_at=at(6)))
+    row = await posting(db_session, "1")
+    assert (row.status, row.closed_at, row.missed_scans, row.description_text) == (
+        "open",
+        None,
+        0,
+        "Full text",
+    )
+
+
+async def test_budget_exhaustion_through_a_real_adapter_never_loses_stored_text(db_session):
+    """End to end: the adapter really runs out of budget on the second scan."""
+    html = "<p>" + "responsibilities " * 40 + "</p>"
+    payload = greenhouse_payload([greenhouse_job(1, content=html), greenhouse_job(2, content=html)])
+
+    async def scan_with(policy: JobBoardPolicy, when):
+        fetcher = SafeFetcher(policy, transport=transport_for(lambda r: json_response(payload)))
+        ctx = ScanContext(fetcher, JobBoardBudget(policy), policy)
+        try:
+            return await GreenhouseAdapter(VERIFIED).scan(ACME_GREENHOUSE, ctx, when)
+        finally:
+            await fetcher.aclose()
+
+    full = await scan_with(JobBoardPolicy(), T0)
+    await apply(db_session, full)
+    stored = {j.external_id: j.description_text for j in full.jobs}
+    assert all(stored.values())
+
+    starved = await scan_with(JobBoardPolicy(max_html_chars_per_scan=0), at(2))
+    assert starved.stats.descriptions_skipped == 2
+    assert all(j.description_skipped for j in starved.jobs)
+    await apply(db_session, starved)
+    for external_id, expected in stored.items():
+        assert (await posting(db_session, external_id)).description_text == expected
+
+    await apply(db_session, await scan_with(JobBoardPolicy(), at(4)))
+    for external_id, expected in stored.items():
+        assert (await posting(db_session, external_id)).description_text == expected
+
+
+async def test_incomplete_scans_report_the_jobs_they_wrote(db_session):
+    report = await apply(
+        db_session,
+        scan(
+            [job("1"), job("2")],
+            observed_at=T0,
+            outcome=ScanOutcome.INCOMPLETE,
+            reason=ScanReason.PAGE_LIMIT_REACHED,
+        ),
+    )
+    assert report.jobs_upserted == 2 and await count(db_session, JobPosting) == 2
+
+
+async def test_the_absence_step_never_counts_a_job_the_scan_listed_whatever_ran_before_it(
+    db_session,
+):
+    """`_apply_absence` is only reached after presence has refreshed every
+    listed job, which makes its own "not in the scan's listing" filter look
+    redundant. It is a second line of defence, and it must hold on its own:
+    called with nothing having refreshed the listed job, it still must not
+    count that job as absent."""
+    from app.domain.job_board import DEFAULT_LIFECYCLE_POLICY
+
+    await apply(db_session, scan([job("1"), job("2")], observed_at=T0))
+    board_id = (await board(db_session)).id
+
+    closed = await job_ingest_db._apply_absence(
+        db_session, board_id, scan([job("1")], observed_at=at(3)), at(3), DEFAULT_LIFECYCLE_POLICY
+    )
+
+    assert closed == 0
+    assert (await posting(db_session, "1")).missed_scans == 0  # listed: untouched
+    assert (await posting(db_session, "2")).missed_scans == 1  # unlisted: counted

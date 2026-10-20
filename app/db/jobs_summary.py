@@ -28,6 +28,7 @@ def _board_to_dict(report: BoardReport) -> dict[str, Any]:
         "outcome": report.outcome.value,
         "reason": report.reason.value if report.reason else None,
         "persistence": report.persistence.value,
+        "persistence_error": report.persistence_error.value if report.persistence_error else None,
         "entries_seen": report.entries_seen,
         "jobs_normalized": report.jobs_normalized,
         "dropped_malformed": report.dropped_malformed,

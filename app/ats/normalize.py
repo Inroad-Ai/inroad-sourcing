@@ -9,6 +9,7 @@ here touches the network or the database."""
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from collections.abc import Iterable
@@ -100,18 +101,45 @@ def html_to_text(
 ) -> str | None:
     """Plain text from provider-supplied HTML (or plain text). Nothing is
     executed or fetched; input size is capped per description, and HTML is
-    additionally charged against `budget` when one is given."""
+    additionally charged against `budget` when one is given. None covers
+    both "nothing there" and "over budget" - use `describe` to tell them
+    apart."""
+    return describe(value, max_chars=max_chars, budget=budget)[0]
+
+
+def unescape_markup(value: Any) -> Any:
+    """Undo one level of HTML-entity escaping when `value` is escaped markup.
+
+    Greenhouse sends a job's `content` as escaped HTML ("&lt;p&gt;Hello
+    &amp;amp; ..."): there is no literal "<", so without this it is treated as
+    plain text and the tags survive into the stored description (observed on
+    100% of 1,858 entries across three real boards). "Escaped markup" is
+    deliberately narrow - it has "&lt;" and no literal "<" - so real HTML
+    that merely mentions "&lt;" in its text, and plain text, are left alone.
+    Non-strings pass through."""
+    if isinstance(value, str) and "&lt;" in value and "<" not in value:
+        return html.unescape(value)
+    return value
+
+
+def describe(
+    value: Any, *, max_chars: int = MAX_DESCRIPTION_CHARS, budget: TextBudget | None = None
+) -> tuple[str | None, bool]:
+    """(text, skipped). `skipped` is True only when the provider sent HTML
+    that was not read because `budget` ran out: the description exists but
+    its content is unknown, which is a different fact from (None, False),
+    "the provider has no description"."""
     if not isinstance(value, str) or not value.strip():
-        return None
+        return None, False
     raw = value[:_MAX_HTML_INPUT_CHARS]
     if "<" in raw:
         if budget is not None and not budget.take(len(raw)):
-            return None
+            return None, True
         raw = _extract_text(raw)
     text = _UNSAFE_CHARS.sub("", raw)
     text = "\n".join(_WHITESPACE.sub(" ", line).strip() for line in text.splitlines())
     text = _BLANK_LINES.sub("\n\n", text).strip()
-    return text[:max_chars] or None
+    return text[:max_chars] or None, False
 
 
 class _TextExtractor(HTMLParser):
@@ -274,6 +302,7 @@ def build_job(
     if clean_title is None or url is None:
         return None
 
+    description_text, description_skipped = describe(description, budget=text_budget)
     fields: dict[str, Any] = {
         "title": clean_title,
         "source_url": url,
@@ -283,9 +312,14 @@ def build_job(
         "employment_type": employment,
         "posted_at": posted_at,
         "provider_updated_at": provider_updated_at,
-        "description_text": html_to_text(description, budget=text_budget),
+        "description_text": description_text,
     }
-    return NormalizedJob(external_id=external_id, content_hash=_content_hash(fields), **fields)
+    return NormalizedJob(
+        external_id=external_id,
+        content_hash=_content_hash(fields),
+        description_skipped=description_skipped,
+        **fields,
+    )
 
 
 def _content_hash(fields: dict[str, Any]) -> str:

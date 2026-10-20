@@ -1,0 +1,184 @@
+{
+  "provider": "ashby",
+  "board": "ramp",
+  "region": "global",
+  "facts": {
+    "fetch_error": null,
+    "listing_shape": [
+      "apiVersion",
+      "jobs"
+    ],
+    "api_version": "1",
+    "entries": 169,
+    "isListed_values": {
+      "True": 169
+    },
+    "unlisted_entries": 0,
+    "ids": {
+      "count": 169,
+      "missing": 0,
+      "types": {
+        "str": 169
+      },
+      "unique": 169,
+      "duplicates": 0,
+      "accepted_by_service_charset": 169,
+      "max_length": 36
+    },
+    "id_equals_job_url_last_segment": 169,
+    "job_urls": {
+      "present": 169,
+      "absent": 0,
+      "https": 169,
+      "stored_by_service": 169,
+      "on_provider_hosts": 169,
+      "on_other_hosts": 0,
+      "top_hosts": {
+        "jobs.ashbyhq.com": 169
+      },
+      "contains_job_id": 169,
+      "max_length": 66,
+      "query_strings": 0
+    },
+    "apply_urls": {
+      "present": 169,
+      "absent": 0,
+      "https": 169,
+      "stored_by_service": 169,
+      "on_provider_hosts": 169,
+      "on_other_hosts": 0,
+      "top_hosts": {
+        "jobs.ashbyhq.com": 169
+      },
+      "contains_job_id": 169,
+      "max_length": 78,
+      "query_strings": 0
+    },
+    "published_at": {
+      "present": 169,
+      "absent": 0,
+      "parsed_in_range": 169,
+      "dropped_unparseable_or_out_of_range": 0
+    },
+    "workplaceType_values": {
+      "Hybrid": 139,
+      "OnSite": 17,
+      "Remote": 13
+    },
+    "employmentType_values": {
+      "FullTime": 161,
+      "Intern": 5,
+      "Temporary": 3
+    },
+    "isRemote_values": {
+      "True": 152,
+      "False": 17
+    },
+    "fields_present_on_every_entry": {
+      "id": true,
+      "title": true,
+      "jobUrl": true,
+      "publishedAt": true,
+      "isListed": true,
+      "descriptionHtml": true,
+      "descriptionPlain": true,
+      "location": true
+    },
+    "description_html_raw": {
+      "present": 169,
+      "absent": 0,
+      "with_literal_tags": 169,
+      "entity_escaped_tags": 2,
+      "with_amp_entities": 169,
+      "non_ascii": 169,
+      "replacement_chars": 0,
+      "max_chars": 16816,
+      "over_input_cap": 0
+    },
+    "description_plain_raw": {
+      "present": 169,
+      "absent": 0,
+      "with_literal_tags": 0,
+      "entity_escaped_tags": 0,
+      "with_amp_entities": 0,
+      "non_ascii": 169,
+      "replacement_chars": 0,
+      "max_chars": 12168,
+      "over_input_cap": 0
+    },
+    "token_case": {
+      "swapped_token": "RAMP",
+      "status": 200,
+      "error": null
+    },
+    "stability_second_fetch": {
+      "identical_id_set": true,
+      "added": 0,
+      "removed": 0
+    }
+  },
+  "fetch": {
+    "requests": 3,
+    "statuses": {
+      "200": 3
+    },
+    "content_types": [
+      "application/json; charset=utf-8"
+    ],
+    "ended_on_a_different_url": 0,
+    "fetch_errors": []
+  },
+  "sizes": {
+    "largest_response_decoded_bytes": 2861180,
+    "largest_response_gzip_estimate_bytes": 274704,
+    "production_decompressed_cap_bytes": 12582912,
+    "exceeds_production_decompressed_cap": false,
+    "fraction_of_decompressed_cap": 0.23
+  },
+  "adapter_replay": {
+    "default_capabilities_default_policy": {
+      "outcome": "incomplete",
+      "reason": "unverified_provider_behavior",
+      "jobs": 169,
+      "seen_ids": 169,
+      "entries": 169,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    },
+    "all_capabilities_what_if_default_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 169,
+      "seen_ids": 169,
+      "entries": 169,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    },
+    "all_capabilities_what_if_capture_policy": {
+      "outcome": "complete",
+      "reason": null,
+      "jobs": 169,
+      "seen_ids": 169,
+      "entries": 169,
+      "dropped_malformed": 0,
+      "descriptions_skipped": 0,
+      "pages_fetched": 1
+    }
+  },
+  "description_after_normalization": {
+    "jobs": 169,
+    "with_description": 169,
+    "skipped_by_budget": 0,
+    "residual_tags": 0,
+    "residual_escaped_tags": 0,
+    "residual_amp_entities": 0,
+    "truncated_at_cap": 0,
+    "locations_empty": 0,
+    "workplace_mapped": 169,
+    "employment_mapped": 169,
+    "posted_at_present": 169
+  },
+  "requests_made": 0
+}

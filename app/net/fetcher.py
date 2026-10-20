@@ -147,7 +147,7 @@ class SafeFetcher:
                         DiscoveryFailureReason.REDIRECT_REJECTED,
                         f"redirect response from {current_url} had no Location header",
                     )
-                current_url = urljoin(current_url, location)
+                current_url = _resolve_redirect(current_url, location)
                 continue
 
             body = await self._read_limited_body(response)
@@ -202,6 +202,11 @@ class SafeFetcher:
                     str(exc),
                 ) from exc
             except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and _is_unparseable_location(exc):
+                    raise FetchError(
+                        DiscoveryFailureReason.REDIRECT_REJECTED,
+                        f"redirect from {url} has an unparseable Location",
+                    ) from exc
                 last_exc = exc
                 if attempt < _MAX_RETRIES:
                     continue
@@ -253,6 +258,34 @@ class SafeFetcher:
             await response.aclose()
 
         return b"".join(chunks)
+
+
+def _resolve_redirect(current_url: str, location: str) -> str:
+    """The next hop's URL, or a typed rejection if the server's Location
+    cannot be resolved. urljoin raises ValueError for e.g. an unbalanced IPv6
+    bracket; left alone it would escape as an untyped error from a response
+    we do not control. (Locations httpx itself cannot parse never get this
+    far - see _is_unparseable_location.)"""
+    try:
+        return urljoin(current_url, location)
+    except ValueError as exc:
+        raise FetchError(
+            DiscoveryFailureReason.REDIRECT_REJECTED,
+            f"redirect from {current_url} has an unparseable Location",
+        ) from exc
+
+
+def _is_unparseable_location(exc: httpx.RemoteProtocolError) -> bool:
+    """httpx builds the redirect request inside send() even though we never
+    follow redirects, and raises RemoteProtocolError("Invalid URL in location
+    header: ...") when the Location is malformed (NUL or oversized host,
+    unbalanced bracket, ...). That is the server's answer, not a transient
+    network fault: retrying it just sends the same request again. Matching on
+    the message is the only handle httpx gives (the error has no type or
+    cause); tests/test_fetcher_allowed_hosts.py pins it, so an httpx upgrade
+    that changes the wording fails there instead of silently reverting to
+    retrying."""
+    return "location header" in str(exc).lower()
 
 
 def _validate_content_type(

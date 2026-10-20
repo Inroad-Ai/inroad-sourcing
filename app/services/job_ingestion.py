@@ -33,6 +33,7 @@ from app.domain.job_board import (
     JobIngestionStatus,
     JobProvider,
     JobScanSink,
+    PersistErrorCode,
     ScanOutcome,
     ScanReason,
     board_priority_key,
@@ -154,10 +155,16 @@ def select_boards(
 async def _deliver(sink: JobScanSink, board: DiscoveredBoard, scan: BoardScan) -> ApplyReport:
     try:
         return await sink.accept(board, scan)
-    except Exception:
-        # The sink contract says it does not raise; this is the backstop.
-        logger.exception("job_ingest.sink_error")
-        return ApplyReport(status=ApplyStatus.PERSIST_FAILED)
+    except Exception as exc:
+        # The sink contract says it does not raise; this is the backstop. Log
+        # the class only: a database error's text can echo scraped content.
+        logger.error(
+            "job_ingest.sink_error",
+            extra={"extra_fields": {"error_class": type(exc).__name__}},
+        )
+        return ApplyReport(
+            status=ApplyStatus.PERSIST_FAILED, error_code=PersistErrorCode.UNEXPECTED_ERROR
+        )
 
 
 def _report(board: DiscoveredBoard, scan: BoardScan, applied: ApplyReport) -> BoardReport:
@@ -168,6 +175,7 @@ def _report(board: DiscoveredBoard, scan: BoardScan, applied: ApplyReport) -> Bo
         outcome=scan.outcome,
         reason=scan.reason,
         persistence=applied.status,
+        persistence_error=applied.error_code,
         entries_seen=scan.stats.entries_seen,
         jobs_normalized=scan.stats.jobs_normalized,
         dropped_malformed=scan.stats.dropped_malformed,

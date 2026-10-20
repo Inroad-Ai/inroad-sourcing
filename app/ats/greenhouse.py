@@ -15,7 +15,13 @@ from app.ats.base import (
     entries_at,
     path_token,
 )
-from app.ats.normalize import TextBudget, build_job, coerce_external_id, parse_iso_datetime
+from app.ats.normalize import (
+    TextBudget,
+    build_job,
+    coerce_external_id,
+    parse_iso_datetime,
+    unescape_markup,
+)
 from app.domain.job_board import BoardRef, JobProvider, NormalizedJob, ScanStats
 
 _API_HOST = "boards-api.greenhouse.io"
@@ -52,7 +58,7 @@ class GreenhouseAdapter(JobBoardAdapter):
             # rather than reporting updated_at as a publish date.
             posted_at=parse_iso_datetime(entry.get("first_published")),
             provider_updated_at=parse_iso_datetime(entry.get("updated_at")),
-            description=entry.get("content"),
+            description=unescape_markup(entry.get("content")),
             text_budget=text_budget,
         )
         if job is None:
