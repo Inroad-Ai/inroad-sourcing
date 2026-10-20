@@ -39,7 +39,8 @@ async def test_public_schema_is_untouched(test_database_url):
                     "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
                     "AND tablename IN ("
                     "'research_runs', 'source_documents', "
-                    "'structured_facts', 'evidence_excerpts'"
+                    "'structured_facts', 'evidence_excerpts', "
+                    "'job_boards', 'job_postings', 'job_board_scans', 'domain_job_boards'"
                     ")"
                 )
             )
@@ -210,3 +211,111 @@ async def test_research_runs_has_crawl_summary_column(test_database_url):
             assert data_type == "jsonb"
     finally:
         await engine.dispose()
+
+
+JOB_TABLES = ("job_boards", "job_postings", "job_board_scans", "domain_job_boards")
+
+
+async def _scalar(test_database_url, sql: str, **params):
+    engine = create_async_engine(test_database_url)
+    try:
+        async with engine.connect() as connection:
+            return await connection.scalar(text(sql), params)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("table", JOB_TABLES)
+async def test_job_ingestion_tables_live_in_sourcing_schema_only(test_database_url, table):
+    schemas = await _scalar(
+        test_database_url,
+        "SELECT array_agg(schemaname) FROM pg_tables WHERE tablename = :t",
+        t=table,
+    )
+    assert schemas == ["sourcing"]
+
+
+async def test_job_ingestion_foreign_keys_never_leave_the_sourcing_schema(test_database_url):
+    engine = create_async_engine(test_database_url)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT t.relname, rn.nspname FROM pg_constraint c "
+                    "JOIN pg_class t ON c.conrelid = t.oid "
+                    "JOIN pg_namespace n ON t.relnamespace = n.oid "
+                    "JOIN pg_class r ON c.confrelid = r.oid "
+                    "JOIN pg_namespace rn ON r.relnamespace = rn.oid "
+                    "WHERE c.contype = 'f' AND n.nspname = 'sourcing' "
+                    "AND t.relname = ANY(:tables)"
+                ),
+                {"tables": list(JOB_TABLES)},
+            )
+            referenced_schemas = {schema for _table, schema in rows.fetchall()}
+            assert referenced_schemas == {"sourcing"}
+    finally:
+        await engine.dispose()
+
+
+async def test_job_postings_identity_is_unique_per_board(test_database_url):
+    unique_columns = await _scalar(
+        test_database_url,
+        "SELECT array_agg(a.attname ORDER BY a.attnum) FROM pg_constraint c "
+        "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) "
+        "WHERE c.conname = 'job_postings_board_id_external_id_key'",
+    )
+    assert unique_columns == ["board_id", "external_id"]
+
+
+async def test_job_boards_identity_includes_provider_region_and_token_key(test_database_url):
+    unique_columns = await _scalar(
+        test_database_url,
+        "SELECT array_agg(a.attname ORDER BY a.attnum) FROM pg_constraint c "
+        "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) "
+        "WHERE c.conname = 'job_boards_provider_region_token_key'",
+    )
+    assert unique_columns == ["provider", "region", "board_token_key"]
+
+
+async def test_scan_run_fk_is_set_null_so_job_history_outlives_runs(test_database_url):
+    action = await _scalar(
+        test_database_url,
+        "SELECT confdeltype::text FROM pg_constraint "
+        "WHERE conrelid = 'sourcing.job_board_scans'::regclass "
+        "AND confrelid = 'sourcing.research_runs'::regclass",
+    )
+    assert action == "n"  # SET NULL
+
+
+async def test_research_runs_has_nullable_jobs_summary_column(test_database_url):
+    engine = create_async_engine(test_database_url)
+    try:
+        async with engine.connect() as connection:
+            row = await connection.execute(
+                text(
+                    "SELECT is_nullable, data_type FROM information_schema.columns "
+                    "WHERE table_schema = 'sourcing' AND table_name = 'research_runs' "
+                    "AND column_name = 'jobs_summary'"
+                )
+            )
+            assert row.fetchone() == ("YES", "jsonb")
+    finally:
+        await engine.dispose()
+
+
+async def test_migration_adds_no_speculative_tables(test_database_url):
+    names = await _scalar(
+        test_database_url,
+        "SELECT array_agg(tablename ORDER BY tablename) FROM pg_tables "
+        "WHERE schemaname = 'sourcing'",
+    )
+    assert names == sorted(
+        [
+            "alembic_version",
+            "research_runs",
+            "source_documents",
+            "structured_facts",
+            "evidence_excerpts",
+            *JOB_TABLES,
+        ]
+    )

@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from typing import Protocol
 
+from app.domain.job_board import JobBoardPolicy, ScanReason
 from app.domain.website_crawl import CrawlFailureReason, CrawlPolicy
 from app.domain.website_discovery import DiscoveryFailureReason, DiscoveryPolicy
 
@@ -124,4 +125,41 @@ class CrawlBudget:
             raise CrawlBudgetExceededError(
                 CrawlFailureReason.CRAWL_DEADLINE_EXCEEDED,
                 "overall_timeout_seconds exceeded",
+            )
+
+
+class JobBoardBudgetExceededError(Exception):
+    def __init__(self, reason: ScanReason, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
+class JobBoardBudget:
+    """Third sibling of DiscoveryBudget/CrawlBudget: same method shapes, so
+    it satisfies the Budget protocol structurally and is a drop-in for
+    SafeFetcher.fetch(). One instance is shared by every board scanned in a
+    run, so the request and time limits bound the whole ingestion stage."""
+
+    def __init__(self, policy: JobBoardPolicy) -> None:
+        self._policy = policy
+        self._started_at = time.monotonic()
+        self.requests_made = 0
+
+    def consume_request(self) -> None:
+        self.check_deadline()
+        if self.requests_made >= self._policy.max_total_requests:
+            raise JobBoardBudgetExceededError(
+                ScanReason.BUDGET_EXHAUSTED, "max_total_requests exceeded"
+            )
+        self.requests_made += 1
+
+    def remaining_time(self) -> float:
+        elapsed = time.monotonic() - self._started_at
+        return max(0.0, self._policy.overall_timeout_seconds - elapsed)
+
+    def check_deadline(self) -> None:
+        if self.remaining_time() <= 0:
+            raise JobBoardBudgetExceededError(
+                ScanReason.BUDGET_EXHAUSTED, "overall_timeout_seconds exceeded"
             )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from app.discovery.homepage_parser import RawLink, extract_links, extract_title
 
 
@@ -101,3 +103,34 @@ def test_extract_title_missing_returns_none():
 def test_extract_title_empty_returns_none():
     html = "<html><head><title></title></head></html>"
     assert extract_title(html) is None
+
+
+def test_unresolvable_href_is_skipped_without_losing_the_other_links(caplog):
+    html = (
+        '<a href="/about">About</a>'
+        '<a href="http://[::1">broken</a>'
+        '<a href="https://[also-bad/x">broken too</a>'
+        '<a href="/careers">Careers</a>'
+    )
+    with caplog.at_level(logging.WARNING, logger="app.discovery.homepage_parser"):
+        links = extract_links(html, "https://acme.com/")
+
+    assert [link.url for link in links] == ["https://acme.com/about", "https://acme.com/careers"]
+
+
+def test_unresolvable_hrefs_log_one_bounded_line_with_a_count_and_no_href(caplog):
+    html = "".join(f'<a href="http://[bad{i}">x</a>' for i in range(500))
+    with caplog.at_level(logging.WARNING, logger="app.discovery.homepage_parser"):
+        extract_links(html, "https://acme.com/" + "p" * 500)
+
+    (record,) = caplog.records
+    assert record.getMessage() == "homepage_parser.unresolvable_links_skipped"
+    assert record.extra_fields["count"] == 500
+    assert len(record.extra_fields["page_url"]) <= 200
+    assert "bad" not in repr(record.extra_fields)  # attacker-controlled text is never logged
+
+
+def test_a_page_with_only_valid_links_logs_nothing(caplog):
+    with caplog.at_level(logging.WARNING, logger="app.discovery.homepage_parser"):
+        extract_links('<a href="/ok">ok</a>', "https://acme.com/")
+    assert caplog.records == []

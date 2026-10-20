@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from app.domain.job_board import DiscoveredBoard
 from app.domain.website_discovery import PageType, SiteScope
 
 CRAWL_SCHEMA_VERSION = 1
@@ -181,3 +182,6 @@ class WebsiteCrawlResult:
     stats: CrawlStats
     warnings: list[CrawlWarning]
     schema_version: int = CRAWL_SCHEMA_VERSION
+    # ATS boards linked from pages this crawl fetched. In-memory input for
+    # job ingestion; not part of the persisted crawl summary.
+    board_references: list[DiscoveredBoard] = field(default_factory=list)

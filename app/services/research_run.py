@@ -16,6 +16,7 @@ from app.core.redis import get_redis_pool
 from app.db import research_run as research_run_db
 from app.models.research_run import ResearchRun
 from app.schemas.extraction import ExtractionSummarySchema
+from app.schemas.jobs import JobsSummarySchema
 from app.schemas.research_run import CompanyResearchResult, ResearchRunError, ResearchRunStatus
 from app.schemas.website_crawl import CrawlSummarySchema
 from app.schemas.website_discovery import WebsiteDiscoveryResultSchema
@@ -129,6 +130,9 @@ def _to_result(run: ResearchRun) -> CompanyResearchResult:
     extraction = None
     if run.extraction_summary is not None:
         extraction = ExtractionSummarySchema.model_validate(run.extraction_summary)
+    jobs = None
+    if run.jobs_summary is not None:
+        jobs = JobsSummarySchema.model_validate(run.jobs_summary)
     return CompanyResearchResult(
         id=run.id,
         request_id=run.request_id,
@@ -141,4 +145,5 @@ def _to_result(run: ResearchRun) -> CompanyResearchResult:
         discovery=discovery,
         crawl=crawl,
         extraction=extraction,
+        jobs=jobs,
     )

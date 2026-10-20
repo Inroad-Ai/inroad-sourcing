@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.ats.references import boards_from_documents
 from app.crawl import content_cleaner
 from app.crawl.controlled_crawler import ControlledCrawler
 from app.crawl.crawl_planner import plan as plan_crawl
@@ -61,6 +62,10 @@ class WebsiteCrawlService:
             fetched_docs, stats, warnings = await crawler.crawl(seeds)
         finally:
             await fetcher.aclose()
+
+        # Fetched HTML is discarded once cleaned, so ATS links have to be
+        # read off it here, while it is still in memory.
+        board_references = boards_from_documents(fetched_docs)
 
         documents: list[CleanDocument] = []
         hash_to_document_index: dict[str, int] = {}
@@ -132,4 +137,5 @@ class WebsiteCrawlService:
             completed_at=completed_at,
             stats=stats,
             warnings=warnings,
+            board_references=board_references,
         )

@@ -25,6 +25,7 @@ _METADATA_DENYLIST = {
 }
 
 _ALLOWED_SCHEMES = {"http", "https"}
+_HTTPS_PORT = 443
 
 
 class UnsafeURLError(Exception):
@@ -42,6 +43,25 @@ def validate_url_shape(url: str) -> str:
     if not parts.hostname:
         raise UnsafeURLError("URL has no hostname")
     return parts.hostname
+
+
+def validate_allowed_destination(url: str, allowed_hosts: frozenset[str]) -> None:
+    """Strict destination check for callers that talk to a fixed set of
+    API hosts. Layered on top of validate_url_shape and the connect-time IP
+    validation, never instead of them: exact (not suffix) host match, https
+    only, and no non-default port. A trailing-dot host, an IP literal or a
+    look-alike (api.lever.co.evil.com) simply is not in the set."""
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise UnsafeURLError(f"only https is allowed, got {parts.scheme!r}")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise UnsafeURLError("invalid port") from exc
+    if port not in (None, _HTTPS_PORT):
+        raise UnsafeURLError(f"port {port} is not allowed")
+    if parts.hostname not in allowed_hosts:
+        raise UnsafeURLError(f"host {parts.hostname!r} is not an allowed destination")
 
 
 def _is_unsafe_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

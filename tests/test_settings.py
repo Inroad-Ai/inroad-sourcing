@@ -26,3 +26,12 @@ def test_non_development_env_accepts_database_url():
         database_url="postgresql+asyncpg://user:pass@host/db",
     )
     assert settings.env == "production"
+
+
+def test_job_ingestion_is_off_by_default():
+    assert Settings(_env_file=None, database_url="").job_ingestion_enabled is False
+
+
+def test_job_ingestion_can_be_enabled_per_environment():
+    settings = Settings(_env_file=None, database_url="", job_ingestion_enabled=True)
+    assert settings.job_ingestion_enabled is True

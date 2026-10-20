@@ -13,22 +13,39 @@ extract. The job (app/jobs/research_company.py) persists source_documents,
 structured_facts, evidence_excerpts, and the run's completion together in
 one short transaction, AFTER this method returns - this method itself
 never touches Postgres and never holds a session open across the LLM
-calls extraction makes."""
+calls extraction makes.
+
+ATS job ingestion is the one exception to "persist at the end": it is
+deterministic and independent of the LLM, so it runs alongside extraction
+and hands each finished board scan to a caller-supplied sink that commits it
+on its own (see app/jobs/job_scan_sink.py). This module still never touches
+Postgres - the sink does - and an extraction failure cannot discard jobs that
+were already ingested."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
+
+import httpx
 
 from app.domain.extraction import (
     DEFAULT_EXTRACTION_POLICY,
     CompanyExtractionResult,
     ExtractionPolicy,
 )
+from app.domain.job_board import (
+    DEFAULT_JOB_BOARD_POLICY,
+    JobBoardPolicy,
+    JobIngestionResult,
+    JobScanSink,
+)
 from app.domain.llm import StructuredLLMProvider
 from app.domain.website_crawl import DEFAULT_CRAWL_POLICY, CrawlPolicy, WebsiteCrawlResult
 from app.domain.website_discovery import DEFAULT_POLICY, DiscoveryPolicy, WebsiteDiscoveryResult
 from app.services.extraction import CompanyExtractionService
+from app.services.job_ingestion import JobIngestionService
 from app.services.website_crawl import WebsiteCrawlService
 from app.services.website_discovery import WebsiteDiscoveryService
 
@@ -42,9 +59,18 @@ class CompanyResearchResult:
     discovery: WebsiteDiscoveryResult
     crawl: WebsiteCrawlResult
     extraction: CompanyExtractionResult
+    # None when job ingestion is disabled.
+    jobs: JobIngestionResult | None = None
 
 
 class CompanyResearchService:
+    # Job ingestion is optional: without a sink the stage is skipped. Class
+    # level defaults so the service is valid whether or not it was given one.
+    _job_sink: JobScanSink | None = None
+    # Set as soon as job ingestion finishes - including when a later stage
+    # raises - so the caller can still report what was ingested.
+    jobs_result: JobIngestionResult | None = None
+
     def __init__(
         self,
         *,
@@ -53,17 +79,48 @@ class CompanyResearchService:
         discovery_policy: DiscoveryPolicy = DEFAULT_POLICY,
         crawl_policy: CrawlPolicy = DEFAULT_CRAWL_POLICY,
         extraction_policy: ExtractionPolicy = DEFAULT_EXTRACTION_POLICY,
+        job_sink: JobScanSink | None = None,
+        job_policy: JobBoardPolicy = DEFAULT_JOB_BOARD_POLICY,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._discovery = WebsiteDiscoveryService(policy=discovery_policy)
-        self._crawl = WebsiteCrawlService(policy=crawl_policy)
+        self._discovery = WebsiteDiscoveryService(policy=discovery_policy, transport=transport)
+        self._crawl = WebsiteCrawlService(policy=crawl_policy, transport=transport)
         self._extraction = CompanyExtractionService(
             provider=provider, research_run_id=research_run_id, policy=extraction_policy
         )
+        self._jobs = JobIngestionService(policy=job_policy, transport=transport)
+        self._job_sink = job_sink
 
     async def run(self, domain: str) -> CompanyResearchResult:
         discovery_result = await self._discovery.discover(domain)
         crawl_result = await self._crawl.crawl(discovery_result)
-        extraction_result = await self._extraction.extract(crawl_result.documents)
+
+        # Job ingestion is deterministic and independent of the LLM, so it
+        # runs alongside extraction and persists through its own sink; an
+        # extraction failure must not take already-ingested jobs with it.
+        # The task never raises, so awaiting it in `finally` is safe and
+        # guarantees it has finished before any extraction error escapes.
+        jobs_task = self._start_job_ingestion(crawl_result)
+        try:
+            extraction_result = await self._extraction.extract(crawl_result.documents)
+        except asyncio.CancelledError:
+            if jobs_task is not None:
+                jobs_task.cancel()
+            raise
+        finally:
+            if jobs_task is not None and not jobs_task.cancelled():
+                self.jobs_result = await jobs_task
+
         return CompanyResearchResult(
-            discovery=discovery_result, crawl=crawl_result, extraction=extraction_result
+            discovery=discovery_result,
+            crawl=crawl_result,
+            extraction=extraction_result,
+            jobs=self.jobs_result,
         )
+
+    def _start_job_ingestion(
+        self, crawl_result: WebsiteCrawlResult
+    ) -> asyncio.Task[JobIngestionResult] | None:
+        if self._job_sink is None:
+            return None
+        return asyncio.create_task(self._jobs.run(crawl_result.board_references, self._job_sink))

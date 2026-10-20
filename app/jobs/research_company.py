@@ -20,14 +20,17 @@ from typing import Any
 from uuid import UUID
 
 from app.core.database import async_session_factory
+from app.core.settings import settings
 from app.db import crawl_result as crawl_result_db
 from app.db import discovery_result as discovery_result_db
 from app.db import evidence_excerpt as evidence_excerpt_db
 from app.db import extraction_result as extraction_result_db
+from app.db import jobs_summary as jobs_summary_db
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
 from app.domain.website_discovery import DiscoveryFatalError
+from app.jobs.job_scan_sink import PersistingJobScanSink
 from app.llm.anthropic_provider import AnthropicProvider
 from app.services.company_research import CompanyResearchService
 
@@ -40,6 +43,20 @@ _UNEXPECTED_ERROR_CODE = "unexpected_error"
 _UNEXPECTED_ERROR_MESSAGE = "The research job failed unexpectedly."
 _DISCOVERY_FAILED_ERROR_CODE = "discovery_failed"
 _DISCOVERY_FAILED_ERROR_MESSAGE = "Website discovery failed."
+
+
+def _job_sink(run_id: UUID, domain: str) -> PersistingJobScanSink | None:
+    if not settings.job_ingestion_enabled:
+        return None
+    # Resolved at call time (not bound at import) so tests can substitute the
+    # module's async_session_factory.
+    return PersistingJobScanSink(
+        session_factory=lambda: async_session_factory(), research_run_id=run_id, domain=domain
+    )
+
+
+def _jobs_summary_of(service: CompanyResearchService | None) -> dict[str, Any] | None:
+    return jobs_summary_db.to_dict(service.jobs_result if service is not None else None)
 
 
 async def research_company(ctx: dict[str, Any], run_id: str) -> None:
@@ -68,8 +85,15 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
             extra={"extra_fields": {"sourcing_run_id": run_id, "domain": run.domain}},
         )
 
+        # Bound before the try so the failure paths can still report whatever
+        # job ingestion committed before the failure.
+        service: CompanyResearchService | None = None
         try:
-            service = CompanyResearchService(provider=AnthropicProvider(), research_run_id=run_uuid)
+            service = CompanyResearchService(
+                provider=AnthropicProvider(),
+                research_run_id=run_uuid,
+                job_sink=_job_sink(run_uuid, run.domain),
+            )
             result = await service.run(run.domain)
         except DiscoveryFatalError:
             logger.exception(
@@ -87,6 +111,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                     run_id=run_uuid,
                     error_code=_DISCOVERY_FAILED_ERROR_CODE,
                     error_message=_DISCOVERY_FAILED_ERROR_MESSAGE,
+                    jobs_summary=_jobs_summary_of(service),
                 )
             raise
         except Exception:
@@ -100,6 +125,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                     run_id=run_uuid,
                     error_code=_UNEXPECTED_ERROR_CODE,
                     error_message=_UNEXPECTED_ERROR_MESSAGE,
+                    jobs_summary=_jobs_summary_of(service),
                 )
             raise
         else:
@@ -121,6 +147,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                 discovery_result=discovery_result_db.to_dict(result.discovery),
                 crawl_summary=crawl_result_db.to_summary_dict(result.crawl),
                 extraction_summary=extraction_result_db.to_summary_dict(result.extraction),
+                jobs_summary=jobs_summary_db.to_dict(result.jobs),
             )
             logger.info(
                 "research.completed",
