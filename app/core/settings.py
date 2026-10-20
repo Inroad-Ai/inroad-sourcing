@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = 4096
     llm_timeout_seconds: float = 60.0
 
+    # ATS job ingestion (PR #6). Off by default: it adds outbound requests to
+    # third-party ATS APIs and writes job tables, so it is enabled per
+    # environment once the provider behavior checks in the PR are done.
+    job_ingestion_enabled: bool = False
+
     @model_validator(mode="after")
     def _require_database_url_outside_development(self) -> Settings:
         if self.env != "development" and not self.database_url:

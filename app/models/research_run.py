@@ -46,6 +46,10 @@ class ResearchRun(Base):
     # the facts/evidence themselves, which live in sourcing.structured_facts
     # and sourcing.evidence_excerpts. See app/db/extraction_result.py.
     extraction_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Serialized JobIngestionResult ONLY (per-board outcomes/counts) - never
+    # the jobs themselves, which live in sourcing.job_postings. Null when
+    # job ingestion is disabled. See app/db/jobs_summary.py.
+    jobs_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

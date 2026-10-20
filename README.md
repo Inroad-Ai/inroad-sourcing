@@ -164,6 +164,62 @@ the one priority table every page type maps to. Final selection
 sitemap with hundreds of blog posts can't crowd out the one careers page -
 selection is deterministic, not random.
 
+## Job ingestion (PR #6)
+
+Real job openings from the **Greenhouse**, **Lever** and **Ashby** boards a
+company's own site links to, kept as stable records across research runs.
+Deterministic - no LLM, no browser. Off by default: set
+`JOB_INGESTION_ENABLED=true`.
+
+```
+research_company(run_id) -> CompanyResearchService
+    discovery -> crawl (reads ATS links off the pages it fetched)
+              -> job ingestion  (alongside extraction)
+                    -> adapter per board -> SafeFetcher -> provider API
+                    -> normalized jobs -> sink -> Postgres, one transaction per board
+              -> extraction (LLM)
+```
+
+- **Boards, not companies.** A job belongs to a *board*
+  (`provider`, `region`, `board_token`); a job is unique per
+  `(board, external_id)`, so repeated runs update the same rows. Which
+  domains link to which boards lives in `domain_job_boards` and is never
+  erased by a partial crawl. Board tokens keep their original case.
+- **Lifecycle.** `first_seen_at`, `last_seen_at`, `last_checked_at`,
+  `status` (`open`/`closed`). A job closes only after being absent from two
+  `COMPLETE` scans at least an hour apart, both observed after its latest
+  sighting. A failed, incomplete, stale or too-close scan never counts as an
+  absence. Scans may commit out of order: ordering uses each scan's start time,
+  not when it was written, and no commit order can produce an unsupported
+  closure - though *when* a job closes can depend on the order scans arrived.
+- **Completeness is proven, not assumed.** None of the three providers
+  documents that a listing response is the whole board, so every capability
+  flag in `app/ats/capabilities.py` ships `False`: jobs are ingested and
+  refreshed, but **nothing closes** until the behavior is verified:
+
+  ```bash
+  uv run python scripts/validate_ats_provider.py greenhouse <board-token>
+  uv run python scripts/validate_ats_provider.py lever <site> [--region eu]
+  uv run python scripts/validate_ats_provider.py ashby <board-name>
+  ```
+
+  This hits real public APIs - run it by hand against boards you are happy
+  to probe (use one with 100+ postings), never in CI.
+- **Limits** (`JobBoardPolicy`): 3 boards/run, 20 pages/board, 45 requests,
+  2,000 jobs/board, 8 MiB compressed / 12 MiB decompressed responses (sized for
+  the ~9x worst-case JSON memory inflation across 2 concurrent boards; a larger
+  listing fails closed), 5M characters of HTML parsed per scan (descriptions
+  beyond it are dropped, the jobs are kept), 60 s overall.
+- **Reporting.** `GET /v1/company-research/{id}` gains an optional `jobs`
+  summary (per-board outcome, reason and counts - not the jobs themselves),
+  also present on failed runs, since job ingestion commits independently of
+  extraction. There is no jobs read endpoint yet.
+- **Which pages count.** A board link is only trusted from the home page and
+  careers/jobs pages; blog, customer, news and other pages are ignored, since
+  they link to partners and customers rather than the company's own board.
+- **Not followed:** custom-domain boards (`careers.acme.com/?gh_jid=...`),
+  iframe/script embeds, and other ATS providers.
+
 ## Security
 
 `/v1/company-research` has no authentication. This service is intended to
@@ -203,6 +259,7 @@ See `.env.example` for the full list with explanations. At minimum:
 | `LOG_LEVEL` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` | `INFO` |
 | `DATABASE_URL` | Postgres connection string (asyncpg driver) | empty; required outside `development` |
 | `REDIS_URL` | Redis connection string for arq | `redis://localhost:6379` |
+| `JOB_INGESTION_ENABLED` | Ingest jobs from ATS boards linked on the company's site | `false` |
 
 ## Tests
 

@@ -1,0 +1,453 @@
+"""Provider adapters end to end over a mock transport: request shape,
+normalization, pagination, malformed input, completeness, and the fixed-host
+guarantee. No live ATS."""
+
+from __future__ import annotations
+
+import gzip
+import json
+
+import httpx
+import pytest
+
+from app.ats.ashby import AshbyAdapter
+from app.ats.base import ScanContext
+from app.ats.capabilities import ProviderCapabilities
+from app.ats.greenhouse import GreenhouseAdapter
+from app.ats.lever import LeverAdapter
+from app.domain.budget import JobBoardBudget
+from app.domain.job_board import (
+    DEFAULT_JOB_BOARD_POLICY,
+    EU_REGION,
+    BoardRef,
+    EmploymentType,
+    JobBoardPolicy,
+    JobProvider,
+    ScanOutcome,
+    ScanReason,
+    WorkplaceType,
+)
+from app.net.fetcher import SafeFetcher
+from tests.ats_helpers import (
+    ACME_ASHBY,
+    ACME_GREENHOUSE,
+    ACME_LEVER,
+    T0,
+    VERIFIED,
+    ashby_job,
+    greenhouse_job,
+    greenhouse_payload,
+    json_response,
+    lever_posting,
+    transport_for,
+)
+from tests.mock_transport import streaming_response
+
+
+class Run:
+    """Runs one adapter scan against a handler, recording requests."""
+
+    def __init__(self, handler, policy: JobBoardPolicy = DEFAULT_JOB_BOARD_POLICY) -> None:
+        self.requests: list[httpx.Request] = []
+
+        def recording(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            return handler(request)
+
+        self.policy = policy
+        self.fetcher = SafeFetcher(policy, transport=transport_for(recording))
+
+    async def scan(self, adapter, ref: BoardRef):
+        ctx = ScanContext(self.fetcher, JobBoardBudget(self.policy), self.policy)
+        try:
+            return await adapter.scan(ref, ctx, T0)
+        finally:
+            await self.fetcher.aclose()
+
+
+# --- Greenhouse -----------------------------------------------------------
+
+
+async def test_greenhouse_normalizes_a_complete_listing():
+    payload = greenhouse_payload([greenhouse_job(1, "Backend Engineer"), greenhouse_job(2)])
+    run = Run(lambda r: json_response(payload))
+    result = await run.scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"1", "2"}
+    first = next(j for j in result.jobs if j.external_id == "1")
+    assert first.title == "Backend Engineer"
+    assert first.locations == ("Remote - US",)
+    assert first.department == "Engineering"
+    assert first.description_text == "Build things."
+    assert first.posted_at is not None and first.provider_updated_at is not None
+    request = run.requests[0]
+    assert request.url.host == "boards-api.greenhouse.io"
+    assert request.url.path == "/v1/boards/acme/jobs"
+    assert request.url.params["content"] == "true"
+
+
+async def test_greenhouse_defaults_are_incomplete_so_nothing_can_close():
+    run = Run(lambda r: json_response(greenhouse_payload([greenhouse_job(1)])))
+    result = await run.scan(GreenhouseAdapter(), ACME_GREENHOUSE)
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert result.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
+    assert [j.external_id for j in result.jobs] == ["1"]  # still ingested
+
+
+async def test_greenhouse_total_mismatch_is_incomplete():
+    payload = greenhouse_payload([greenhouse_job(1)], total=250)
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert (result.outcome, result.reason) == (ScanOutcome.INCOMPLETE, ScanReason.TOTAL_MISMATCH)
+
+
+async def test_greenhouse_token_is_escaped_in_the_path():
+    run = Run(lambda r: json_response(greenhouse_payload([])))
+    ref = BoardRef(JobProvider.GREENHOUSE, "Weird.Token_1")
+    await run.scan(GreenhouseAdapter(VERIFIED), ref)
+    assert run.requests[0].url.path == "/v1/boards/Weird.Token_1/jobs"
+    assert run.requests[0].url.host == "boards-api.greenhouse.io"
+
+
+# --- Lever ----------------------------------------------------------------
+
+
+def lever_pages(*pages):
+    """Serves pages in order by `skip`, then empty."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        skip = int(request.url.params["skip"])
+        position = 0
+        for page in pages:
+            if position == skip:
+                return json_response(page)
+            position += len(page)
+        return json_response([])
+
+    return handler
+
+
+async def test_lever_follows_pagination_until_an_empty_page():
+    run = Run(lever_pages([lever_posting("a"), lever_posting("b")], [lever_posting("c")]))
+    result = await run.scan(LeverAdapter(VERIFIED), ACME_LEVER)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"a", "b", "c"}
+    assert [int(r.url.params["skip"]) for r in run.requests] == [0, 2, 3]
+    assert run.requests[0].url.params["mode"] == "json"
+    assert run.requests[0].url.params["limit"] == "100"
+    job = next(j for j in result.jobs if j.external_id == "a")
+    assert job.workplace_type is WorkplaceType.REMOTE
+    assert job.employment_type is EmploymentType.FULL_TIME
+    assert job.locations == ("London", "Remote")
+
+
+async def test_lever_short_page_is_not_treated_as_the_end():
+    """The server may cap pages below `limit`; only an empty page proves the
+    end, so a 1-item first page must lead to a second request."""
+    run = Run(lever_pages([lever_posting("a")], [lever_posting("b")]))
+    result = await run.scan(LeverAdapter(VERIFIED), ACME_LEVER)
+    assert result.seen_external_ids == {"a", "b"}
+    assert len(run.requests) == 3
+
+
+async def test_lever_page_limit_makes_the_scan_incomplete():
+    policy = JobBoardPolicy(max_pages_per_board=2)
+    pages = [[lever_posting(f"a{i}")] for i in range(10)]
+    result = await Run(lever_pages(*pages), policy).scan(LeverAdapter(VERIFIED), ACME_LEVER)
+    assert (result.outcome, result.reason) == (
+        ScanOutcome.INCOMPLETE,
+        ScanReason.PAGE_LIMIT_REACHED,
+    )
+    assert result.seen_external_ids == {"a0", "a1"}
+
+
+async def test_lever_failure_after_the_first_page_is_incomplete_not_failed():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["skip"] == "0":
+            return json_response([lever_posting("a")])
+        return streaming_response(503)
+
+    result = await Run(handler).scan(LeverAdapter(VERIFIED), ACME_LEVER)
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert result.reason is ScanReason.PROVIDER_UNAVAILABLE
+    assert result.seen_external_ids == {"a"}
+
+
+async def test_lever_duplicate_ids_across_pages_are_incomplete():
+    result = await Run(lever_pages([lever_posting("a")], [lever_posting("a")])).scan(
+        LeverAdapter(VERIFIED), ACME_LEVER
+    )
+    assert (result.outcome, result.reason) == (
+        ScanOutcome.INCOMPLETE,
+        ScanReason.DUPLICATE_IDENTIFIER,
+    )
+
+
+async def test_lever_eu_region_uses_the_eu_host():
+    run = Run(lever_pages([lever_posting("a")]))
+    await run.scan(LeverAdapter(VERIFIED), BoardRef(JobProvider.LEVER, "acme", EU_REGION))
+    assert {r.url.host for r in run.requests} == {"api.eu.lever.co"}
+
+
+# --- Ashby ----------------------------------------------------------------
+
+
+async def test_ashby_skips_unlisted_jobs_and_normalizes():
+    payload = {
+        "apiVersion": "1",
+        "jobs": [
+            ashby_job("11111111-1111-1111-1111-111111111111"),
+            ashby_job("22222222-2222-2222-2222-222222222222", isListed=False),
+        ],
+    }
+    run = Run(lambda r: json_response(payload))
+    result = await run.scan(AshbyAdapter(VERIFIED), ACME_ASHBY)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"11111111-1111-1111-1111-111111111111"}
+    listed = result.jobs[0]
+    assert listed.employment_type is EmploymentType.FULL_TIME
+    assert listed.locations == ("Berlin", "Remote")
+    assert run.requests[0].url.host == "api.ashbyhq.com"
+    assert run.requests[0].url.path == "/posting-api/job-board/acme"
+
+
+async def test_ashby_missing_id_is_incomplete_unless_the_fallback_is_verified():
+    entry = ashby_job()
+    del entry["id"]
+    handler = lambda r: json_response({"jobs": [entry]})  # noqa: E731
+
+    strict = ProviderCapabilities(single_response_complete=True, empty_listing_authoritative=True)
+    result = await Run(handler).scan(AshbyAdapter(strict), ACME_ASHBY)
+    assert (result.outcome, result.reason) == (
+        ScanOutcome.INCOMPLETE,
+        ScanReason.MISSING_IDENTIFIER,
+    )
+
+    result = await Run(handler).scan(AshbyAdapter(VERIFIED), ACME_ASHBY)
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"11111111-1111-1111-1111-111111111111"}
+
+
+# --- shared failure handling ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (lambda: streaming_response(404), ScanReason.BOARD_NOT_FOUND),
+        (lambda: streaming_response(429), ScanReason.RATE_LIMITED),
+        (lambda: streaming_response(503), ScanReason.PROVIDER_UNAVAILABLE),
+        (lambda: streaming_response(403), ScanReason.UNEXPECTED_STATUS),
+        (
+            lambda: streaming_response(
+                200, content=b"{not json", headers={"content-type": "application/json"}
+            ),
+            ScanReason.MALFORMED_RESPONSE,
+        ),
+        (
+            lambda: streaming_response(
+                200, content=b"<html/>", headers={"content-type": "text/html"}
+            ),
+            ScanReason.MALFORMED_RESPONSE,
+        ),
+        (lambda: json_response({"unexpected": "shape"}), ScanReason.MALFORMED_RESPONSE),
+        (lambda: json_response([1, 2, 3]), ScanReason.MALFORMED_RESPONSE),
+    ],
+)
+async def test_greenhouse_failures_are_failed_scans_with_a_generic_reason(response, reason):
+    result = await Run(lambda r: response()).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, reason)
+    assert result.jobs == [] and result.seen_external_ids == frozenset()
+
+
+async def test_deeply_nested_json_is_malformed_not_a_crash():
+    body = b"[" * 100_000 + b"]" * 100_000
+    handler = lambda r: streaming_response(  # noqa: E731
+        200, content=body, headers={"content-type": "application/json"}
+    )
+    result = await Run(handler).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.MALFORMED_RESPONSE)
+
+
+async def test_oversized_response_fails_the_scan_instead_of_truncating():
+    policy = JobBoardPolicy(max_response_bytes=1_000)
+    big = greenhouse_payload([greenhouse_job(i) for i in range(50)])
+    result = await Run(lambda r: json_response(big), policy).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.RESPONSE_TOO_LARGE)
+
+
+async def test_redirect_away_from_the_api_host_fails_without_following():
+    run = Run(lambda r: streaming_response(302, headers={"location": "https://evil.example.com/x"}))
+    result = await run.scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.REDIRECT_REJECTED)
+    assert {r.url.host for r in run.requests} == {"boards-api.greenhouse.io"}
+
+
+async def test_entry_with_id_but_bad_fields_is_seen_but_not_ingested():
+    """Identified-but-unparseable entries must count as present so they can
+    never be read as absent (and so closed)."""
+    bad = greenhouse_job(2, title="")
+    payload = greenhouse_payload([greenhouse_job(1), bad])
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert [j.external_id for j in result.jobs] == ["1"]
+    assert result.seen_external_ids == {"1", "2"}
+    assert result.stats.dropped_malformed == 1
+
+
+async def test_entry_without_id_makes_the_scan_incomplete():
+    payload = greenhouse_payload([greenhouse_job(1), {"title": "no id"}])
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert (result.outcome, result.reason) == (
+        ScanOutcome.INCOMPLETE,
+        ScanReason.MISSING_IDENTIFIER,
+    )
+
+
+async def test_jobs_cap_makes_the_scan_incomplete():
+    policy = JobBoardPolicy(max_jobs_per_board=3)
+    payload = greenhouse_payload([greenhouse_job(i) for i in range(1, 8)])
+    result = await Run(lambda r: json_response(payload), policy).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert (result.outcome, result.reason) == (ScanOutcome.INCOMPLETE, ScanReason.JOBS_CAP_REACHED)
+    assert len(result.jobs) == 3
+
+
+async def test_hostile_values_are_neutralised_and_stored_urls_are_never_fetched():
+    """A posting pointing at a canary host: it is stored as inert data and
+    the transport must never see a request to it."""
+    hostile = greenhouse_job(
+        1,
+        title="Hi\x00\x07 there",
+        absolute_url="https://canary.attacker.example/steal",
+        content="<script>alert(1)</script><p>ok</p>",
+    )
+    run = Run(
+        lambda r: json_response(
+            greenhouse_payload([hostile, greenhouse_job(2, absolute_url="javascript:alert(1)")])
+        )
+    )
+    result = await run.scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+
+    assert {r.url.host for r in run.requests} == {"boards-api.greenhouse.io"}
+    stored = {j.external_id: j for j in result.jobs}
+    assert stored["1"].title == "Hi there"
+    assert stored["1"].source_url == "https://canary.attacker.example/steal"
+    assert stored["1"].description_text == "ok"
+    assert "2" not in stored  # javascript: URL rejected; entry counted as malformed
+    assert result.seen_external_ids == {"1", "2"}
+
+
+async def test_request_budget_exhaustion_fails_the_scan():
+    policy = JobBoardPolicy(max_total_requests=0)
+    result = await Run(lambda r: json_response(greenhouse_payload([])), policy).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.BUDGET_EXHAUSTED)
+
+
+# --- resource bounds ----------------------------------------------------------
+
+
+async def test_html_parsing_is_budgeted_per_scan_and_over_budget_jobs_are_still_ingested():
+    """Ten HTML descriptions against a budget that fits about three: the
+    rest lose their description (counted), but every job is still ingested."""
+    html = "<p>" + "word " * 100 + "</p>"
+    payload = greenhouse_payload([greenhouse_job(i, content=html) for i in range(1, 11)])
+    policy = JobBoardPolicy(max_html_chars_per_scan=len(html) * 3 + 10)
+
+    result = await Run(lambda r: json_response(payload), policy).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+
+    assert result.outcome is ScanOutcome.COMPLETE  # a skipped description is not a skipped job
+    assert len(result.jobs) == 10
+    with_text = [j for j in result.jobs if j.description_text]
+    assert len(with_text) == 3
+    assert result.stats.descriptions_skipped == 7
+
+
+async def test_the_default_budget_covers_a_realistic_large_board():
+    html = "<p>" + "responsibilities and requirements " * 150 + "</p>"  # ~5 KB each
+    payload = greenhouse_payload([greenhouse_job(i, content=html) for i in range(1, 501)])
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert result.stats.descriptions_skipped == 0
+    assert all(j.description_text for j in result.jobs)
+
+
+async def test_a_hostile_nested_description_does_not_stall_the_scan():
+    import time
+
+    nested = "<div>" * 30_000 + "x" + "</div>" * 30_000
+    payload = greenhouse_payload([greenhouse_job(i, content=nested) for i in range(1, 11)])
+    started = time.perf_counter()
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert time.perf_counter() - started < 5.0  # the old parser took ~13s per entry
+    assert len(result.jobs) == 10
+
+
+def test_default_policy_bounds_worst_case_json_memory():
+    """json.loads inflates a body ~9x in the worst case (measured: 27 MiB of
+    tiny objects -> 238 MiB). Every in-flight board can hold one such
+    object graph, so the product of these three numbers is the ceiling."""
+    policy = DEFAULT_JOB_BOARD_POLICY
+    measured_worst_inflation = 9
+    ceiling = (
+        policy.max_concurrent_boards * policy.max_decompressed_bytes * measured_worst_inflation
+    )
+    assert ceiling <= 256 * 1024 * 1024
+    assert policy.max_response_bytes <= policy.max_decompressed_bytes
+
+
+async def test_a_gzip_bomb_over_the_decompressed_cap_fails_before_it_is_parsed():
+    """Tiny on the wire (under the compressed cap), huge once inflated."""
+    policy = DEFAULT_JOB_BOARD_POLICY
+    body = json.dumps({"jobs": [], "pad": "a" * (policy.max_decompressed_bytes + 1024)}).encode()
+    compressed = gzip.compress(body)
+    assert len(compressed) < policy.max_response_bytes
+
+    handler = lambda r: streaming_response(  # noqa: E731
+        200,
+        content=compressed,
+        headers={"content-type": "application/json", "content-encoding": "gzip"},
+    )
+    result = await Run(handler).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.RESPONSE_TOO_LARGE)
+
+
+async def test_a_body_over_the_compressed_cap_fails_closed():
+    policy = DEFAULT_JOB_BOARD_POLICY
+    body = b'{"jobs": [], "pad": "' + b"a" * (policy.max_response_bytes + 10) + b'"}'
+    result = await Run(
+        lambda r: streaming_response(
+            200, content=body, headers={"content-type": "application/json"}
+        )
+    ).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.RESPONSE_TOO_LARGE)
+
+
+async def test_a_listing_just_under_the_caps_is_still_ingested():
+    padding = "x" * 20_000
+    payload = greenhouse_payload(
+        [greenhouse_job(i, title=f"T{i} {padding}") for i in range(1, 300)]
+    )
+    assert len(json.dumps(payload)) < DEFAULT_JOB_BOARD_POLICY.max_response_bytes
+    result = await Run(lambda r: json_response(payload)).scan(
+        GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE
+    )
+    assert result.outcome is ScanOutcome.COMPLETE and len(result.jobs) == 299

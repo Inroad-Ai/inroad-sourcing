@@ -82,6 +82,7 @@ async def mark_completed(
     discovery_result: dict[str, Any] | None = None,
     crawl_summary: dict[str, Any] | None = None,
     extraction_summary: dict[str, Any] | None = None,
+    jobs_summary: dict[str, Any] | None = None,
 ) -> None:
     await db.execute(
         update(ResearchRun)
@@ -92,14 +93,23 @@ async def mark_completed(
             discovery_result=discovery_result,
             crawl_summary=crawl_summary,
             extraction_summary=extraction_summary,
+            jobs_summary=jobs_summary,
         )
     )
     await db.commit()
 
 
 async def mark_failed(
-    db: AsyncSession, *, run_id: UUID, error_code: str, error_message: str
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    error_code: str,
+    error_message: str,
+    jobs_summary: dict[str, Any] | None = None,
 ) -> None:
+    """`jobs_summary` is recorded even on failure: job ingestion commits
+    independently of the rest of the run, so a failed run can still have
+    ingested jobs and should say so."""
     await db.execute(
         update(ResearchRun)
         .where(ResearchRun.id == run_id)
@@ -108,6 +118,7 @@ async def mark_failed(
             error_code=error_code,
             error_message=error_message,
             completed_at=datetime.now(UTC),
+            jobs_summary=jobs_summary,
         )
     )
     await db.commit()

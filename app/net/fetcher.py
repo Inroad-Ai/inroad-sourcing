@@ -18,7 +18,7 @@ import httpx
 from app.domain.budget import Budget, BudgetExceededError
 from app.domain.website_discovery import DiscoveryFailureReason
 from app.net.identity import CRAWLER_USER_AGENT
-from app.net.ssrf import UnsafeURLError, validate_url_shape
+from app.net.ssrf import UnsafeURLError, validate_allowed_destination, validate_url_shape
 from app.net.transport import SSRFSafeTransport
 
 logger = logging.getLogger(__name__)
@@ -98,7 +98,10 @@ class SafeFetcher:
                 write=policy.write_timeout_seconds,
                 pool=policy.pool_timeout_seconds,
             ),
-            headers={"User-Agent": USER_AGENT},
+            # gzip only: it is the one content-encoding _read_limited_body
+            # decompresses (and size-limits). Advertising more would let a
+            # server answer in an encoding that arrives as undecoded bytes.
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
         )
 
     async def aclose(self) -> None:
@@ -110,14 +113,30 @@ class SafeFetcher:
         *,
         budget: Budget,
         accept_content_types: tuple[str, ...] | None = None,
+        allowed_hosts: frozenset[str] | None = None,
     ) -> FetchedResponse:
+        """`allowed_hosts`, when given, restricts the initial URL and every
+        redirect hop to those exact hosts over https (see
+        validate_allowed_destination). It is an extra pre-check: the
+        connect-time DNS/IP validation applies regardless."""
         current_url = url
-        for _redirect_count in range(self._policy.max_redirects + 1):
+        for redirect_count in range(self._policy.max_redirects + 1):
             try:
                 hostname = validate_url_shape(current_url)
             except UnsafeURLError as exc:
                 raise FetchError(DiscoveryFailureReason.UNSAFE_URL, str(exc)) from exc
             del hostname  # validated for shape; SSRFSafeNetworkBackend re-resolves at connect time
+
+            if allowed_hosts is not None:
+                try:
+                    validate_allowed_destination(current_url, allowed_hosts)
+                except UnsafeURLError as exc:
+                    reason = (
+                        DiscoveryFailureReason.UNSAFE_URL
+                        if redirect_count == 0
+                        else DiscoveryFailureReason.REDIRECT_REJECTED
+                    )
+                    raise FetchError(reason, str(exc)) from exc
 
             response = await self._fetch_once(current_url, budget=budget)
 

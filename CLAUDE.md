@@ -150,6 +150,61 @@ results, scope policy, classification/priority).
   a discovered `careers.company.com` link without a deliberate decision
   to extend scope.
 
+## ATS job ingestion (PR #6)
+
+Deterministic ingestion of real job openings from the Greenhouse, Lever and
+Ashby boards a company's own site links to. No LLM, no browser, no matching.
+Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
+
+- **Layering:** crawl (`app/services/website_crawl.py`) reads board links off
+  the HTML it fetched (`app/ats/references.py`, pure) ->
+  `app/services/job_ingestion.py` (selects boards, shared budget/deadline,
+  never raises) -> `app/ats/*` provider adapters (template method in
+  `base.py`; a provider supplies hosts, URL, entry id and normalization) ->
+  `SafeFetcher`. Adapters never import an HTTP client (a test enforces it)
+  and never fetch a URL taken from provider data - stored job URLs are
+  inert data.
+- **Identity:** a *board* `(provider, region, board_token_key)` is the
+  stable parent of its jobs; a job is `(board_id, external_id)`. There is
+  deliberately no companies table. Board links are only read from home and
+  careers/jobs pages (`app/ats/references.py` documents why): other pages
+  routinely link to partners and customers. `domain_job_boards` is the durable
+  domain <-> board association; it is written on positive discovery and never
+  removed because a later crawl failed to rediscover it. Token case is
+  preserved: `board_key()` is the identity function until a provider is
+  *verified* case-insensitive - changing it needs a migration that merges
+  duplicate boards.
+- **Closing a job is the dangerous operation.** A job closes only after two
+  absences from `COMPLETE` scans at least an hour apart. `COMPLETE` needs
+  positive proof the whole listing arrived (`app/ats/completeness.py`);
+  anything uncertain is `INCOMPLETE`, which refreshes the jobs it saw and
+  never counts an absence. Every flag in `app/ats/capabilities.py` is
+  `False` until verified with `scripts/validate_ats_provider.py` against real
+  boards and the result recorded - so with the defaults **nothing ever
+  closes**. Do not flip a flag without that evidence.
+- **Stale scans:** scans can commit out of order. All ordering uses a scan's
+  `observed_at` (when it began), never a write time. The invariant
+  (`app/db/job_ingest.py`'s docstring has the full rules): a job is closed
+  only if two `COMPLETE` scans at least an hour apart both lack it and were
+  both observed after its latest sighting in any scan. The *outcome* is not
+  order-independent - which absences count is anchored to the board's last
+  counted scan, so closure may land earlier or later depending on commit
+  order - but no order produces an unsupported closure.
+  `apply_board_scan` takes `observed_at` explicitly so tests can simulate
+  any order.
+- **Persistence boundary:** job ingestion commits independently of the
+  research run - one transaction per board through the sink in
+  `app/jobs/job_scan_sink.py` - so an extraction failure cannot discard
+  ingested jobs and a job-persistence failure can never fail a run. The
+  outcome is reported in `research_runs.jobs_summary`, also on failed runs.
+- **Network:** adapters pass `allowed_hosts` to `SafeFetcher.fetch` - exact
+  host, https, port 443, validated on every redirect hop, on top of (never
+  instead of) the DNS/IP checks. Hosts are constants in the adapters, never
+  data.
+- **Scope:** custom-domain boards, embeds, and `SAME_ORGANIZATION_SUBDOMAIN`
+  pages are not followed; that would extend crawl scope. A jobs read
+  endpoint is deferred until a consumer exists.
+
 ## Security boundary
 
 No authentication on `/v1/company-research` yet. This service is intended
@@ -208,17 +263,14 @@ template with placeholder values.
 
 ## What not to build without being asked
 
-As of PR #3, single-page website discovery (homepage links, `robots.txt`,
-sitemaps, classification, prioritization) exists - but **recursive/
-controlled crawling** (following discovered links to fetch more pages),
-**ATS integrations** (calling Greenhouse/Lever/Ashby, even for a link this
-service already discovered), **people/contact discovery**, **contact
-enrichment** (Apollo/Hunter), **LLM calls of any kind**, **browser
-automation** (Playwright/Selenium), **Olostep or any other fetch
-fallback**, **company intelligence/fact extraction**, and
-**matching/ranking** are all still explicitly out of scope until a task
-asks for them by name. Don't get ahead of the task - a PR that discovers
-URLs is not the PR that crawls them or extracts facts from them.
+Website discovery (PR #3), controlled crawling (PR #4), structured LLM
+extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
+and Ashby (PR #6) exist. Still out of scope until a task asks for them by
+name: **other ATS providers**, **following custom-domain or embedded
+boards**, **people/contact discovery**, **contact enrichment**
+(Apollo/Hunter), **browser automation** (Playwright/Selenium), **Olostep or
+any other fetch fallback**, **news ingestion**, a **companies table**, and
+**matching/ranking/outreach**. Don't get ahead of the task.
 
 ## Ambiguity
 
