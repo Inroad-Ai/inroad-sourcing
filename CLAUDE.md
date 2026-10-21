@@ -219,6 +219,83 @@ Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
   pages are not followed; that would extend crawl scope. A jobs read
   endpoint is deferred until a consumer exists.
 
+## Company signals (PR #7 - built, collection disabled)
+
+Authorized scope: evidence-backed company signals (funding, acquisition,
+leadership change, explicit hiring announcement, expansion, partnership,
+product launch, layoff) from first-party news/press/blog pages and feeds,
+with GDELT as an experimental provider that stays disabled until validated.
+`docs/signals/DESIGN.md` is the contract - read it before changing anything
+under `app/domain/signal*`, `app/db/signal*`, `app/models/*signal*` or the
+signal migrations. Stages land one at a time; Stage 1 (domain), Stage 2
+(persistence), Stage 3 (the first-party provider,
+`app/services/first_party_signals.py` + `app/signals/`), Stage 4 (the
+GDELT provider, `app/services/gdelt_signals.py`, and the Redis rate gate,
+`app/core/rate_gate.py`), Stage 5 (orchestration,
+`app/services/company_signals.py`; the `collect_company_signals` job and
+`recover_signal_runs` sweep; `/v1/company-signals`) and Stage 6 (validation
+tooling in `scripts/validate_signal_provider.py` /
+`validate_gdelt_offline.py`, the audit fixes, `docs/signals/validation/`)
+exist. GDELT is
+experimental and disabled; never fetch a URL from a GDELT record, and never
+let a gated provider make a request that skips the gate (no retries or
+redirects inside one fetch). `SIGNAL_COLLECTION_ENABLED` and both
+`SIGNAL_PROVIDER_*_ENABLED` flags default to `false` and stay that way
+until DESIGN.md section 15's gates are recorded; the job re-checks them at
+run time, so never rely on the API's 503 alone. Each provider persists in
+its own transaction - never wrap two providers in one. The providers are
+the only signal code that fetches; everything in `app/signals/` is pure (a
+test enforces no network imports).
+
+- **Not in scope:** LLM extraction, ATS-derived hiring signals (a job board
+  existing is never a hiring signal), SEC Form D, Google News, paid APIs,
+  cross-source event merging, and any scoring or ranking (that is
+  `inroad-intelligence`'s). No change to `inroad-api`, `inroad-web`, the
+  research pipeline (`research_company` -> `CompanyResearchService`) or ATS
+  ingestion.
+- **Nothing is "verified".** `claim_source`, `evidence_check` and
+  `independent_verification` are separate; the last is always
+  `unverified` (the contract and a CHECK constraint both reject anything
+  else). A publication or provider-seen date is never an event date.
+- **One request ceiling.** `SignalCollectionPolicy.max_total_requests` (40)
+  bounds every network request a run makes, including the discovery
+  fallback, which is reserved from the budget before it runs
+  (`ScopedSignalBudget.reserve`). Don't add a request path outside it.
+- **Writes are fenced.** Every batch goes through
+  `app/db/signal_ingest.apply_signal_batch`, which locks the
+  `(domain, provider)` state row and checks the lease's epoch and expiry
+  before writing anything. Never write signal tables any other way.
+- **History is append-only.** Revisions, evidence, status events,
+  absences and attempts are guarded by `sourcing.signal_history_guard()`
+  triggers and RESTRICT foreign keys; the head tables (`company_signals`,
+  `signal_source_items`) by `signal_head_guard()` (identity columns fixed,
+  observation windows only widen); all of them refuse TRUNCATE. Invalidate,
+  never delete. A new column a head table should never rewrite goes in its
+  guard's `fixed:` list (a migration). There is no
+  session-variable bypass (anyone could set one); purging needs a privileged
+  `SET session_replication_role = replica`, for
+  retention tooling and test cleanup - application code never sets it.
+- **The company's site is its domain.** First-party collection never
+  follows a homepage redirect to another host, fetches only the host whose
+  robots.txt it read, checks robots on every redirect hop, and takes the
+  company's names from its homepage only. Don't loosen any of these for
+  coverage without an explicit decision - each one closed a misattribution.
+- **Logs never carry exception text.** On signal paths use
+  `app.core.logging.exception_fields(exc)` (class and code location), never
+  `logger.exception` - messages echo URLs, SQL parameters and page text.
+- **Classifier changes** bump `SIGNAL_CLASSIFIER_VERSION` and come with
+  negative tests; precision beats recall.
+- **Enabling collection has mandatory gates** (`docs/signals/DESIGN.md`
+  section 15.3: role separation, retention/licensing, human-reviewed
+  validation, the bot page, Redis, access control on the endpoint, and the
+  discovery fallback honoring robots.txt for sitemaps). Above all: production must run the app as a DML-only
+  runtime role, separate from the migration/owner role - until then the
+  history guard does not protect against a compromised app credential. Do
+  not add a collection flag that defaults to on, and do not change database
+  roles or credentials as part of this PR.
+- **Signal tables reference only each other.** No foreign key into
+  `research_runs` or any other table, and no change to existing tables.
+
 ## Security boundary
 
 No authentication on `/v1/company-research` yet. This service is intended
@@ -279,12 +356,15 @@ template with placeholder values.
 
 Website discovery (PR #3), controlled crawling (PR #4), structured LLM
 extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
-and Ashby (PR #6) exist. Still out of scope until a task asks for them by
-name: **other ATS providers**, **following custom-domain or embedded
-boards**, **people/contact discovery**, **contact enrichment**
+and Ashby (PR #6) exist. Company-signal collection, including first-party
+news ingestion (PR #7), is built and disabled - see
+"Company signals" above for its scope. Still out of scope until a task asks
+for them by name: **other ATS providers**, **following custom-domain or
+embedded boards**, **people/contact discovery**, **contact enrichment**
 (Apollo/Hunter), **browser automation** (Playwright/Selenium), **Olostep or
-any other fetch fallback**, **news ingestion**, a **companies table**, and
-**matching/ranking/outreach**. Don't get ahead of the task.
+any other fetch fallback**, **third-party news sources beyond PR #7's
+approved list**, a **companies table**, and **matching/ranking/outreach**.
+Don't get ahead of the task.
 
 ## Ambiguity
 

@@ -1,0 +1,1662 @@
+{
+  "tool": "scripts/validate_signal_provider.py",
+  "kind": "automated measurements (no human judgment)",
+  "started_at": "2026-10-21T09:34:35+00:00",
+  "finished_at": "2026-10-21T09:40:34+00:00",
+  "policy": {
+    "max_total_requests": 40,
+    "pause_s": 1.0
+  },
+  "domains": [
+    {
+      "domain": "stripe.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 30.5,
+      "identity": {
+        "site": "stripe.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 7
+        },
+        "sources_by_found_via": {
+          "own_discovery": 7
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 11,
+        "by_kind": {
+          "web_page": 11
+        },
+        "with_candidates": 3,
+        "published_at_source": {
+          "time_element": 1,
+          "none": 2,
+          "json_ld_date_published": 8
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 3,
+        "by_type": {
+          "product_launch": 1,
+          "partnership": 1,
+          "acquisition": 1
+        },
+        "by_rule": {
+          "product.named_launches": 1,
+          "partnership.named_partners": 1,
+          "acquisition.named_acquires": 1
+        },
+        "event_date": {
+          "none": 3
+        },
+        "freshness": {
+          "stale": 1,
+          "recency_unconfirmed": 2
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 20,
+        "requests_charged_to_budget": 20,
+        "provider_reported_requests": 20,
+        "status_classes": {
+          "2xx": 20
+        },
+        "redirect_responses": 0,
+        "repeated_requests": 2,
+        "hosts": [
+          "stripe.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "stripe.com": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 20,
+        "sources_found": 7,
+        "sources_read": 3,
+        "items_seen": 18,
+        "items_out_of_window": 1,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 2,
+        "items_unclassified": 6,
+        "items_invalid": 0,
+        "candidates": 3,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/newsroom/news/sessions-2026",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "stale",
+          "title_sha256_12": "d3a24070eea1"
+        },
+        {
+          "signal_type": "partnership",
+          "role": null,
+          "rules": [
+            "partnership.named_partners"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/newsroom/news/mercedes-and-stripe",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "3c8cbd33c928"
+        },
+        {
+          "signal_type": "acquisition",
+          "role": "acquirer",
+          "rules": [
+            "acquisition.named_acquires"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/newsroom/news/stripe-agrees-to-acquire-parafin",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "ca2491cf503d"
+        }
+      ]
+    },
+    {
+      "domain": "cloudflare.com",
+      "outcome": "partial",
+      "failure_code": "redirect_rejected",
+      "duration_s": 41.8,
+      "identity": {
+        "site": "cloudflare.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 3
+        },
+        "sources_by_found_via": {
+          "own_discovery": 3
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {
+          "redirect_rejected": 1
+        }
+      },
+      "items": {
+        "observed": 7,
+        "by_kind": {
+          "web_page": 7
+        },
+        "with_candidates": 4,
+        "published_at_source": {
+          "none": 7
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 6,
+        "by_type": {
+          "product_launch": 4,
+          "partnership": 2
+        },
+        "by_rule": {
+          "product.named_launches": 4,
+          "partnership.named_partners": 2
+        },
+        "event_date": {
+          "none": 6
+        },
+        "freshness": {
+          "undated": 6
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 27,
+        "requests_charged_to_budget": 27,
+        "provider_reported_requests": 27,
+        "status_classes": {
+          "3xx": 13,
+          "2xx": 14
+        },
+        "redirect_responses": 13,
+        "repeated_requests": 5,
+        "hosts": [
+          "cloudflare.com",
+          "www.cloudflare.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.cloudflare.com": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 27,
+        "sources_found": 3,
+        "sources_read": 2,
+        "items_seen": 7,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 1,
+        "items_unclassified": 2,
+        "items_invalid": 0,
+        "candidates": 6,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": []
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/coverage",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "33e5a1a2d74e"
+        },
+        {
+          "signal_type": "partnership",
+          "role": null,
+          "rules": [
+            "partnership.named_partners"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/press-releases/2026/cloudflare-partners-with-openai-daybreak-models-to-redefine-vulnerability-management-with-ai-powered-edge-defense",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "d0578de1af73"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/press-releases/2026/cloudflare-introduces-adaptive-intelligence-reverses-the-economics-of-automated-cyber-attacks",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "9b2fd2e918f0"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "33e5a1a2d74e"
+        },
+        {
+          "signal_type": "partnership",
+          "role": null,
+          "rules": [
+            "partnership.named_partners"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "33e5a1a2d74e"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/press/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "33e5a1a2d74e"
+        }
+      ]
+    },
+    {
+      "domain": "datadoghq.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 15.0,
+      "identity": {
+        "site": "datadoghq.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "feed": 2,
+          "index_page": 3
+        },
+        "sources_by_found_via": {
+          "feed_autodiscovery": 2,
+          "own_discovery": 3
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 15,
+        "by_kind": {
+          "feed_item": 15
+        },
+        "with_candidates": 4,
+        "published_at_source": {
+          "feed_published": 15
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 4,
+        "by_type": {
+          "acquisition": 1,
+          "product_launch": 2,
+          "partnership": 1
+        },
+        "by_rule": {
+          "acquisition.named_acquires": 1,
+          "product.named_launches": 2,
+          "partnership.named_and_other": 1
+        },
+        "event_date": {
+          "none": 4
+        },
+        "freshness": {
+          "recency_unconfirmed": 1,
+          "stale": 3
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 13,
+        "requests_charged_to_budget": 13,
+        "provider_reported_requests": 13,
+        "status_classes": {
+          "3xx": 3,
+          "2xx": 10
+        },
+        "redirect_responses": 3,
+        "repeated_requests": 3,
+        "hosts": [
+          "datadoghq.com",
+          "www.datadoghq.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.datadoghq.com": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 13,
+        "sources_found": 5,
+        "sources_read": 3,
+        "items_seen": 30,
+        "items_out_of_window": 15,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 3,
+        "items_unclassified": 8,
+        "items_invalid": 0,
+        "candidates": 4,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "acquisition",
+          "role": "acquirer",
+          "rules": [
+            "acquisition.named_acquires"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "feed_item",
+          "path": "/about/latest-news/press-releases/datadog-acquires-adaptive-ml-to-accelerate-its-investment-in-ai-research-and-development",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "cc43b3f0840b"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "feed_item",
+          "path": "/about/latest-news/press-releases/datadog-launches-100-plus-capabilities-to-help-customers-drive-autonomy-and-manage-growing-ai-and-security-complexity",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "27024f1407c3"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "feed_item",
+          "path": "/about/latest-news/press-releases/datadog-launches-mcp-server",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "f5849f46bbab"
+        },
+        {
+          "signal_type": "partnership",
+          "role": null,
+          "rules": [
+            "partnership.named_and_other"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "feed_item",
+          "path": "/about/latest-news/press-releases/datadog-sakana-ai-strategic-partnership",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "9cff6b5c5986"
+        }
+      ]
+    },
+    {
+      "domain": "okta.com",
+      "outcome": "no_sources",
+      "failure_code": null,
+      "duration_s": 10.9,
+      "identity": {
+        "site": "okta.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {},
+        "sources_by_found_via": {},
+        "sources_fetched": 0,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 0,
+        "by_kind": {},
+        "with_candidates": 0,
+        "published_at_source": {},
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 9,
+        "requests_charged_to_budget": 9,
+        "provider_reported_requests": 9,
+        "status_classes": {
+          "3xx": 2,
+          "2xx": 7
+        },
+        "redirect_responses": 2,
+        "repeated_requests": 3,
+        "hosts": [
+          "okta.com",
+          "www.okta.com"
+        ],
+        "x_robots_tag_responses": 3,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.okta.com": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 9,
+        "sources_found": 0,
+        "sources_read": 0,
+        "items_seen": 0,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 0,
+        "items_unclassified": 0,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": []
+      },
+      "examples": []
+    },
+    {
+      "domain": "twilio.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 42.5,
+      "identity": {
+        "site": "twilio.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 3
+        },
+        "sources_by_found_via": {
+          "own_discovery": 3
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 12,
+        "by_kind": {
+          "web_page": 12
+        },
+        "with_candidates": 2,
+        "published_at_source": {
+          "none": 3,
+          "json_ld_date_published": 9
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 2,
+        "by_type": {
+          "partnership": 1,
+          "acquisition": 1
+        },
+        "by_rule": {
+          "partnership.we_partnered": 1,
+          "acquisition.named_acquires": 1
+        },
+        "event_date": {
+          "none": 2
+        },
+        "freshness": {
+          "recency_unconfirmed": 2
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 24,
+        "requests_charged_to_budget": 24,
+        "provider_reported_requests": 24,
+        "status_classes": {
+          "3xx": 4,
+          "2xx": 20
+        },
+        "redirect_responses": 4,
+        "repeated_requests": 4,
+        "hosts": [
+          "twilio.com",
+          "www.twilio.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.twilio.com": 200
+        },
+        "requests_before_robots_txt": 4,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 24,
+        "sources_found": 3,
+        "sources_read": 3,
+        "items_seen": 52,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 1,
+        "items_unclassified": 9,
+        "items_invalid": 0,
+        "candidates": 2,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "partnership",
+          "role": null,
+          "rules": [
+            "partnership.we_partnered"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "web_page",
+          "path": "/en-us/blog/products/signal-2026-product-announcements",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "67beb147890d"
+        },
+        {
+          "signal_type": "acquisition",
+          "role": "acquirer",
+          "rules": [
+            "acquisition.named_acquires"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/en-us/blog/company/news/twilio-to-acquire-stytch",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "ae7e7ea8ce30"
+        }
+      ]
+    },
+    {
+      "domain": "mongodb.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 40.7,
+      "identity": {
+        "site": "mongodb.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 3,
+          "feed": 1
+        },
+        "sources_by_found_via": {
+          "own_discovery": 3,
+          "feed_autodiscovery": 1
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 33,
+        "by_kind": {
+          "feed_item": 21,
+          "web_page": 12
+        },
+        "with_candidates": 7,
+        "published_at_source": {
+          "feed_published": 21,
+          "none": 8,
+          "json_ld_date_published": 4
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 9,
+        "by_type": {
+          "product_launch": 8,
+          "leadership_change": 1
+        },
+        "by_rule": {
+          "product.we_launched": 4,
+          "product.named_launches": 4,
+          "leadership.named_appoints": 1
+        },
+        "event_date": {
+          "none": 8,
+          "relative_to_publication/day": 1
+        },
+        "freshness": {
+          "stale": 3,
+          "undated": 5,
+          "current": 1
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 23,
+        "requests_charged_to_budget": 23,
+        "provider_reported_requests": 23,
+        "status_classes": {
+          "3xx": 3,
+          "2xx": 20
+        },
+        "redirect_responses": 3,
+        "repeated_requests": 3,
+        "hosts": [
+          "mongodb.com",
+          "www.mongodb.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.mongodb.com": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 23,
+        "sources_found": 4,
+        "sources_read": 3,
+        "items_seen": 71,
+        "items_out_of_window": 29,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 3,
+        "items_unclassified": 23,
+        "items_invalid": 0,
+        "candidates": 9,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "feed_item",
+          "path": "/company/blog/news/10-years-mongodb-atlas-built-for-whats-next",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "279486932d65"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "feed_item",
+          "path": "/company/blog/events/mongodb-local-san-francisco-2026-ship-production-ai-faster",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "4ab6f61e7488"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "feed_item",
+          "path": "/company/blog/mongodb-2025-in-review-2026-predictions",
+          "event_date": null,
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "d56fd9882441"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/company/newsroom/press-releases/mongodb-launches-atlas-agent-engine-to-put-ai-agents-in-production-without-a-new-stack",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "24a09c180efe"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/company/newsroom/press-releases/mongodb-launches-mongodb-9-0-the-best-version-ever-built-and-atlas-infinite-for-ai-scale-demand",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "77443484c11d"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/company/newsroom/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "1e104990c05c"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/company/newsroom/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "1e104990c05c"
+        },
+        {
+          "signal_type": "leadership_change",
+          "role": "joined",
+          "rules": [
+            "leadership.named_appoints"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/company/newsroom/press-releases",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "1e104990c05c"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "web_page",
+          "path": "/company/blog/product-release-announcements/introducing-mongodb-agents-open-source-agent-templates-atlas-agent-engine",
+          "event_date": {
+            "basis": "relative_to_publication",
+            "precision": "day"
+          },
+          "published_at_source": "json_ld_date_published",
+          "freshness": "current",
+          "title_sha256_12": "b89af771299f"
+        }
+      ]
+    },
+    {
+      "domain": "elastic.co",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 16.0,
+      "identity": {
+        "site": null,
+        "names": 0
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 9
+        },
+        "sources_by_found_via": {
+          "own_discovery": 9
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 0,
+        "by_kind": {},
+        "with_candidates": 0,
+        "published_at_source": {},
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 12,
+        "requests_charged_to_budget": 12,
+        "provider_reported_requests": 12,
+        "status_classes": {
+          "3xx": 2,
+          "2xx": 10
+        },
+        "redirect_responses": 2,
+        "repeated_requests": 3,
+        "hosts": [
+          "elastic.co",
+          "www.elastic.co"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.elastic.co": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 1,
+        "violation_paths": [
+          "www.elastic.co/guide/sitemap.xml"
+        ]
+      },
+      "stats": {
+        "requests_made": 12,
+        "sources_found": 9,
+        "sources_read": 3,
+        "items_seen": 0,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 0,
+        "items_unclassified": 0,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": []
+    },
+    {
+      "domain": "hashicorp.com",
+      "outcome": "failed",
+      "failure_code": "rate_limited",
+      "duration_s": 1.3,
+      "identity": {
+        "site": null,
+        "names": 0
+      },
+      "discovery": {
+        "sources_by_kind": {},
+        "sources_by_found_via": {},
+        "sources_fetched": 0,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 0,
+        "by_kind": {},
+        "with_candidates": 0,
+        "published_at_source": {},
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 1,
+        "requests_charged_to_budget": 1,
+        "provider_reported_requests": 1,
+        "status_classes": {
+          "4xx": 1
+        },
+        "redirect_responses": 0,
+        "repeated_requests": 0,
+        "hosts": [
+          "hashicorp.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {},
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 1,
+        "sources_found": 0,
+        "sources_read": 0,
+        "items_seen": 0,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 0,
+        "items_unclassified": 0,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": []
+      },
+      "examples": []
+    },
+    {
+      "domain": "posthog.com",
+      "outcome": "succeeded",
+      "failure_code": null,
+      "duration_s": 8.8,
+      "identity": {
+        "site": "posthog.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "feed": 1,
+          "index_page": 1
+        },
+        "sources_by_found_via": {
+          "feed_autodiscovery": 1,
+          "own_discovery": 1
+        },
+        "sources_fetched": 2,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 50,
+        "by_kind": {
+          "feed_item": 50
+        },
+        "with_candidates": 0,
+        "published_at_source": {
+          "feed_published": 50
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 7,
+        "requests_charged_to_budget": 7,
+        "provider_reported_requests": 7,
+        "status_classes": {
+          "2xx": 7
+        },
+        "redirect_responses": 0,
+        "repeated_requests": 2,
+        "hosts": [
+          "posthog.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "posthog.com": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 7,
+        "sources_found": 2,
+        "sources_read": 2,
+        "items_seen": 50,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 0,
+        "items_unclassified": 50,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": []
+      },
+      "examples": []
+    },
+    {
+      "domain": "supabase.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 27.3,
+      "identity": {
+        "site": "supabase.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 1
+        },
+        "sources_by_found_via": {
+          "own_discovery": 1
+        },
+        "sources_fetched": 1,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 12,
+        "by_kind": {
+          "web_page": 12
+        },
+        "with_candidates": 0,
+        "published_at_source": {
+          "json_ld_date_published": 12
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 18,
+        "requests_charged_to_budget": 18,
+        "provider_reported_requests": 18,
+        "status_classes": {
+          "2xx": 18
+        },
+        "redirect_responses": 0,
+        "repeated_requests": 2,
+        "hosts": [
+          "supabase.com"
+        ],
+        "x_robots_tag_responses": 13,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "supabase.com": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 18,
+        "sources_found": 1,
+        "sources_read": 1,
+        "items_seen": 25,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 5,
+        "items_unclassified": 7,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": []
+    },
+    {
+      "domain": "linear.app",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 17.4,
+      "identity": {
+        "site": null,
+        "names": 0
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 5,
+          "feed": 1
+        },
+        "sources_by_found_via": {
+          "own_discovery": 5,
+          "feed_autodiscovery": 1
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 23,
+        "by_kind": {
+          "feed_item": 23
+        },
+        "with_candidates": 1,
+        "published_at_source": {
+          "feed_published": 23
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 1,
+        "by_type": {
+          "product_launch": 1
+        },
+        "by_rule": {
+          "product.we_launched": 1
+        },
+        "event_date": {
+          "relative_to_publication/day": 1
+        },
+        "freshness": {
+          "stale": 1
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 10,
+        "requests_charged_to_budget": 10,
+        "provider_reported_requests": 10,
+        "status_classes": {
+          "2xx": 8,
+          "3xx": 2
+        },
+        "redirect_responses": 2,
+        "repeated_requests": 2,
+        "hosts": [
+          "linear.app"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "linear.app": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 10,
+        "sources_found": 6,
+        "sources_read": 3,
+        "items_seen": 50,
+        "items_out_of_window": 27,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 2,
+        "items_unclassified": 20,
+        "items_invalid": 0,
+        "candidates": 1,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "feed_item",
+          "path": "/now/introducing-loops",
+          "event_date": {
+            "basis": "relative_to_publication",
+            "precision": "day"
+          },
+          "published_at_source": "feed_published",
+          "freshness": "stale",
+          "title_sha256_12": "0e281f29c827"
+        }
+      ]
+    },
+    {
+      "domain": "plaid.com",
+      "outcome": "partial",
+      "failure_code": "deadline_exceeded",
+      "duration_s": 60.1,
+      "identity": {
+        "site": "plaid.com",
+        "names": 1
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 7
+        },
+        "sources_by_found_via": {
+          "own_discovery": 7
+        },
+        "sources_fetched": 3,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 10,
+        "by_kind": {
+          "web_page": 10
+        },
+        "with_candidates": 1,
+        "published_at_source": {
+          "json_ld_date_published": 10
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 2,
+        "by_type": {
+          "product_launch": 2
+        },
+        "by_rule": {
+          "product.named_launches": 1,
+          "product.we_launched": 1
+        },
+        "event_date": {
+          "none": 2
+        },
+        "freshness": {
+          "recency_unconfirmed": 2
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 32,
+        "requests_charged_to_budget": 33,
+        "provider_reported_requests": 33,
+        "status_classes": {
+          "2xx": 18,
+          "3xx": 14
+        },
+        "redirect_responses": 14,
+        "repeated_requests": 2,
+        "hosts": [
+          "plaid.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "plaid.com": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 33,
+        "sources_found": 7,
+        "sources_read": 3,
+        "items_seen": 15,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 3,
+        "items_unclassified": 6,
+        "items_invalid": 0,
+        "candidates": 2,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached",
+          "deadline_exceeded"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/blog/instant-link-next-generation-lendscore",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "d049e957fe32"
+        },
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.we_launched"
+          ],
+          "participant_basis": "first_person_statement",
+          "source_kind": "web_page",
+          "path": "/blog/instant-link-next-generation-lendscore",
+          "event_date": null,
+          "published_at_source": "json_ld_date_published",
+          "freshness": "recency_unconfirmed",
+          "title_sha256_12": "d049e957fe32"
+        }
+      ]
+    },
+    {
+      "domain": "rivian.com",
+      "outcome": "partial",
+      "failure_code": "item_limit_reached",
+      "duration_s": 31.4,
+      "identity": {
+        "site": null,
+        "names": 0
+      },
+      "discovery": {
+        "sources_by_kind": {
+          "index_page": 2
+        },
+        "sources_by_found_via": {
+          "own_discovery": 2
+        },
+        "sources_fetched": 2,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 12,
+        "by_kind": {
+          "web_page": 12
+        },
+        "with_candidates": 2,
+        "published_at_source": {
+          "none": 12
+        },
+        "gone": 0
+      },
+      "candidates": {
+        "total": 2,
+        "by_type": {
+          "product_launch": 1,
+          "leadership_change": 1
+        },
+        "by_rule": {
+          "product.named_launches": 1,
+          "leadership.named_appoints": 1
+        },
+        "event_date": {
+          "none": 2
+        },
+        "freshness": {
+          "undated": 2
+        }
+      },
+      "network": {
+        "requests_on_the_wire": 20,
+        "requests_charged_to_budget": 20,
+        "provider_reported_requests": 20,
+        "status_classes": {
+          "2xx": 20
+        },
+        "redirect_responses": 0,
+        "repeated_requests": 2,
+        "hosts": [
+          "rivian.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "rivian.com": 200
+        },
+        "requests_before_robots_txt": 1,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 20,
+        "sources_found": 2,
+        "sources_read": 2,
+        "items_seen": 18,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 3,
+        "items_unclassified": 7,
+        "items_invalid": 0,
+        "candidates": 2,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": [
+          "item_limit_reached"
+        ]
+      },
+      "examples": [
+        {
+          "signal_type": "product_launch",
+          "role": null,
+          "rules": [
+            "product.named_launches"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/newsroom/article/rivian-introduces-r2-lineup",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "47eeb2dfcd2b"
+        },
+        {
+          "signal_type": "leadership_change",
+          "role": "joined",
+          "rules": [
+            "leadership.named_appoints"
+          ],
+          "participant_basis": "named_subject",
+          "source_kind": "web_page",
+          "path": "/newsroom/article/rivian-hires-greg-revelle-chief-customer-officer",
+          "event_date": null,
+          "published_at_source": null,
+          "freshness": "undated",
+          "title_sha256_12": "2171c3e0936f"
+        }
+      ]
+    },
+    {
+      "domain": "patagonia.com",
+      "outcome": "no_sources",
+      "failure_code": null,
+      "duration_s": 15.2,
+      "identity": {
+        "site": null,
+        "names": 0
+      },
+      "discovery": {
+        "sources_by_kind": {},
+        "sources_by_found_via": {},
+        "sources_fetched": 0,
+        "source_fetch_failures": {}
+      },
+      "items": {
+        "observed": 0,
+        "by_kind": {},
+        "with_candidates": 0,
+        "published_at_source": {},
+        "gone": 0
+      },
+      "candidates": {
+        "total": 0,
+        "by_type": {},
+        "by_rule": {},
+        "event_date": {},
+        "freshness": {}
+      },
+      "network": {
+        "requests_on_the_wire": 7,
+        "requests_charged_to_budget": 7,
+        "provider_reported_requests": 7,
+        "status_classes": {
+          "3xx": 2,
+          "2xx": 5
+        },
+        "redirect_responses": 2,
+        "repeated_requests": 3,
+        "hosts": [
+          "patagonia.com",
+          "www.patagonia.com"
+        ],
+        "x_robots_tag_responses": 0,
+        "x_robots_tag_skip_urls_with_items": 0
+      },
+      "robots": {
+        "robots_txt": {
+          "www.patagonia.com": 200
+        },
+        "requests_before_robots_txt": 3,
+        "violations": 0,
+        "violation_paths": []
+      },
+      "stats": {
+        "requests_made": 7,
+        "sources_found": 0,
+        "sources_read": 0,
+        "items_seen": 0,
+        "items_out_of_window": 0,
+        "items_skipped_by_directive": 0,
+        "items_blocked_by_robots": 0,
+        "items_out_of_scope": 0,
+        "items_identity_not_established": 0,
+        "items_unclassified": 0,
+        "items_invalid": 0,
+        "candidates": 0,
+        "signals_created": 0,
+        "signals_reobserved": 0,
+        "signals_invalidated": 0,
+        "limits_hit": []
+      },
+      "examples": []
+    }
+  ]
+}

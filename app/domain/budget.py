@@ -11,9 +11,13 @@ depending on the other or on a shared base class."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from enum import StrEnum
 from typing import Protocol
 
 from app.domain.job_board import JobBoardPolicy, ScanReason
+from app.domain.signal_policy import ProviderLimits, SignalCollectionPolicy
+from app.domain.signals import SignalFailureCode, SignalProvider, site_key
 from app.domain.website_crawl import CrawlFailureReason, CrawlPolicy
 from app.domain.website_discovery import DiscoveryFailureReason, DiscoveryPolicy
 
@@ -163,3 +167,174 @@ class JobBoardBudget:
             raise JobBoardBudgetExceededError(
                 ScanReason.BUDGET_EXHAUSTED, "overall_timeout_seconds exceeded"
             )
+
+
+class BudgetScope(StrEnum):
+    """Which limit a signal request ran into."""
+
+    RUN = "run"
+    PROVIDER = "provider"
+    HOST = "host"
+
+
+class SignalBudgetExceededError(Exception):
+    """Not a BudgetExceededError, so SafeFetcher lets it propagate unchanged
+    (as it does JobBoardBudgetExceededError) and the provider maps it."""
+
+    def __init__(self, code: SignalFailureCode, scope: BudgetScope, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.scope = scope
+        self.message = message
+
+
+class SignalBudget:
+    """Fourth sibling of the budgets above, for one signal run (one company).
+    It is not handed to SafeFetcher itself: each provider asks scope() for a
+    ScopedSignalBudget per host, and every request attempt made through that
+    scope - retries included, since SafeFetcher charges each attempt -
+    counts against the run, the provider and the host together. A
+    provider's deadline starts the first time it asks for a scope.
+
+    `clock` is injectable (monotonic seconds) so limits and deadlines are
+    tested deterministically."""
+
+    def __init__(
+        self,
+        policy: SignalCollectionPolicy,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._policy = policy
+        self._clock = clock
+        self._started_at = clock()
+        self.requests_made = 0
+        self._provider_requests: dict[SignalProvider, int] = {}
+        self._provider_started_at: dict[SignalProvider, float] = {}
+        self._host_requests: dict[str, int] = {}
+
+    def scope(self, provider: SignalProvider, host: str) -> ScopedSignalBudget:
+        limits = self._policy.limits_for(provider)
+        self._provider_started_at.setdefault(provider, self._clock())
+        return ScopedSignalBudget(self, provider, site_key(host), limits)
+
+    def requests_for_provider(self, provider: SignalProvider) -> int:
+        return self._provider_requests.get(provider, 0)
+
+    def requests_for_host(self, host: str) -> int:
+        return self._host_requests.get(site_key(host), 0)
+
+    def remaining_time(self) -> float:
+        elapsed = self._clock() - self._started_at
+        return max(0.0, self._policy.overall_timeout_seconds - elapsed)
+
+    def check_deadline(self) -> None:
+        if self.remaining_time() <= 0:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.DEADLINE_EXCEEDED,
+                BudgetScope.RUN,
+                "overall_timeout_seconds exceeded",
+            )
+
+    def _provider_remaining(self, provider: SignalProvider, limits: ProviderLimits) -> float:
+        elapsed = self._clock() - self._provider_started_at[provider]
+        return max(0.0, limits.deadline_seconds - elapsed)
+
+    def _check_provider_deadline(self, provider: SignalProvider, limits: ProviderLimits) -> None:
+        if self._provider_remaining(provider, limits) <= 0:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.DEADLINE_EXCEEDED,
+                BudgetScope.PROVIDER,
+                f"{provider.value} deadline exceeded",
+            )
+
+    def _charge(
+        self, provider: SignalProvider, host: str, limits: ProviderLimits, amount: int = 1
+    ) -> None:
+        # Check everything before counting anything, so a refused request (or
+        # reservation) leaves every counter exactly as it was.
+        self.check_deadline()
+        self._check_provider_deadline(provider, limits)
+        if self.requests_made + amount > self._policy.max_total_requests:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.BUDGET_EXHAUSTED, BudgetScope.RUN, "max_total_requests exceeded"
+            )
+        if self._provider_requests.get(provider, 0) + amount > limits.max_requests:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.BUDGET_EXHAUSTED,
+                BudgetScope.PROVIDER,
+                f"{provider.value} max_requests exceeded",
+            )
+        if self._host_requests.get(host, 0) + amount > limits.max_requests_per_host:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.BUDGET_EXHAUSTED,
+                BudgetScope.HOST,
+                f"{provider.value} max_requests_per_host exceeded",
+            )
+        self._add(provider, host, amount)
+
+    def _add(self, provider: SignalProvider, host: str, amount: int) -> None:
+        self.requests_made += amount
+        self._provider_requests[provider] = self._provider_requests.get(provider, 0) + amount
+        self._host_requests[host] = self._host_requests.get(host, 0) + amount
+
+
+class ScopedSignalBudget:
+    """One provider's view of the run budget for one host. Satisfies the
+    Budget protocol, so it is what a provider passes to SafeFetcher.fetch."""
+
+    def __init__(
+        self,
+        run: SignalBudget,
+        provider: SignalProvider,
+        host: str,
+        limits: ProviderLimits,
+    ) -> None:
+        self._run = run
+        self.provider = provider
+        self.host = host
+        self._limits = limits
+
+    def consume_request(self) -> None:
+        self._run._charge(self.provider, self.host, self._limits)
+
+    def reserve(self, amount: int) -> SignalBudgetReservation:
+        """Charge `amount` requests up front, all or nothing, for work this
+        budget cannot meter itself - the discovery fallback, which runs on
+        its own DiscoveryBudget inside WebsiteDiscoveryService. settle() then
+        refunds what was not used. Unsettled means fully charged, so a
+        discovery that fails without reporting its count still counts at its
+        maximum: every request is accounted for in the run budget."""
+        if amount <= 0:
+            raise ValueError("a reservation must be positive")
+        self._run._charge(self.provider, self.host, self._limits, amount)
+        return SignalBudgetReservation(self._run, self.provider, self.host, amount)
+
+    def check_deadline(self) -> None:
+        self._run.check_deadline()
+        self._run._check_provider_deadline(self.provider, self._limits)
+
+    def remaining_time(self) -> float:
+        return min(
+            self._run.remaining_time(), self._run._provider_remaining(self.provider, self._limits)
+        )
+
+
+class SignalBudgetReservation:
+    def __init__(self, run: SignalBudget, provider: SignalProvider, host: str, amount: int) -> None:
+        self._run = run
+        self._provider = provider
+        self._host = host
+        self.amount = amount
+        self.settled = False
+
+    def settle(self, used: int) -> None:
+        """Refund the unused part. `used` above the reservation is clamped:
+        the reservation was the cap the reserved work was run under, so it
+        cannot have used more."""
+        if self.settled:
+            raise RuntimeError("a reservation is settled once")
+        self.settled = True
+        refund = self.amount - min(max(used, 0), self.amount)
+        if refund:
+            self._run._add(self._provider, self._host, -refund)

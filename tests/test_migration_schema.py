@@ -40,7 +40,11 @@ async def test_public_schema_is_untouched(test_database_url):
                     "AND tablename IN ("
                     "'research_runs', 'source_documents', "
                     "'structured_facts', 'evidence_excerpts', "
-                    "'job_boards', 'job_postings', 'job_board_scans', 'domain_job_boards'"
+                    "'job_boards', 'job_postings', 'job_board_scans', 'domain_job_boards', "
+                    "'signal_runs', 'signal_collection_states', 'signal_provider_attempts', "
+                    "'signal_source_items', 'signal_source_revisions', 'company_signals', "
+                    "'signal_evidence', 'signal_status_events', 'signal_source_absences', "
+                    "'signal_sources'"
                     ")"
                 )
             )
@@ -317,5 +321,16 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "structured_facts",
             "evidence_excerpts",
             *JOB_TABLES,
+            # PR #7 (company signals); their own checks are in test_signal_migration.py.
+            "company_signals",
+            "signal_collection_states",
+            "signal_evidence",
+            "signal_provider_attempts",
+            "signal_runs",
+            "signal_source_absences",
+            "signal_source_items",
+            "signal_source_revisions",
+            "signal_sources",
+            "signal_status_events",
         ]
     )

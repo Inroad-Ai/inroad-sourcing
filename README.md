@@ -232,6 +232,85 @@ research_company(run_id) -> CompanyResearchService
 - **Not followed:** custom-domain boards (`careers.acme.com/?gh_jid=...`),
   iframe/script embeds, and other ATS providers.
 
+## Company signals (PR #7, disabled)
+
+Evidence-backed company events - funding, acquisition, leadership change,
+explicit hiring announcement, expansion, partnership, product launch,
+layoff - read from a company's **own** news/press/blog pages and feeds, plus
+GDELT as an experimental third-party index. Deterministic rules, no LLM, no
+scoring. **Every flag is off**, so nothing is collected:
+`docs/signals/DESIGN.md` is the contract and section 15 lists what must be
+true before collection is enabled anywhere.
+
+```
+POST /v1/company-signals -> signal_runs row -> arq collect_company_signals
+    -> CompanySignalService: first-party, then GDELT (each: fenced lease,
+       collect, persist in its own transaction)
+    -> run verdict + per-provider summary
+GET  /v1/company-signals/runs/{id}     the run and its summary
+GET  /v1/company-signals?domain=...    signals, newest first, with coverage
+```
+
+- **Nothing is "verified".** Each signal says who claims it
+  (`company_statement` / `third_party_report`), what its evidence was checked
+  against (`excerpt_in_fetched_page` / `excerpt_in_fetched_feed` /
+  `provider_metadata_only`), and `independent_verification: "unverified"`.
+- **Dates stay apart**: the event date (only with the source's own dating
+  phrase), the publication date (with where it came from), GDELT's
+  seen-date, and when we observed it. `currency` is computed at read time
+  and is `false` whenever anything is unknown; `blockers` says why.
+- **Absence is not evidence.** `coverage` reports each provider's last
+  attempt, so "no signals" is distinguishable from "could not look".
+- **Runs**: at most 40 requests each, a 180 s ceiling, at most 3 attempts,
+  and a 5-minute recovery sweep (`recover_signal_runs`) so no run stays
+  pending or running. The run summary says, per provider, whether its data
+  was `collected` now or `reused` from a recent collection.
+
+### Flags
+
+| Variable | Default | When `false` |
+|---|---|---|
+| `SIGNAL_COLLECTION_ENABLED` | `false` | `POST` is `503`; a queued job fails its run as `collection_disabled` without fetching |
+| `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED` | `false` | first-party is `disabled` in the summary |
+| `SIGNAL_PROVIDER_GDELT_ENABLED` | `false` | GDELT is `disabled`; no rate gate is built |
+
+Flags are read when the worker and API start: change them with a restart.
+
+### Examples (with the flags on, e.g. a staging validation)
+
+```bash
+curl -X POST localhost:8000/v1/company-signals \
+  -H 'content-type: application/json' \
+  -d '{"domain": "acme.com", "request_id": "c-123"}'
+# -> 202 {"id": "...", "status": "pending", "attempt": 0, ...}
+# (flags off -> 503 {"error": {"code": "signal_collection_disabled", ...}})
+
+curl localhost:8000/v1/company-signals/runs/<id>
+# -> {"status": "completed", "collection_status": "partial",
+#     "summary": {"requests_made": 23, "providers_collected": 1,
+#       "providers_reused": 0, "providers": [{"provider": "first_party",
+#       "outcome": "partial", "failure_code": "item_limit_reached",
+#       "data": "collected", ...}, {"provider": "gdelt",
+#       "outcome": "disabled", "data": "none", ...}]}}
+
+curl 'localhost:8000/v1/company-signals?domain=acme.com&limit=20&current_only=true'
+# -> {"coverage": [...], "signals": [...], "next_cursor": "..." | null}
+```
+
+### Operating it
+
+- The worker runs both jobs (`arq app.jobs.worker.WorkerSettings`); no new
+  process. GDELT pacing needs the worker's Redis (it fails closed without
+  it); first-party does not.
+- Logs carry run ids, providers, outcomes, codes, counts and durations -
+  never URLs, titles, excerpts or exception text (an exception is logged as
+  its class and code location).
+- Provider validation is manual and never runs in CI:
+  `scripts/validate_signal_provider.py` (first-party, live, throttled, writes
+  aggregates to the repo and page text only outside it) and
+  `scripts/validate_gdelt_offline.py` (no request to GDELT). Results:
+  `docs/signals/validation/REPORT.md`.
+
 ## Security
 
 `/v1/company-research` has no authentication. This service is intended to
@@ -242,6 +321,13 @@ broker doesn't exist yet anywhere in the platform. Authentication here is
 explicitly deferred, not silently assumed safe - don't expose this service's
 port outside a trusted network until A-03 lands and this endpoint is wired
 to verify its tokens.
+
+`/v1/company-signals` is the same, with a sharper edge once collection is
+on: each accepted `POST` makes up to 40 outbound requests to the domain it
+names, and a new `request_id` always makes a new run. Enabling signal
+collection therefore requires caller authentication (A-03) or an ingress
+allow-list plus a per-caller rate limit in front of it (DESIGN.md section
+15) - network placement alone is not enough.
 
 ## Local setup
 
@@ -272,6 +358,9 @@ See `.env.example` for the full list with explanations. At minimum:
 | `DATABASE_URL` | Postgres connection string (asyncpg driver) | empty; required outside `development` |
 | `REDIS_URL` | Redis connection string for arq | `redis://localhost:6379` |
 | `JOB_INGESTION_ENABLED` | Ingest jobs from ATS boards linked on the company's site | `false` |
+| `SIGNAL_COLLECTION_ENABLED` | Company-signal collection at all (PR #7) | `false` |
+| `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED` | The first-party signal provider | `false` |
+| `SIGNAL_PROVIDER_GDELT_ENABLED` | The experimental GDELT provider | `false` |
 
 ## Tests
 
