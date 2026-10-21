@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit
@@ -73,6 +74,9 @@ class FetchedResponse:
     # logic uses these yet.
     etag: str | None = None
     last_modified: str | None = None
+    # Every X-Robots-Tag header value, unparsed (a response may send several).
+    # Interpreting them is the caller's business (app/signals/robots_directives.py).
+    robots_tags: tuple[str, ...] = ()
 
     @property
     def is_success(self) -> bool:
@@ -88,6 +92,10 @@ class SafeFetcher:
         self, policy: FetchPolicy, *, transport: httpx.AsyncBaseTransport | None = None
     ) -> None:
         self._policy = policy
+        # Optional on the policy (not part of FetchPolicy, so every existing
+        # policy keeps the default): a paced provider sets 0 so that a retry
+        # goes back through its rate gate instead of straight to the network.
+        self._max_retries: int = getattr(policy, "max_retries", _MAX_RETRIES)
         self._transport = transport if transport is not None else SSRFSafeTransport()
         self._client = httpx.AsyncClient(
             transport=self._transport,
@@ -114,11 +122,16 @@ class SafeFetcher:
         budget: Budget,
         accept_content_types: tuple[str, ...] | None = None,
         allowed_hosts: frozenset[str] | None = None,
+        allow_redirect: Callable[[str], bool] | None = None,
     ) -> FetchedResponse:
         """`allowed_hosts`, when given, restricts the initial URL and every
         redirect hop to those exact hosts over https (see
         validate_allowed_destination). It is an extra pre-check: the
-        connect-time DNS/IP validation applies regardless."""
+        connect-time DNS/IP validation applies regardless.
+
+        `allow_redirect`, when given, is asked about every redirect target
+        before it is requested (e.g. the caller's robots.txt rules); a
+        refusal is REDIRECT_REJECTED and the target is never fetched."""
         current_url = url
         for redirect_count in range(self._policy.max_redirects + 1):
             try:
@@ -141,6 +154,9 @@ class SafeFetcher:
             response = await self._fetch_once(current_url, budget=budget)
 
             if response.is_redirect:
+                # Opened with stream=True: release the connection now, not at
+                # garbage collection (the redirect body is never read).
+                await response.aclose()
                 location = response.headers.get("location")
                 if not location:
                     raise FetchError(
@@ -148,6 +164,11 @@ class SafeFetcher:
                         f"redirect response from {current_url} had no Location header",
                     )
                 current_url = _resolve_redirect(current_url, location)
+                if allow_redirect is not None and not allow_redirect(current_url):
+                    raise FetchError(
+                        DiscoveryFailureReason.REDIRECT_REJECTED,
+                        "redirect target refused by the caller's policy",
+                    )
                 continue
 
             body = await self._read_limited_body(response)
@@ -166,6 +187,7 @@ class SafeFetcher:
                 body=body,
                 etag=response.headers.get("etag"),
                 last_modified=response.headers.get("last-modified"),
+                robots_tags=tuple(response.headers.get_list("x-robots-tag")),
             )
 
         raise FetchError(
@@ -175,7 +197,7 @@ class SafeFetcher:
 
     async def _fetch_once(self, url: str, *, budget: Budget) -> httpx.Response:
         last_exc: Exception | None = None
-        for attempt in range(_MAX_RETRIES + 1):
+        for attempt in range(self._max_retries + 1):
             try:
                 budget.consume_request()
             except BudgetExceededError as exc:
@@ -208,13 +230,13 @@ class SafeFetcher:
                         f"redirect from {url} has an unparseable Location",
                     ) from exc
                 last_exc = exc
-                if attempt < _MAX_RETRIES:
+                if attempt < self._max_retries:
                     continue
                 raise FetchError(
                     DiscoveryFailureReason.DNS_FAILURE, f"network error fetching {url}: {exc}"
                 ) from exc
 
-            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
+            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < self._max_retries:
                 await response.aclose()
                 continue
 

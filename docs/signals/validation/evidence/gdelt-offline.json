@@ -1,0 +1,321 @@
+{
+  "tool": "scripts/validate_gdelt_offline.py",
+  "kind": "offline, automated; no request was made to GDELT",
+  "started_at": "2026-10-21T09:37:37+00:00",
+  "limits": {
+    "max_requests_per_run": 2,
+    "max_records": 75,
+    "deadline_s": 20.0,
+    "lookback_days": 90,
+    "recollect_interval_h": 24.0
+  },
+  "response_handling": {
+    "empty_list": {
+      "outcome": "succeeded",
+      "failure_code": null,
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "empty_object": {
+      "outcome": "succeeded",
+      "failure_code": null,
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "malformed_json": {
+      "outcome": "failed",
+      "failure_code": "malformed_content",
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "html_error_page": {
+      "outcome": "failed",
+      "failure_code": "unsupported_content",
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "rate_limited_429": {
+      "outcome": "failed",
+      "failure_code": "rate_limited",
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "server_error_500": {
+      "outcome": "failed",
+      "failure_code": "provider_unavailable",
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "bad_gateway_then_ok": {
+      "outcome": "succeeded",
+      "failure_code": null,
+      "requests": 2,
+      "items": 1,
+      "within_ceiling": true
+    },
+    "partially_malformed_records": {
+      "outcome": "partial",
+      "failure_code": "malformed_content",
+      "requests": 1,
+      "items": 1,
+      "within_ceiling": true
+    },
+    "failure_never_reported_as_empty_success": true,
+    "assumption_pending_live_check": "an `{}` body is GDELT's empty result (read as succeeded, zero items)"
+  },
+  "identity": {
+    "note": "synthetic headlines written for this check; not real GDELT coverage",
+    "headlines": 24,
+    "should_produce": 10,
+    "true_positive": 10,
+    "false_positive": 0,
+    "false_negative": 0,
+    "true_negative": 14,
+    "precision": 1.0,
+    "recall": 1.0,
+    "provenance": [
+      [
+        "third_party_report",
+        "provider_metadata_only",
+        "unverified"
+      ]
+    ],
+    "event_date_from_seendate": 0,
+    "record_urls_fetched": 0,
+    "rows": [
+      {
+        "title": "Acme Robotics raises $40M Series B",
+        "label": [
+          "funding",
+          null
+        ],
+        "produced": [
+          [
+            "funding",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics Raises $40 Million In Series B Funding",
+        "label": [
+          "funding",
+          null
+        ],
+        "produced": [
+          [
+            "funding",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics acquires Initech Labs",
+        "label": [
+          "acquisition",
+          "acquirer"
+        ],
+        "produced": [
+          [
+            "acquisition",
+            "acquirer"
+          ]
+        ]
+      },
+      {
+        "title": "Globex acquires Acme Robotics",
+        "label": [
+          "acquisition",
+          "acquired"
+        ],
+        "produced": [
+          [
+            "acquisition",
+            "acquired"
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics Acquired By Globex",
+        "label": [
+          "acquisition",
+          "acquired"
+        ],
+        "produced": [
+          [
+            "acquisition",
+            "acquired"
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics appoints Jane Doe as CFO",
+        "label": [
+          "leadership_change",
+          "joined"
+        ],
+        "produced": [
+          [
+            "leadership_change",
+            "joined"
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics partners with Globex",
+        "label": [
+          "partnership",
+          null
+        ],
+        "produced": [
+          [
+            "partnership",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics lays off 10% of staff",
+        "label": [
+          "layoff",
+          null
+        ],
+        "produced": [
+          [
+            "layoff",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics launches Atlas Arm",
+        "label": [
+          "product_launch",
+          null
+        ],
+        "produced": [
+          [
+            "product_launch",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Acme Robotics opens office in Berlin",
+        "label": [
+          "expansion",
+          null
+        ],
+        "produced": [
+          [
+            "expansion",
+            null
+          ]
+        ]
+      },
+      {
+        "title": "Globex acquires Acme Robotics' warehouse unit",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Globex acquires Acme Robotics Health from its founders",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics raises $40M, sources say",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics to be acquired by Globex, report says",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics raises $1 million for charity",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics Cuts 10% Of Staff Costs",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Customer of Acme Robotics raises $10M",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Why Acme Robotics could raise $100M",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics rival Globex raises $50M",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Analysts weigh whether Acme Robotics will be acquired",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics CEO says it may acquire Initech",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics' supplier Globex raises $20M",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics stock falls after earnings",
+        "label": null,
+        "produced": []
+      },
+      {
+        "title": "Acme Robotics reportedly in talks to acquire Initech",
+        "label": null,
+        "produced": []
+      }
+    ]
+  },
+  "pacing": {
+    "policy": {
+      "min_interval_s": 6.0,
+      "max_wait_s": 15.0,
+      "cooldown_after_429_s": 900.0
+    },
+    "spacing_between_runs_s": [
+      6.0,
+      6.0
+    ],
+    "min_spacing_respected": true,
+    "after_429": {
+      "outcome": "failed",
+      "failure_code": "rate_limited",
+      "requests": 1,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "next_run_during_cooldown": {
+      "outcome": "failed",
+      "failure_code": "rate_limited",
+      "requests": 0,
+      "items": 0,
+      "within_ceiling": true
+    },
+    "cooldown_blocks_without_request": true
+  }
+}

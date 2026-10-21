@@ -1,0 +1,585 @@
+"""HTTP layer for /v1/company-signals on the real test database (rolled back
+per test): request validation, the disabled flags, request_id idempotency,
+dispatch failure, run inspection, and the read endpoint's provenance,
+dates, computed freshness, invalidation, pagination and bounds."""
+
+from __future__ import annotations
+
+import base64
+import json
+import uuid
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.core.database import get_db
+from app.core.settings import settings
+from app.db import signal_ingest as ingest_db
+from app.db import signal_lease as lease_db
+from app.db import signal_lifecycle as lifecycle_db
+from app.db import signal_run as run_db
+from app.domain.budget import SignalBudget
+from app.domain.signal_outcomes import CollectionStatus, CollectionVerdict
+from app.domain.signal_policy import DEFAULT_SIGNAL_POLICY
+from app.domain.signals import (
+    DatePrecision,
+    EventDate,
+    EventDateBasis,
+    PublishedAt,
+    PublishedAtSource,
+    SignalProvider,
+    SignalType,
+)
+from app.main import app
+from app.services import signal_api
+from app.services.gdelt_signals import GdeltRequest, GdeltSignalProvider
+from tests.signal_db_helpers import (
+    ago,
+    batch,
+    claim,
+    fresh_domain,
+    item,
+    leased,
+    new_run,
+    observed,
+    rows,
+)
+from tests.test_gdelt_signals import Api, article, ok
+
+
+class Pool:
+    def __init__(self, fail: bool = False) -> None:
+        self.jobs: list[tuple] = []
+        self.fail = fail
+
+    async def enqueue_job(self, *args, **kwargs):
+        if self.fail:
+            raise ConnectionError("redis down")
+        self.jobs.append((args, kwargs))
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    pool = Pool()
+    monkeypatch.setattr(signal_api, "get_redis_pool", lambda: pool)
+    return pool
+
+
+@pytest.fixture
+def enabled(monkeypatch):
+    monkeypatch.setattr(settings, "signal_collection_enabled", True)
+    monkeypatch.setattr(settings, "signal_provider_first_party_enabled", True)
+    monkeypatch.setattr(settings, "signal_provider_gdelt_enabled", False)
+
+
+@pytest.fixture
+async def client(db_session):
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+
+
+# --- POST -------------------------------------------------------------------
+
+
+async def test_requests_are_refused_while_collection_is_disabled(client, pool):
+    response = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "r-1"}
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "signal_collection_disabled"
+    assert pool.jobs == []
+
+
+async def test_requests_are_refused_when_every_provider_is_off(client, pool, monkeypatch):
+    monkeypatch.setattr(settings, "signal_collection_enabled", True)
+    response = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "r-1"}
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        503,
+        "no_signal_providers_enabled",
+    )
+
+
+async def test_a_request_creates_a_pending_run_and_queues_one_job(client, pool, enabled):
+    response = await client.post(
+        "/v1/company-signals",
+        json={"domain": "https://www.Acme.com/about", "request_id": "r-create"},
+    )
+    assert response.status_code == 202
+    body = response.json()
+    assert (body["domain"], body["status"], body["attempt"]) == ("acme.com", "pending", 0)
+    ((args, kwargs),) = pool.jobs
+    assert args == ("collect_company_signals", body["id"])
+    assert kwargs == {"_job_id": f"signal-run:{body['id']}"}
+
+
+async def test_the_same_request_id_returns_the_same_run_without_a_second_job(client, pool, enabled):
+    payload = {"domain": "acme.com", "request_id": "r-idem"}
+    first = (await client.post("/v1/company-signals", json=payload)).json()
+    second = (await client.post("/v1/company-signals", json=payload)).json()
+    assert first["id"] == second["id"] and len(pool.jobs) == 1
+
+
+async def test_a_reused_request_id_for_another_domain_is_a_conflict(client, pool, enabled):
+    await client.post("/v1/company-signals", json={"domain": "acme.com", "request_id": "r-x"})
+    response = await client.post(
+        "/v1/company-signals", json={"domain": "globex.com", "request_id": "r-x"}
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "request_id_conflict")
+
+
+@pytest.mark.parametrize(
+    "domain", ["not a domain", "localhost", "-x.com", "127.0.0.1", "8.8.8.8", "10.0.0.1"]
+)
+async def test_invalid_domains_are_rejected(client, pool, enabled, domain):
+    response = await client.post(
+        "/v1/company-signals", json={"domain": domain, "request_id": "r-bad"}
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "invalid_domain")
+
+
+async def test_a_failed_enqueue_marks_the_run_dispatch_failed(client, monkeypatch, enabled):
+    monkeypatch.setattr(signal_api, "get_redis_pool", lambda: Pool(fail=True))
+    response = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "r-dispatch"}
+    )
+    body = response.json()
+    assert (body["status"], body["error"]["code"]) == ("failed", "dispatch_failed")
+
+
+# --- GET run ----------------------------------------------------------------
+
+
+async def test_a_run_shows_its_status_and_provider_outcomes(client, pool, enabled, db_session):
+    created = (
+        await client.post("/v1/company-signals", json={"domain": "acme.com", "request_id": "r-g"})
+    ).json()
+    pending = (await client.get(f"/v1/company-signals/runs/{created['id']}")).json()
+    assert (pending["status"], pending["summary"], pending["error"]) == ("pending", None, None)
+
+    claim_ = await run_db.claim_run(
+        db_session, run_id=uuid.UUID(created["id"]), ttl=timedelta(minutes=5)
+    )
+    assert claim_ is not None
+    summary = {
+        "schema_version": 1,
+        "collection_status": "partial",
+        "requests_made": 7,
+        "providers": [
+            {
+                "provider": "first_party",
+                "outcome": "succeeded",
+                "skip_reason": None,
+                "failure_code": None,
+                "persistence": "persisted",
+                "persist_error": None,
+                "duration_ms": 120,
+                "stats": {"requests_made": 6},
+            },
+            {
+                "provider": "gdelt",
+                "outcome": "failed",
+                "skip_reason": None,
+                "failure_code": "rate_limited",
+                "persistence": "not_attempted",
+                "persist_error": None,
+                "duration_ms": 3,
+                "stats": {"requests_made": 1},
+            },
+        ],
+    }
+    await run_db.finish_run(
+        db_session,
+        claim=claim_,
+        verdict=CollectionVerdict(CollectionStatus.PARTIAL),
+        summary=summary,
+    )
+    done = (await client.get(f"/v1/company-signals/runs/{created['id']}")).json()
+    assert (done["status"], done["collection_status"], done["attempt"]) == (
+        "completed",
+        "partial",
+        1,
+    )
+    outcomes = {
+        p["provider"]: (p["outcome"], p["failure_code"]) for p in done["summary"]["providers"]
+    }
+    assert outcomes == {"first_party": ("succeeded", None), "gdelt": ("failed", "rate_limited")}
+
+
+async def test_an_unknown_run_is_404(client):
+    response = await client.get(f"/v1/company-signals/runs/{uuid.uuid4()}")
+    assert (response.status_code, response.json()["error"]["code"]) == (404, "signal_run_not_found")
+
+
+# --- GET signals ------------------------------------------------------------
+
+
+async def _seed_first_party(
+    db,
+    domain,
+    path,
+    *,
+    at,
+    event_date=None,
+    published_day=None,
+    title="Acme raises $40M",
+    signal_type=SignalType.FUNDING,
+):
+    source = item(domain, path, at=at, title=title)
+    if published_day is not None:
+        source = replace(
+            source,
+            published_at=PublishedAt(
+                datetime.combine(published_day, datetime.min.time(), UTC),
+                PublishedAtSource.JSON_LD_DATE_PUBLISHED,
+            ),
+        )
+    candidate = claim(source, domain, title=title, signal_type=signal_type)
+    if event_date is not None:
+        candidate = replace(candidate, event_date=event_date)
+    lease = await leased(db, domain)
+    await ingest_db.apply_signal_batch(
+        db, lease=lease, batch=batch(domain, observed(source, candidate)), release_lease=True
+    )
+
+
+async def _seed_gdelt(db, domain):
+    provider = GdeltSignalProvider(
+        gate=_OpenGate(),
+        transport=Api(ok(article("Acme Robotics raises $40M Series B"))).transport(),
+        clock=lambda: datetime.now(UTC),
+    )
+    result = await provider.collect(
+        GdeltRequest(domain=domain, company_site=domain, company_names=("Acme Robotics",)),
+        SignalBudget(DEFAULT_SIGNAL_POLICY),
+    )
+    acquired = await lease_db.acquire_lease(
+        db,
+        domain=domain,
+        provider=SignalProvider.GDELT,
+        run_id=await new_run(db, domain),
+        duration=timedelta(minutes=5),
+    )
+    assert acquired.lease is not None
+    await ingest_db.apply_signal_batch(db, lease=acquired.lease, batch=result, release_lease=True)
+
+
+class _OpenGate:
+    async def acquire(self, *, remaining_seconds: float) -> None:
+        return None
+
+    async def cooldown(self) -> None:
+        return None
+
+
+def _recent_day(days: int) -> date:
+    return (datetime.now(UTC) - timedelta(days=days)).date()
+
+
+async def test_provenance_dates_and_currency_are_reported_separately(client, db_session):
+    domain = fresh_domain()
+    recent = EventDate(
+        _recent_day(5), DatePrecision.DAY, EventDateBasis.EXPLICIT_IN_TEXT, "on that day"
+    )
+    await _seed_first_party(
+        db_session, domain, "news/b", at=ago(2), event_date=recent, published_day=_recent_day(4)
+    )
+    await _seed_gdelt(db_session, domain)
+
+    body = (await client.get("/v1/company-signals", params={"domain": domain})).json()
+    by_provider = {s["provenance"]["provider"]: s for s in body["signals"]}
+    first, third = by_provider["first_party"], by_provider["gdelt"]
+
+    assert (first["provenance"]["claim_source"], first["provenance"]["evidence_check"]) == (
+        "company_statement",
+        "excerpt_in_fetched_page",
+    )
+    assert (third["provenance"]["claim_source"], third["provenance"]["evidence_check"]) == (
+        "third_party_report",
+        "provider_metadata_only",
+    )
+    assert {s["provenance"]["independent_verification"] for s in body["signals"]} == {"unverified"}
+
+    assert first["dates"]["event_date"]["start"] == _recent_day(5).isoformat()
+    assert first["dates"]["event_date"]["evidence"] == "on that day"
+    assert first["dates"]["published_at"]["source"] == "json_ld_date_published"
+    assert first["dates"]["provider_seen_at"] is None
+    assert third["dates"]["event_date"] is None and third["dates"]["published_at"] is None
+    assert third["dates"]["provider_seen_at"] is not None
+
+    assert (first["currency"]["freshness"], first["currency"]["is_current"]) == ("current", True)
+    assert third["currency"]["is_current"] is False
+    assert "evidence_not_checked" in third["currency"]["blockers"]
+
+    assert first["source"]["url"].startswith(f"https://{domain}/")
+    assert len(first["evidence"]) == 1 and first["evidence"][0]["excerpt_purged"] is False
+    assert {c["provider"] for c in body["coverage"]} == {"first_party", "gdelt"}
+    # Nothing anywhere claims a verification that did not happen.
+    assert '"verified"' not in json.dumps(body)
+
+
+async def test_a_signal_without_an_event_date_is_not_current(client, db_session):
+    domain = fresh_domain()
+    await _seed_first_party(db_session, domain, "news/x", at=ago(2), published_day=_recent_day(1))
+    (signal,) = (await client.get("/v1/company-signals", params={"domain": domain})).json()[
+        "signals"
+    ]
+    assert signal["dates"]["event_date"] is None
+    assert (signal["currency"]["freshness"], signal["currency"]["is_current"]) == (
+        "recency_unconfirmed",
+        False,
+    )
+
+
+async def test_invalidated_signals_are_hidden_by_default_but_kept(client, db_session):
+    domain = fresh_domain()
+    await _seed_first_party(db_session, domain, "news/a", at=ago(3))
+    await _seed_first_party(db_session, domain, "news/b", at=ago(2))
+    default = (await client.get("/v1/company-signals", params={"domain": domain})).json()
+    assert len(default["signals"]) == 2
+    await lifecycle_db.invalidate_signal(
+        db_session, signal_id=uuid.UUID(default["signals"][0]["id"])
+    )
+
+    active = (await client.get("/v1/company-signals", params={"domain": domain})).json()
+    everything = (
+        await client.get(
+            "/v1/company-signals", params={"domain": domain, "include_invalidated": "true"}
+        )
+    ).json()
+    assert len(active["signals"]) == 1
+    statuses = sorted(s["lifecycle"]["status"] for s in everything["signals"])
+    assert statuses == ["active", "invalidated"]
+    invalidated = next(
+        s for s in everything["signals"] if s["lifecycle"]["status"] == "invalidated"
+    )
+    assert invalidated["lifecycle"]["invalidation_reason"] == "manual_review"
+    assert invalidated["currency"]["is_current"] is False
+
+
+async def test_keyset_pages_cover_everything_once_in_order(client, db_session):
+    domain = fresh_domain()
+    for index in range(5):
+        await _seed_first_party(db_session, domain, f"news/{index}", at=ago(10 - index))
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    while True:
+        params = {"domain": domain, "limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        body = (await client.get("/v1/company-signals", params=params)).json()
+        pages += 1
+        seen.extend(signal["id"] for signal in body["signals"])
+        assert len(body["signals"]) <= 2
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert pages == 3 and len(seen) == len(set(seen)) == 5
+
+
+def _day(days_ago: int, precision: DatePrecision = DatePrecision.DAY, label: str = "") -> EventDate:
+    start = _recent_day(days_ago)
+    if precision is DatePrecision.MONTH:
+        start = start.replace(day=1)
+    return EventDate(start, precision, EventDateBasis.EXPLICIT_IN_TEXT, label or "dated")
+
+
+async def _pages(client, params) -> list[list[dict]]:
+    pages, cursor = [], None
+    while True:
+        body = (
+            await client.get(
+                "/v1/company-signals", params={**params, **({"cursor": cursor} if cursor else {})}
+            )
+        ).json()
+        pages.append(body["signals"])
+        cursor = body["next_cursor"]
+        if cursor is None:
+            return pages
+
+
+async def test_current_only_pages_are_full_and_skip_nothing(client, db_session):
+    """current_only filters in the query, so the keyset pages over current
+    signals only: no short or empty page before the last, nothing skipped."""
+    domain = fresh_domain()
+    for index in range(9):  # newest last; every third one is current
+        current = index % 3 == 0
+        await _seed_first_party(
+            db_session,
+            domain,
+            f"news/{index}",
+            at=ago(20 - index),
+            event_date=_day(3 if current else 400, label=f"s{index}"),
+        )
+    pages = await _pages(client, {"domain": domain, "limit": 2, "current_only": "true"})
+    assert [len(page) for page in pages] == [2, 1]
+    assert [s["dates"]["event_date"]["evidence"] for page in pages for s in page] == [
+        "s6",
+        "s3",
+        "s0",
+    ]
+    assert all(s["currency"]["is_current"] for page in pages for s in page)
+
+
+async def test_the_current_only_query_matches_the_currency_assessment(client, db_session):
+    """Parity between the SQL filter and assess_currency, across every rule:
+    window edges per type, precision straddling the edge, future dates,
+    scheduled events, implausible publication dates, metadata-only
+    evidence and invalidation."""
+    domain = fresh_domain()
+    cases = [
+        ("no-date", None, None, SignalType.FUNDING),
+        ("recent", _day(3), None, SignalType.FUNDING),
+        ("funding-edge", _day(180), None, SignalType.FUNDING),
+        ("funding-past-edge", _day(181), None, SignalType.FUNDING),
+        ("hiring-at-120", _day(120), None, SignalType.HIRING_ANNOUNCEMENT),
+        ("launch-at-60", _day(60), None, SignalType.PRODUCT_LAUNCH),
+        ("launch-at-100", _day(100), None, SignalType.PRODUCT_LAUNCH),
+        ("month-straddle", _day(181, DatePrecision.MONTH), None, SignalType.FUNDING),
+        ("tomorrow", _day(-1), None, SignalType.FUNDING),
+        ("future", _day(-5), None, SignalType.FUNDING),
+        ("scheduled", _day(2), _recent_day(10), SignalType.FUNDING),
+        ("day-after-publication", _day(9), _recent_day(10), SignalType.FUNDING),
+        ("published-in-future", _day(2), _recent_day(-30), SignalType.FUNDING),
+        ("published-before", _day(10), _recent_day(2), SignalType.FUNDING),
+        ("invalidated", _day(3), None, SignalType.FUNDING),
+    ]
+    for index, (label, event_date, published_day, kind) in enumerate(cases):
+        if event_date is not None:
+            event_date = replace(event_date, evidence=label)
+        await _seed_first_party(
+            db_session,
+            domain,
+            f"news/{label}",
+            at=ago(30 - index),
+            event_date=event_date,
+            published_day=published_day,
+            signal_type=kind,
+        )
+    await _seed_gdelt(db_session, domain)  # metadata only: never current
+    everything = (
+        await client.get("/v1/company-signals", params={"domain": domain, "limit": 100})
+    ).json()["signals"]
+    invalidated = next(
+        s for s in everything if (s["dates"]["event_date"] or {}).get("evidence") == "invalidated"
+    )
+    await lifecycle_db.invalidate_signal(db_session, signal_id=uuid.UUID(invalidated["id"]))
+
+    everything = (
+        await client.get(
+            "/v1/company-signals",
+            params={"domain": domain, "limit": 100, "include_invalidated": "true"},
+        )
+    ).json()["signals"]
+    filtered = (
+        await client.get(
+            "/v1/company-signals",
+            params={
+                "domain": domain,
+                "limit": 100,
+                "include_invalidated": "true",
+                "current_only": "true",
+            },
+        )
+    ).json()["signals"]
+    assert len(everything) == len(cases) + 1
+    expected = {s["id"] for s in everything if s["currency"]["is_current"]}
+    assert {s["id"] for s in filtered} == expected
+    labels = {s["dates"]["event_date"]["evidence"] for s in filtered}
+    assert labels == {
+        "recent",
+        "funding-edge",
+        "launch-at-60",
+        "tomorrow",
+        "day-after-publication",
+        "published-in-future",
+        "published-before",
+    }
+
+
+def _cursor(value) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"domain": "acme.com", "limit": 0},
+        {"domain": "acme.com", "limit": 101},
+        {"domain": "not a domain"},
+        {"domain": "acme.com", "cursor": "%%%"},
+        {"domain": "acme.com", "cursor": "eyJ4IjogMX0"},  # valid base64, wrong shape
+        {"domain": "acme.com", "cursor": _cursor(["2026-01-01T00:00:00+00:00", 1])},
+        {"domain": "acme.com", "cursor": _cursor(["2026-01-01T00:00:00+00:00", ["x"]])},
+        {"domain": "acme.com", "cursor": _cursor([1, str(uuid.uuid4())])},
+        {"domain": "acme.com", "cursor": _cursor(["9999-12-31T23:59:59-23:59", str(uuid.uuid4())])},
+        {"domain": "acme.com", "cursor": _cursor(["0001-01-01T00:00:00+14:00", str(uuid.uuid4())])},
+    ],
+)
+async def test_bad_read_parameters_are_rejected(client, params):
+    response = await client.get("/v1/company-signals", params=params)
+    assert response.status_code == 422
+
+
+async def test_an_unknown_domain_reads_as_empty_with_no_coverage(client):
+    body = (await client.get("/v1/company-signals", params={"domain": fresh_domain()})).json()
+    assert (body["signals"], body["coverage"], body["next_cursor"]) == ([], [], None)
+
+
+async def test_evidence_shown_is_only_the_current_revisions(client, db_session):
+    """A claim seen in two revisions keeps both in history, but the response
+    pairs the current revision's dates with the current revision's excerpts."""
+    domain = fresh_domain()
+    old = item(domain, "news/b", revision="v1", at=ago(5))
+    first = claim(old, domain, excerpts=("we raised our $40M Series B (draft)",))
+    lease = await leased(db_session, domain)
+    await ingest_db.apply_signal_batch(
+        db_session, lease=lease, batch=batch(domain, observed(old, first)), release_lease=True
+    )
+    new = item(domain, "news/b", revision="v2", at=ago(1))
+    second = claim(new, domain, excerpts=("we raised our $40M Series B",))
+    lease = await leased(db_session, domain)
+    await ingest_db.apply_signal_batch(
+        db_session, lease=lease, batch=batch(domain, observed(new, second)), release_lease=True
+    )
+    (signal,) = (await client.get("/v1/company-signals", params={"domain": domain})).json()[
+        "signals"
+    ]
+    assert [e["excerpt"] for e in signal["evidence"]] == ["we raised our $40M Series B"]
+
+
+async def test_evidence_per_signal_is_bounded_to_the_newest(client, db_session):
+    """Re-reading an unchanged revision with different excerpts (a later
+    classifier) adds evidence rows; the response shows at most two."""
+    domain = fresh_domain()
+    page = item(domain, "news/b", at=ago(5))
+    for index in range(4):
+        candidate = claim(page, domain, excerpts=(f"we raised our $40M Series B ({index})",))
+        lease = await leased(db_session, domain)
+        await ingest_db.apply_signal_batch(
+            db_session,
+            lease=lease,
+            batch=batch(domain, observed(page, candidate)),
+            release_lease=True,
+        )
+    (signal,) = (await client.get("/v1/company-signals", params={"domain": domain})).json()[
+        "signals"
+    ]
+    stored = await rows(
+        db_session,
+        "SELECT count(*) AS n FROM sourcing.signal_evidence WHERE signal_id = :s",
+        s=uuid.UUID(signal["id"]),
+    )
+    # (Which two are newest is by created_at - one transaction here, so ties.)
+    assert (stored[0].n, len(signal["evidence"])) == (4, 2)

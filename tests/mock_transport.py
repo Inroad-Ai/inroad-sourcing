@@ -23,7 +23,7 @@ def streaming_response(
     status_code: int,
     *,
     content: bytes = b"",
-    headers: dict[str, str] | None = None,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
 ) -> httpx.Response:
     return httpx.Response(
         status_code,

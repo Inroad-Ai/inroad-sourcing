@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     # environment once the provider behavior checks in the PR are done.
     job_ingestion_enabled: bool = False
 
+    # Company signals (PR #7). All off: collection needs the global flag AND
+    # the provider's flag, and must not be enabled before every gate in
+    # docs/signals/DESIGN.md section 15 is met (above all: a DML-only runtime
+    # database role). A job queued while enabled does nothing once disabled.
+    signal_collection_enabled: bool = False
+    signal_provider_first_party_enabled: bool = False
+    signal_provider_gdelt_enabled: bool = False
+
     @model_validator(mode="after")
     def _require_database_url_outside_development(self) -> Settings:
         if self.env != "development" and not self.database_url:

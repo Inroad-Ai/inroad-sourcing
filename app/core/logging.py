@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import time
+import traceback
+from pathlib import PurePath
 from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -34,6 +36,18 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
         return json.dumps(payload)
+
+
+def exception_fields(exc: BaseException) -> dict[str, Any]:
+    """An exception as fields that are safe to log: its class and where it
+    was raised (file:line:function of the innermost frames) - never its
+    message, which can echo bound SQL parameters, URLs or scraped text. Use
+    instead of logger.exception() wherever such data can be in play."""
+    frames = traceback.extract_tb(exc.__traceback__)[-5:]
+    return {
+        "error_class": type(exc).__name__,
+        "error_at": [f"{PurePath(f.filename).name}:{f.lineno}:{f.name}" for f in frames],
+    }
 
 
 def configure_logging() -> None:

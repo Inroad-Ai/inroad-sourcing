@@ -1,21 +1,41 @@
 from app.models.base import Base
+from app.models.company_signal import CompanySignal
 from app.models.domain_job_board import DomainJobBoard
 from app.models.evidence_excerpt import EvidenceExcerpt
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
 from app.models.job_posting import JobPosting
 from app.models.research_run import ResearchRun
+from app.models.signal_collection_state import SignalCollectionState
+from app.models.signal_evidence import SignalEvidence
+from app.models.signal_provider_attempt import SignalProviderAttempt
+from app.models.signal_run import SignalRun
+from app.models.signal_source import SignalSource
+from app.models.signal_source_absence import SignalSourceAbsence
+from app.models.signal_source_item import SignalSourceItem
+from app.models.signal_source_revision import SignalSourceRevision
+from app.models.signal_status_event import SignalStatusEvent
 from app.models.source_document import SourceDocument
 from app.models.structured_fact import StructuredFact
 
 __all__ = [
     "Base",
+    "CompanySignal",
     "DomainJobBoard",
     "EvidenceExcerpt",
     "JobBoard",
     "JobBoardScan",
     "JobPosting",
     "ResearchRun",
+    "SignalCollectionState",
+    "SignalEvidence",
+    "SignalProviderAttempt",
+    "SignalRun",
+    "SignalSource",
+    "SignalSourceAbsence",
+    "SignalSourceItem",
+    "SignalSourceRevision",
+    "SignalStatusEvent",
     "SourceDocument",
     "StructuredFact",
 ]
