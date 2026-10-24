@@ -181,7 +181,12 @@ def test_the_models_match_the_migrated_schema(scratch):
         finally:
             await engine.dispose()
 
-    assert asyncio.run(diff()) == []
+    # The models describe head; later tests in this module expect FENCING again.
+    _alembic("upgrade", "head")
+    try:
+        assert asyncio.run(diff()) == []
+    finally:
+        _alembic("downgrade", FENCING)
 
 
 def test_downgrade_refuses_while_two_callers_share_a_request_id(scratch):

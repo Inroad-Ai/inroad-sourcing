@@ -51,7 +51,7 @@ class Issuer:
         headers: dict[str, Any] | None = None,
         drop: tuple[str, ...] = (),
         claims: dict[str, Any] | None = None,
-        key: Ed25519PrivateKey | None = None,
+        key: Ed25519PrivateKey | None = None,  # gitleaks:allow (type annotation)
     ) -> str:
         now = now or datetime.now(UTC)
         payload: dict[str, Any] = {
