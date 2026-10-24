@@ -12,7 +12,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.domain.extraction import ExtractionWarningCode, FactType
+from app.domain.extraction import ExtractionWarningCode, ExtractorType, FactType
 
 
 class ExtractionWarningSchema(BaseModel):
@@ -21,6 +21,7 @@ class ExtractionWarningSchema(BaseModel):
     fact_type: FactType | None = None
     identity_key: str | None = None
     task_id: str | None = None
+    extractor: ExtractorType | None = None  # absent in summaries written before it
 
 
 class ExtractionStatsSchema(BaseModel):
@@ -41,6 +42,10 @@ class ExtractionStatsSchema(BaseModel):
     evidence_rejected: int
     input_tokens: int | None
     output_tokens: int | None
+    # Defaults: summaries persisted before these fields existed.
+    llm_tasks_succeeded: int = 0
+    llm_tasks_not_sent: int = 0
+    usage_source: str = "task_results"
 
 
 class ExtractionSummarySchema(BaseModel):

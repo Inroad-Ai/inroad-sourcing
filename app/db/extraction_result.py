@@ -43,6 +43,9 @@ def to_summary_dict(result: CompanyExtractionResult) -> dict[str, Any]:
             "evidence_rejected": result.stats.evidence_rejected,
             "input_tokens": result.stats.input_tokens,
             "output_tokens": result.stats.output_tokens,
+            "llm_tasks_succeeded": result.stats.llm_tasks_succeeded,
+            "llm_tasks_not_sent": result.stats.llm_tasks_not_sent,
+            "usage_source": result.stats.usage_source,
         },
         "warnings": [
             {
@@ -51,6 +54,7 @@ def to_summary_dict(result: CompanyExtractionResult) -> dict[str, Any]:
                 "fact_type": w.fact_type.value if w.fact_type else None,
                 "identity_key": w.identity_key,
                 "task_id": w.task_id,
+                "extractor": w.extractor.value if w.extractor else None,
             }
             for w in result.warnings
         ],
@@ -67,7 +71,7 @@ def from_summary_dict(payload: dict[str, Any]) -> dict[str, Any]:
     if version != EXTRACTION_SCHEMA_VERSION:
         raise ValueError(f"unsupported extraction summary schema_version: {version!r}")
 
-    from app.domain.extraction import FactType
+    from app.domain.extraction import ExtractorType, FactType
 
     stats_payload = payload["stats"]
     stats = ExtractionStats(
@@ -88,6 +92,10 @@ def from_summary_dict(payload: dict[str, Any]) -> dict[str, Any]:
         evidence_rejected=stats_payload["evidence_rejected"],
         input_tokens=stats_payload["input_tokens"],
         output_tokens=stats_payload["output_tokens"],
+        # Absent from summaries written before usage came from the budget.
+        llm_tasks_succeeded=stats_payload.get("llm_tasks_succeeded", 0),
+        llm_tasks_not_sent=stats_payload.get("llm_tasks_not_sent", 0),
+        usage_source=stats_payload.get("usage_source", "task_results"),
     )
     warnings = [
         ExtractionWarning(
@@ -96,6 +104,7 @@ def from_summary_dict(payload: dict[str, Any]) -> dict[str, Any]:
             fact_type=FactType(w["fact_type"]) if w["fact_type"] else None,
             identity_key=w["identity_key"],
             task_id=w["task_id"],
+            extractor=ExtractorType(w["extractor"]) if w.get("extractor") else None,
         )
         for w in payload["warnings"]
     ]

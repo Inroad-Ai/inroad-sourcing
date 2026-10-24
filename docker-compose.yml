@@ -1,7 +1,8 @@
 # Local dependencies only: Postgres and Redis, shared with inroad-api's own
 # compose file in spirit (same images, same credentials) but run under this
-# repo's own container/volume names so the two can run side by side without
-# port or name collisions.
+# repo's own container/volume names. Both compose files publish 5432/6379,
+# so run one at a time. Ports bind to loopback only: nothing here is meant to
+# be reachable from the network.
 services:
   postgres:
     image: postgres:15
@@ -12,7 +13,7 @@ services:
       POSTGRES_PASSWORD: inroad
       POSTGRES_DB: inroad
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -21,7 +22,7 @@ services:
     container_name: inroad-sourcing-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
 

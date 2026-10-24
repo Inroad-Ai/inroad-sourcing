@@ -21,6 +21,7 @@ from app.domain.extraction import (
     CompanyExtractionResult,
     ExtractionStats,
 )
+from app.domain.research_outcomes import CLAIM_TTL
 from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.domain.website_discovery import (
     DiscoveryFailureReason,
@@ -48,7 +49,9 @@ def _patch_llm_provider(monkeypatch) -> None:
     __init__ (and the job's AnthropicProvider() construction) still runs
     first - no test in this suite should construct a real provider or
     need ANTHROPIC_API_KEY set."""
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
 
 def _fake_discovery_result(domain: str) -> WebsiteDiscoveryResult:
@@ -88,7 +91,7 @@ async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="job-success", domain="stripe.com"
+        db_session, caller_service="inroad-api", request_id="job-success", domain="stripe.com"
     )
 
     async def fake_run(self, domain: str) -> CompanyResearchResult:
@@ -117,9 +120,10 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
     request, and must not restart it."""
     _patch_session_factory(monkeypatch, db_session)
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="job-noop", domain="stripe.com"
+        db_session, caller_service="inroad-api", request_id="job-noop", domain="stripe.com"
     )
-    await research_run_db.claim_run(db_session, run_id=run.id)  # already running
+    # Already running under a live lease held by another worker.
+    await research_run_db.claim_run(db_session, run_id=run.id, ttl=CLAIM_TTL, max_attempts=3)
 
     called = False
 
@@ -140,10 +144,19 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 async def test_job_no_ops_when_run_already_completed(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="job-already-done", domain="stripe.com"
+        db_session, caller_service="inroad-api", request_id="job-already-done", domain="stripe.com"
     )
-    await research_run_db.claim_run(db_session, run_id=run.id)
-    await research_run_db.mark_completed(db_session, run_id=run.id)
+    claim = await research_run_db.claim_run(
+        db_session, run_id=run.id, ttl=CLAIM_TTL, max_attempts=3
+    )
+    await research_run_db.complete_run(
+        db_session,
+        claim=claim,
+        discovery_result=None,
+        crawl_summary=None,
+        extraction_summary=None,
+        jobs_summary=None,
+    )
 
     # A redelivered copy of the same job after it already finished.
     await research_company_module.research_company({}, str(run.id))
@@ -156,7 +169,7 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
     _patch_session_factory(monkeypatch, db_session)
     _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="job-failure", domain="stripe.com"
+        db_session, caller_service="inroad-api", request_id="job-failure", domain="stripe.com"
     )
 
     async def boom(self, domain: str) -> CompanyResearchResult:
@@ -181,7 +194,10 @@ async def test_job_marks_run_failed_on_discovery_fatal_error(db_session, monkeyp
     _patch_session_factory(monkeypatch, db_session)
     _patch_llm_provider(monkeypatch)
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="job-discovery-fatal", domain="unreachable.example"
+        db_session,
+        caller_service="inroad-api",
+        request_id="job-discovery-fatal",
+        domain="unreachable.example",
     )
 
     async def fatal(self, domain: str) -> CompanyResearchResult:

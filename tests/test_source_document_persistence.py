@@ -51,7 +51,7 @@ def _clean_document(
 
 async def test_bulk_insert_persists_expected_rows(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="persist-1", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="persist-1", domain="acme.com"
     )
     documents = [
         _clean_document("https://acme.com/about", content_hash="hash-a"),
@@ -77,10 +77,10 @@ async def test_bulk_insert_persists_expected_rows(db_session) -> None:
 
 async def test_get_by_research_run_id_isolates_by_run(db_session) -> None:
     run_a, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="persist-a", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="persist-a", domain="acme.com"
     )
     run_b, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="persist-b", domain="beta.com"
+        db_session, caller_service="inroad-api", request_id="persist-b", domain="beta.com"
     )
     await source_document_db.bulk_insert(
         db_session,
@@ -102,7 +102,7 @@ async def test_get_by_research_run_id_isolates_by_run(db_session) -> None:
 
 async def test_unique_constraint_on_run_and_normalized_url(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="persist-unique", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="persist-unique", domain="acme.com"
     )
     await source_document_db.bulk_insert(
         db_session,
@@ -122,7 +122,7 @@ async def test_unique_constraint_on_run_and_normalized_url(db_session) -> None:
 
 async def test_cascade_delete_removes_source_documents(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="persist-cascade", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="persist-cascade", domain="acme.com"
     )
     await source_document_db.bulk_insert(
         db_session,

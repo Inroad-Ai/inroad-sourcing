@@ -7,7 +7,12 @@ cannot roll back another.
 Failures are reported, never raised, and never logged with the database's own
 error text (see app.db.persist_error): it can echo bound parameters, i.e.
 scraped job descriptions. Only a short code, the exception class and the
-SQLSTATE are recorded."""
+SQLSTATE are recorded.
+
+Each board's transaction first locks the run row with the worker's claim
+still held (app/db/research_run.lock_claim), so a worker that lost its run
+to a newer attempt writes nothing, and no takeover can land between that
+check and this transaction's commit."""
 
 from __future__ import annotations
 
@@ -19,7 +24,9 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import job_ingest as job_ingest_db
+from app.db import research_run as research_run_db
 from app.db.persist_error import classify_persist_error
+from app.db.research_run import ResearchRunClaim
 from app.domain.job_board import (
     DEFAULT_PERSISTENCE_POLICY,
     ApplyReport,
@@ -39,18 +46,25 @@ class PersistingJobScanSink:
         self,
         *,
         session_factory: SessionFactory,
-        research_run_id: UUID,
-        domain: str,
+        claim: ResearchRunClaim,
         persistence: PersistencePolicy = DEFAULT_PERSISTENCE_POLICY,
     ) -> None:
         self._session_factory = session_factory
-        self._research_run_id = research_run_id
-        self._domain = domain
+        self._claim = claim
+        self._research_run_id: UUID = claim.run_id
+        self._domain = claim.domain
         self._persistence = persistence
 
     async def accept(self, board: DiscoveredBoard, scan: BoardScan) -> ApplyReport:
         try:
             async with self._session_factory() as session:
+                if not await research_run_db.lock_claim(session, claim=self._claim, share=True):
+                    await session.rollback()
+                    logger.warning(
+                        "job_ingest.claim_lost",
+                        extra={"extra_fields": {"sourcing_run_id": str(self._research_run_id)}},
+                    )
+                    return ApplyReport(status=ApplyStatus.CLAIM_LOST)
                 report = await job_ingest_db.apply_board_scan(
                     session,
                     research_run_id=self._research_run_id,

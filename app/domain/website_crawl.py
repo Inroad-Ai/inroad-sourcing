@@ -185,3 +185,6 @@ class WebsiteCrawlResult:
     # ATS boards linked from pages this crawl fetched. In-memory input for
     # job ingestion; not part of the persisted crawl summary.
     board_references: list[DiscoveredBoard] = field(default_factory=list)
+    # What the Olostep gap-filling step did (OlostepUsage.to_dict()), when it
+    # ran. Persisted in the crawl summary; None when Olostep was off.
+    augmentation: dict | None = None

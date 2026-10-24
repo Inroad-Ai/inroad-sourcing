@@ -14,7 +14,13 @@ import httpx2
 import pytest
 from pydantic import BaseModel
 
-from app.domain.llm import LLMIncompleteResponseError, LLMInvalidResponseError, LLMRateLimitError
+from app.domain.llm import (
+    LLMBudgetExceededError,
+    LLMCallBudget,
+    LLMIncompleteResponseError,
+    LLMInvalidResponseError,
+    LLMRateLimitError,
+)
 from app.llm.anthropic_provider import AnthropicProvider
 
 pytestmark = pytest.mark.asyncio
@@ -158,3 +164,59 @@ async def test_missing_api_key_raises_authentication_error(monkeypatch):
     monkeypatch.setattr(settings, "anthropic_api_key", "")
     with pytest.raises(LLMAuthenticationError):
         AnthropicProvider()
+
+
+# --- per-run call budget ------------------------------------------------------------------
+
+
+def _budgeted(create_mock: AsyncMock, budget: LLMCallBudget) -> AnthropicProvider:
+    client = SimpleNamespace(messages=SimpleNamespace(create=create_mock))
+    return AnthropicProvider(model="test-model", client=client, max_attempts=3, call_budget=budget)
+
+
+async def test_the_budget_refuses_before_any_request_is_sent():
+    create = AsyncMock(return_value=_fake_anthropic_response('{"name": "Acme"}'))
+    budget = LLMCallBudget(2)
+    provider = _budgeted(create, budget)
+
+    for _ in range(2):
+        await provider.generate_structured(system_prompt="x", source_data="y", schema=_Schema)
+    with pytest.raises(LLMBudgetExceededError):
+        await provider.generate_structured(system_prompt="x", source_data="y", schema=_Schema)
+
+    assert create.call_count == 2
+    assert (budget.calls, budget.input_tokens, budget.output_tokens) == (2, 84, 14)
+
+
+async def test_retries_spend_the_budget_and_stop_at_it():
+    create = AsyncMock(return_value=_fake_anthropic_response("not valid json"))
+    budget = LLMCallBudget(2)
+    provider = _budgeted(create, budget)
+
+    with pytest.raises(LLMBudgetExceededError):
+        await provider.generate_structured(system_prompt="x", source_data="y", schema=_Schema)
+
+    assert create.call_count == 2  # max_attempts is 3, the budget allowed 2
+    assert budget.calls == 2
+
+
+async def test_billed_responses_that_fail_validation_are_still_counted_and_logged(caplog):
+    create = AsyncMock(
+        side_effect=[
+            _fake_anthropic_response("x", stop_reason="max_tokens"),
+        ]
+    )
+    budget = LLMCallBudget(5)
+    provider = _budgeted(create, budget)
+    caplog.set_level("INFO", logger="app.llm.usage")
+
+    with pytest.raises(LLMIncompleteResponseError):
+        await provider.generate_structured(system_prompt="x", source_data="y", schema=_Schema)
+
+    assert (budget.input_tokens, budget.output_tokens) == (42, 7)
+    assert any(record.getMessage() == "llm.call" for record in caplog.records)
+
+
+async def test_a_budget_must_allow_at_least_one_call():
+    with pytest.raises(ValueError):
+        LLMCallBudget(0)

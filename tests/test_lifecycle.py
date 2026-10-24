@@ -14,7 +14,7 @@ async def test_lifespan_opens_and_closes_redis_pool(monkeypatch):
         async def aclose(self) -> None:
             stopped["count"] += 1
 
-    async def fake_create_pool(_settings):
+    async def fake_create_pool(_settings, **_kwargs):
         started["count"] += 1
         return FakePool()
 

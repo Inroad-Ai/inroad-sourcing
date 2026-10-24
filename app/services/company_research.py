@@ -41,11 +41,12 @@ from app.domain.job_board import (
     JobIngestionResult,
     JobScanSink,
 )
-from app.domain.llm import StructuredLLMProvider
+from app.domain.llm import LLMCallBudget, StructuredLLMProvider
 from app.domain.website_crawl import DEFAULT_CRAWL_POLICY, CrawlPolicy, WebsiteCrawlResult
 from app.domain.website_discovery import DEFAULT_POLICY, DiscoveryPolicy, WebsiteDiscoveryResult
 from app.services.extraction import CompanyExtractionService
 from app.services.job_ingestion import JobIngestionService
+from app.services.source_augmentation import SourceAugmentationService
 from app.services.website_crawl import WebsiteCrawlService
 from app.services.website_discovery import WebsiteDiscoveryService
 
@@ -67,6 +68,9 @@ class CompanyResearchService:
     # Job ingestion is optional: without a sink the stage is skipped. Class
     # level defaults so the service is valid whether or not it was given one.
     _job_sink: JobScanSink | None = None
+    # Olostep gap-filling is optional too: without it the crawl's documents
+    # go to extraction as they are.
+    _augmentation: SourceAugmentationService | None = None
     # Set as soon as job ingestion finishes - including when a later stage
     # raises - so the caller can still report what was ingested.
     jobs_result: JobIngestionResult | None = None
@@ -82,18 +86,28 @@ class CompanyResearchService:
         job_sink: JobScanSink | None = None,
         job_policy: JobBoardPolicy = DEFAULT_JOB_BOARD_POLICY,
         transport: httpx.AsyncBaseTransport | None = None,
+        augmentation: SourceAugmentationService | None = None,
+        llm_budget: LLMCallBudget | None = None,
     ) -> None:
         self._discovery = WebsiteDiscoveryService(policy=discovery_policy, transport=transport)
         self._crawl = WebsiteCrawlService(policy=crawl_policy, transport=transport)
         self._extraction = CompanyExtractionService(
-            provider=provider, research_run_id=research_run_id, policy=extraction_policy
+            provider=provider,
+            research_run_id=research_run_id,
+            policy=extraction_policy,
+            call_budget=llm_budget,
         )
         self._jobs = JobIngestionService(policy=job_policy, transport=transport)
         self._job_sink = job_sink
+        self._augmentation = augmentation
 
     async def run(self, domain: str) -> CompanyResearchResult:
         discovery_result = await self._discovery.discover(domain)
         crawl_result = await self._crawl.crawl(discovery_result)
+        if self._augmentation is not None:
+            # Fills gaps the crawl left (thin official pages, missing
+            # categories) before extraction sees the documents.
+            crawl_result = await self._augmentation.augment(discovery_result, crawl_result)
 
         # Job ingestion is deterministic and independent of the LLM, so it
         # runs alongside extraction and persists through its own sink; an

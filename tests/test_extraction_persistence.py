@@ -70,7 +70,7 @@ def _validated_fact(
 
 async def test_facts_and_evidence_persisted_with_correct_fk(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="extract-persist-1", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="extract-persist-1", domain="acme.com"
     )
     doc = _clean_document("https://acme.com/about")
     document_id = uuid.uuid4()
@@ -122,7 +122,7 @@ async def test_facts_and_evidence_persisted_with_correct_fk(db_session) -> None:
 
 async def test_evidence_fk_to_missing_fact_rejected(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="extract-persist-fk", domain="acme.com"
+        db_session, caller_service="inroad-api", request_id="extract-persist-fk", domain="acme.com"
     )
     doc = _clean_document("https://acme.com/about")
     document_id = uuid.uuid4()
@@ -147,7 +147,10 @@ async def test_evidence_fk_to_missing_fact_rejected(db_session) -> None:
 
 async def test_cascade_delete_from_research_run_removes_facts_and_evidence(db_session) -> None:
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="extract-persist-cascade", domain="acme.com"
+        db_session,
+        caller_service="inroad-api",
+        request_id="extract-persist-cascade",
+        domain="acme.com",
     )
     doc = _clean_document("https://acme.com/about")
     document_id = uuid.uuid4()
@@ -198,7 +201,10 @@ async def test_conflicting_facts_coexist_without_unique_constraint_collision(db_
     differing values must both persist - no uniqueness constraint exists
     on that triple, by design (see app/models/structured_fact.py)."""
     run, _ = await research_run_db.create_or_get_existing(
-        db_session, request_id="extract-persist-conflict", domain="acme.com"
+        db_session,
+        caller_service="inroad-api",
+        request_id="extract-persist-conflict",
+        domain="acme.com",
     )
     doc = _clean_document("https://acme.com/about")
     document_id = uuid.uuid4()

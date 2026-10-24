@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Text, UniqueConstraint, func, text
+from sqlalchemy import CheckConstraint, DateTime, Index, Integer, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,12 +25,22 @@ class ResearchRun(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # Caller-supplied correlation/idempotency key. Opaque to sourcing: it
-    # doesn't assume this is a UUID, just a string the caller won't reuse
-    # for a different domain.
+    # The A-03 service that created the run: the verified token subject,
+    # never anything the request body says.
+    caller_service: Mapped[str] = mapped_column(Text, nullable=False)
+    # Caller-supplied correlation/idempotency key, unique per caller. Opaque
+    # to sourcing: it doesn't assume this is a UUID, just a string the caller
+    # won't reuse for a different domain.
     request_id: Mapped[str] = mapped_column(Text, nullable=False)
     domain: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    # Fencing token: incremented by every claim, checked by every write a
+    # worker makes (app/db/research_run.py).
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # The claim's lease, from the database clock. Set while running.
+    claim_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Serialized WebsiteDiscoveryResult (see app/domain/website_discovery.py
@@ -60,8 +70,29 @@ class ResearchRun(Base):
         CheckConstraint(
             in_list("status", RESEARCH_RUN_STATUSES), name="research_runs_status_check"
         ),
-        # Idempotency backstop: the service layer checks first, but this
-        # constraint is what actually prevents two concurrent requests with
-        # the same request_id from both inserting.
-        UniqueConstraint("request_id", name="research_runs_request_id_key"),
+        # Idempotency backstop, per caller: this constraint is what actually
+        # prevents two concurrent requests with the same request_id from both
+        # inserting.
+        UniqueConstraint(
+            "caller_service", "request_id", name="research_runs_caller_request_id_key"
+        ),
+        CheckConstraint(
+            "caller_service ~ '^[a-z][a-z0-9-]{0,62}$'", name="research_runs_caller_service_check"
+        ),
+        CheckConstraint("attempt >= 0", name="research_runs_attempt_check"),
+        CheckConstraint(
+            "status <> 'running' OR claim_expires_at IS NOT NULL",
+            name="research_runs_running_claim_check",
+        ),
+        Index("research_runs_caller_created_idx", "caller_service", "created_at"),
+        Index(
+            "research_runs_running_claim_idx",
+            "claim_expires_at",
+            postgresql_where=text("status = 'running'"),
+        ),
+        Index(
+            "research_runs_pending_created_idx",
+            "created_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
     )

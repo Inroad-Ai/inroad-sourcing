@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.extraction import ValidatedFact
+from app.models.evidence_excerpt import EvidenceExcerpt
 from app.models.structured_fact import StructuredFact
 
 
@@ -36,3 +38,37 @@ async def bulk_insert(
         rows.append(row)
     await db.flush()
     return rows
+
+
+async def list_with_evidence(
+    db: AsyncSession, *, research_run_id: uuid.UUID
+) -> list[tuple[StructuredFact, list[EvidenceExcerpt]]]:
+    """Every fact of the run with its evidence, in a stable order."""
+    facts = list(
+        (
+            await db.execute(
+                select(StructuredFact)
+                .where(StructuredFact.research_run_id == research_run_id)
+                .order_by(StructuredFact.fact_type, StructuredFact.identity_key, StructuredFact.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not facts:
+        return []
+    excerpts = (
+        (
+            await db.execute(
+                select(EvidenceExcerpt)
+                .where(EvidenceExcerpt.fact_id.in_([fact.id for fact in facts]))
+                .order_by(EvidenceExcerpt.fact_id, EvidenceExcerpt.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_fact: dict[uuid.UUID, list[EvidenceExcerpt]] = {}
+    for excerpt in excerpts:
+        by_fact.setdefault(excerpt.fact_id, []).append(excerpt)
+    return [(fact, by_fact.get(fact.id, [])) for fact in facts]

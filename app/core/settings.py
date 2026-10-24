@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.service_auth_keys import parse_trusted_issuers
+from app.domain.people_suppression import Keyring, SuppressionUnavailableError
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
+class PeopleSettingsError(RuntimeError):
+    """People settings that must stop the process. Carries no values."""
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
+    # hide_input_in_errors: a validation error must never echo a secret.
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", hide_input_in_errors=True)
 
     # development | staging | production
     env: str = "development"
@@ -20,19 +29,58 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     redis_url: str = "redis://localhost:6379"
+    # Its own arq queue, so an inroad-api worker on the same Redis never
+    # takes a sourcing job (or the reverse). arq's default is refused below.
+    arq_queue_name: str = "arq:sourcing"
 
     # LLM provider config - operational, not policy. See
     # app/domain/extraction.py's ExtractionPolicy for the separate,
     # non-env-driven application-policy limits (max_documents, etc).
+    # Which StructuredLLMProvider research extraction uses. Only the chosen
+    # provider's key is needed.
+    llm_provider: Literal["anthropic", "gemini"] = "anthropic"
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-4-5-20251001"
+    gemini_api_key: str = ""
+    # No default: set it to a model you have confirmed your key can use.
+    gemini_model: str = ""
+    # Thinking control, at most one of the two. Unset: the model's default.
+    # Gemini 3.x models take a level (minimal/low/medium/high; not every
+    # model has every level); 2.5 models take a token budget (0 = off where
+    # the model allows it). A model given a control it lacks rejects the
+    # request (400, not retried). Thinking tokens count against
+    # llm_max_output_tokens and are billed as output.
+    gemini_thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
+    gemini_thinking_budget: int | None = None
     llm_max_output_tokens: int = 4096
+    # Per request; checked before sending (app/llm/gemini_provider.py).
+    llm_max_input_tokens: int = 8192
     llm_timeout_seconds: float = 60.0
 
     # ATS job ingestion (PR #6). Off by default: it adds outbound requests to
     # third-party ATS APIs and writes job tables, so it is enabled per
     # environment once the provider behavior checks in the PR are done.
     job_ingestion_enabled: bool = False
+
+    # Olostep, the optional second acquisition provider (app/net/olostep.py):
+    # rendered fetches and site-restricted searches that fill gaps the
+    # first-party crawl left. Off until a separately approved live test; the
+    # bounded runner can grant one run a budget without this flag. The key is
+    # sourcing's own - never copied from inroad-api automatically.
+    olostep_collection_enabled: bool = False
+    olostep_api_key: SecretStr = SecretStr("")
+    olostep_base_url: str = "https://api.olostep.com/v1"
+    olostep_timeout_seconds: float = 30.0
+    olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
+
+    # Public company discovery (app/services/company_discovery.py): open-web
+    # searches through Olostep for companies matching a structured request.
+    # Off until a separately approved live test; the job re-checks it. Uses
+    # the Olostep key above, never one of inroad-api's. The research caller
+    # allow-lists and scopes apply.
+    company_discovery_enabled: bool = False
+    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
+    company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND
     # the provider's flag, and must not be enabled before every gate in
@@ -41,11 +89,104 @@ class Settings(BaseSettings):
     signal_collection_enabled: bool = False
     signal_provider_first_party_enabled: bool = False
     signal_provider_gdelt_enabled: bool = False
+    # The reduced discovery a signal run would do for a company with no
+    # registry and no recent research discovery. Off: it does not honour
+    # robots Disallow (docs/signals/DESIGN.md 15.3 gate 7).
+    signal_discovery_fallback_enabled: bool = False
+
+    # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
+    # none of them is implied by any other flag. Flags never grant access:
+    # every people route first needs A-03 service authentication
+    # (app/core/service_auth.py), which does not exist yet, so the routes
+    # answer 503 whatever these say.
+    people_collection_enabled: bool = False
+    people_provider_first_party_enabled: bool = False
+    people_read_enabled: bool = False
+    # Versioned HMAC keyring for the suppression ledger (D18):
+    # `<version>:<active|verify>:<base64 key>,...`, injected from the secret
+    # store. Never logged or echoed (SecretStr; validation errors carry a
+    # code only). Required, and must parse, whenever a people flag is on.
+    people_suppression_keys: SecretStr | None = None
+    # Calling services A-03 may authenticate for each scope. Authorization on
+    # top of authentication, never instead of it: empty refuses everyone.
+    people_collect_callers: list[str] = Field(default_factory=list)
+    people_read_callers: list[str] = Field(default_factory=list)
+    # Per-caller request quotas (gate P4), keyed by the authenticated
+    # service. Fixed windows in Redis; Redis unavailable refuses (503).
+    people_quota_run_requests_per_hour: int = Field(default=10, ge=1, le=1000)
+    people_quota_status_requests_per_minute: int = Field(default=60, ge=1, le=6000)
+    people_quota_read_requests_per_minute: int = Field(default=30, ge=1, le=6000)
+    # Runs pending or running at once, across all callers. Each run is one
+    # job, so this bounds concurrent people collection.
+    people_max_live_runs: int = Field(default=2, ge=1, le=20)
+
+    # A-03 verification keys (app/core/service_auth_keys.py documents the
+    # JSON shape). Public keys only. Empty: no binding, every authenticated
+    # route answers 503. Malformed: refuse to start.
+    service_auth_trusted_issuers: str = ""
+    # Research callers, same rules as the people allow-lists above.
+    research_collect_callers: list[str] = Field(default_factory=list)
+    research_read_callers: list[str] = Field(default_factory=list)
+    research_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    research_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
+    # Company-signal callers, same rules again. Signal reads are shared public
+    # data, but only an authenticated, listed service may read them.
+    signal_collect_callers: list[str] = Field(default_factory=list)
+    signal_read_callers: list[str] = Field(default_factory=list)
+    signal_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    signal_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
+    signal_quota_read_requests_per_minute: int = Field(default=60, ge=1, le=6000)
+
+    @model_validator(mode="after")
+    def _service_auth_keys_parse(self) -> Settings:
+        # Raises ServiceAuthSettingsError (not ValueError) so pydantic cannot
+        # wrap it with the input attached.
+        parse_trusted_issuers(self.service_auth_trusted_issuers)
+        return self
+
+    @model_validator(mode="after")
+    def _require_own_queue(self) -> Settings:
+        if self.arq_queue_name in ("", "arq:queue"):
+            raise ValueError("ARQ_QUEUE_NAME must be set, and not to arq's shared default")
+        return self
 
     @model_validator(mode="after")
     def _require_database_url_outside_development(self) -> Settings:
         if self.env != "development" and not self.database_url:
             raise ValueError("DATABASE_URL is required when ENV is not 'development'")
+        return self
+
+    @property
+    def any_people_flag(self) -> bool:
+        return (
+            self.people_collection_enabled
+            or self.people_provider_first_party_enabled
+            or self.people_read_enabled
+        )
+
+    @model_validator(mode="after")
+    def _people_fail_closed(self) -> Settings:
+        """Refuse to start rather than run people code half-configured.
+
+        Raises PeopleSettingsError, not ValueError: pydantic would wrap a
+        ValueError in a ValidationError whose errors() carries the whole
+        input - the keyring included - for anything that logs it. The
+        message names the setting and a code, never a value."""
+        if self.any_people_flag and "env" not in self.model_fields_set:
+            # The default ENV is development; a production process that
+            # forgot to set it must not run people code on that default.
+            raise PeopleSettingsError("ENV must be set explicitly when a people flag is enabled")
+        if self.any_people_flag and self.people_suppression_keys is None:
+            raise PeopleSettingsError(
+                "PEOPLE_SUPPRESSION_KEYS is required when a people flag is enabled"
+            )
+        if self.people_suppression_keys is not None:
+            try:
+                Keyring.parse(self.people_suppression_keys.get_secret_value())
+            except SuppressionUnavailableError as exc:
+                raise PeopleSettingsError(
+                    f"PEOPLE_SUPPRESSION_KEYS refused: {exc.code.value}"
+                ) from None
         return self
 
 

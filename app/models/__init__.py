@@ -1,10 +1,25 @@
 from app.models.base import Base
+from app.models.company_discovery_run import CompanyDiscoveryRun
 from app.models.company_signal import CompanySignal
+from app.models.contact_channel import ContactChannel
 from app.models.domain_job_board import DomainJobBoard
 from app.models.evidence_excerpt import EvidenceExcerpt
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
 from app.models.job_posting import JobPosting
+from app.models.people_collection_state import PeopleCollectionState
+from app.models.people_erasure_request import PeopleErasureRequest
+from app.models.people_evidence import PeopleEvidence
+from app.models.people_page import PeoplePage
+from app.models.people_page_observation import PeoplePageObservation
+from app.models.people_page_revision import PeoplePageRevision
+from app.models.people_provider_attempt import PeopleProviderAttempt
+from app.models.people_run import PeopleRun
+from app.models.people_suppression import PeopleSuppressionRow
+from app.models.person import Person
+from app.models.person_affiliation import PersonAffiliation
+from app.models.person_listing_absence import PersonListingAbsence
+from app.models.person_role import PersonRole
 from app.models.research_run import ResearchRun
 from app.models.signal_collection_state import SignalCollectionState
 from app.models.signal_evidence import SignalEvidence
@@ -20,12 +35,27 @@ from app.models.structured_fact import StructuredFact
 
 __all__ = [
     "Base",
+    "CompanyDiscoveryRun",
     "CompanySignal",
+    "ContactChannel",
     "DomainJobBoard",
     "EvidenceExcerpt",
     "JobBoard",
     "JobBoardScan",
     "JobPosting",
+    "PeopleCollectionState",
+    "PeopleErasureRequest",
+    "PeopleEvidence",
+    "PeoplePage",
+    "PeoplePageObservation",
+    "PeoplePageRevision",
+    "PeopleProviderAttempt",
+    "PeopleRun",
+    "PeopleSuppressionRow",
+    "Person",
+    "PersonAffiliation",
+    "PersonListingAbsence",
+    "PersonRole",
     "ResearchRun",
     "SignalCollectionState",
     "SignalEvidence",

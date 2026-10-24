@@ -13,6 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
+from app.core.service_auth import ServiceCaller, ServiceScope
 from app.db import job_ingest as job_ingest_db
 from app.db import research_run as research_run_db
 from app.jobs import research_company as research_company_module
@@ -25,6 +26,8 @@ from app.services.extraction import CompanyExtractionService
 from tests.ats_helpers import greenhouse_job, greenhouse_payload, json_response
 from tests.fake_llm_provider import FakeStructuredLLMProvider
 from tests.mock_transport import StreamingMockTransport, streaming_response
+
+API = ServiceCaller("inroad-api", ServiceScope.RESEARCH_READ)
 
 DOMAIN = "acme-test.com"
 HTML = {"content-type": "text/html"}
@@ -72,7 +75,9 @@ def wire(db_session, monkeypatch):
         yield db_session
 
     monkeypatch.setattr(research_company_module, "async_session_factory", fake_factory)
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
     def bind(site: Site, *, enabled: bool = True) -> None:
         monkeypatch.setattr(research_company_module.settings, "job_ingestion_enabled", enabled)
@@ -87,7 +92,9 @@ def wire(db_session, monkeypatch):
 
 
 async def new_run(db, request_id: str) -> UUID:
-    run, _ = await research_run_db.create_or_get_existing(db, request_id=request_id, domain=DOMAIN)
+    run, _ = await research_run_db.create_or_get_existing(
+        db, caller_service="inroad-api", request_id=request_id, domain=DOMAIN
+    )
     return run.id
 
 
@@ -102,7 +109,7 @@ async def test_jobs_are_ingested_persisted_and_reported_on_a_completed_run(db_se
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed"
     assert result.jobs is not None
     (board,) = result.jobs.boards
@@ -168,7 +175,7 @@ async def test_a_job_persistence_failure_never_fails_a_healthy_run(db_session, w
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed"
     assert result.jobs is not None and result.jobs.status == "failed"
     assert result.jobs.boards[0].persistence == "persist_failed"
@@ -183,7 +190,7 @@ async def test_an_ats_outage_is_reported_without_failing_the_run(db_session, wir
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed"
     (board,) = result.jobs.boards
     assert (board.outcome, board.reason) == ("failed", "provider_unavailable")
@@ -197,7 +204,7 @@ async def test_unknown_token_is_reported_but_nothing_is_persisted(db_session, wi
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.jobs.boards[0].reason == "board_not_found"
     assert result.jobs.boards[0].persistence == "not_recorded"
     assert await count(db_session, DomainJobBoard) == 0
@@ -234,7 +241,7 @@ async def test_disabled_by_default_makes_no_ats_requests_and_writes_nothing(db_s
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed" and result.jobs is None
     assert site.ats_requests == 0
     assert await count(db_session, JobPosting) == 0
@@ -246,7 +253,7 @@ async def test_no_ats_link_means_no_boards_and_a_no_boards_summary(db_session, w
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.jobs is not None and result.jobs.status == "no_boards"
 
 
@@ -266,7 +273,7 @@ async def test_malformed_hrefs_never_fail_a_run_with_ingestion_disabled(db_sessi
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed" and result.jobs is None
     assert site.ats_requests == 0
     assert await count(db_session, JobPosting) == 0
@@ -279,7 +286,7 @@ async def test_malformed_hrefs_do_not_stop_the_valid_board_being_ingested(db_ses
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert result.status.value == "completed"
     assert [b.token for b in result.jobs.boards] == ["acme"]
     assert await count(db_session, JobPosting) == 2
@@ -306,7 +313,7 @@ async def test_a_third_party_board_linked_from_a_blog_is_not_ingested(db_session
 
     await research_company_module.research_company({}, str(run_id))
 
-    result = await research_run_service.get_research_run(db_session, run_id=run_id)
+    result = await research_run_service.get_research_run(db_session, caller=API, run_id=run_id)
     assert blog_fetches == 1  # the page really was crawled; the policy is what ignored it
     assert result.jobs is not None and result.jobs.status == "no_boards"
     assert "api.lever.co" not in site.hosts

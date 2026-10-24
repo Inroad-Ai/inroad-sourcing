@@ -30,6 +30,7 @@ from app.domain.extraction import (
     ExtractionTask,
     ExtractionWarning,
     ExtractionWarningCode,
+    ExtractorType,
     VerifiedEvidence,
     assign_source_document_id,
 )
@@ -38,8 +39,11 @@ from app.domain.extraction import (
 )
 from app.domain.fact_resolution import resolve_facts
 from app.domain.llm import (
+    LLMBudgetExceededError,
+    LLMCallBudget,
     LLMError,
     LLMIncompleteResponseError,
+    LLMInputTooLargeError,
     LLMInvalidResponseError,
     StructuredLLMProvider,
 )
@@ -65,6 +69,7 @@ class _TaskOutcome:
         "provider",
         "model",
         "error",
+        "sent",
     )
 
     def __init__(
@@ -76,6 +81,7 @@ class _TaskOutcome:
         provider: str | None = None,
         model: str | None = None,
         error: str | None = None,
+        sent: bool = True,
     ) -> None:
         self.task = task
         self.candidates = candidates or []
@@ -84,6 +90,8 @@ class _TaskOutcome:
         self.provider = provider
         self.model = model
         self.error = error
+        # False when the provider refused the task before sending anything.
+        self.sent = sent
 
 
 class CompanyExtractionService:
@@ -93,10 +101,14 @@ class CompanyExtractionService:
         provider: StructuredLLMProvider,
         research_run_id: uuid.UUID,
         policy: ExtractionPolicy = DEFAULT_EXTRACTION_POLICY,
+        call_budget: LLMCallBudget | None = None,
     ) -> None:
         self._provider = provider
         self._research_run_id = research_run_id
         self._policy = policy
+        # The run's budget, which the provider reserves and records on every
+        # request. When given, it is the source of the usage figures.
+        self._budget = call_budget
 
     async def extract(self, documents: list[CleanDocument]) -> CompanyExtractionResult:
         started_at = datetime.now(UTC)
@@ -125,17 +137,28 @@ class CompanyExtractionService:
                 document_ids=document_ids,
             )
 
+        # Filled as tasks finish, so what completed before the deadline
+        # survives it; each entry is a whole, schema-validated reply.
+        finished: list[_TaskOutcome] = []
         try:
             async with asyncio.timeout(self._policy.overall_extraction_deadline_seconds):
-                outcomes = await self._run_tasks(tasks, stats=stats)
+                await self._run_tasks(tasks, stats=stats, outcomes=finished)
         except TimeoutError:
-            warnings.append(
-                ExtractionWarning(
-                    code=ExtractionWarningCode.DEADLINE_EXCEEDED,
-                    message="overall extraction deadline exceeded; using partial results",
+            # Per unfinished extractor, so its category reads as not collected
+            # rather than "the pages stated nothing".
+            done = {id(outcome.task) for outcome in finished}
+            unfinished: list[ExtractorType | None] = [
+                *sorted({t.extractor_type for t in tasks if id(t) not in done})
+            ]
+            for extractor in unfinished or [None]:
+                warnings.append(
+                    ExtractionWarning(
+                        code=ExtractionWarningCode.DEADLINE_EXCEEDED,
+                        message="overall extraction deadline exceeded; using partial results",
+                        extractor=extractor,
+                    )
                 )
-            )
-            outcomes = []
+        outcomes = list(finished)
 
         candidates_with_identity: list[tuple[CandidateFact, str, list[VerifiedEvidence]]] = []
         chunk_by_id = {t.chunk.chunk_id: t.chunk for t in tasks}
@@ -145,16 +168,19 @@ class CompanyExtractionService:
         for outcome in outcomes:
             if outcome.error is not None:
                 stats.llm_failures += 1
+                if not outcome.sent:
+                    stats.llm_tasks_not_sent += 1
                 warnings.append(
                     ExtractionWarning(
                         code=ExtractionWarningCode.PROVIDER_FAILURE,
                         message=outcome.error,
                         task_id=outcome.task.task_id,
+                        extractor=outcome.task.extractor_type,
                     )
                 )
                 continue
 
-            stats.llm_calls += 1
+            stats.llm_tasks_succeeded += 1
             if outcome.provider:
                 provider_name = outcome.provider
             if outcome.model:
@@ -194,6 +220,8 @@ class CompanyExtractionService:
                 candidates_with_identity.append((candidate, key, verified_evidence))
                 stats.facts_accepted += 1
 
+        self._record_usage(stats)
+
         validated, conflict_warnings = resolve_facts(
             candidates_with_identity, provider=provider_name, model=model_name
         )
@@ -210,13 +238,30 @@ class CompanyExtractionService:
             document_ids=document_ids,
         )
 
+    def _record_usage(self, stats: ExtractionStats) -> None:
+        """Task outcomes see only each task's final reply, so they miss
+        retries and billed failures (a truncated or invalid reply). The
+        budget saw every request; with one, its figures are the record."""
+        tasks_sent = stats.llm_tasks_succeeded + stats.llm_failures - stats.llm_tasks_not_sent
+        if self._budget is None:
+            stats.llm_calls = tasks_sent
+            return
+        stats.usage_source = "provider_budget"
+        stats.llm_calls = self._budget.calls
+        stats.llm_retries = max(0, self._budget.calls - tasks_sent)
+        stats.input_tokens = self._budget.input_tokens
+        stats.output_tokens = self._budget.output_tokens
+
     async def _run_tasks(
-        self, tasks: list[ExtractionTask], *, stats: ExtractionStats
+        self,
+        tasks: list[ExtractionTask],
+        *,
+        stats: ExtractionStats,
+        outcomes: list[_TaskOutcome],
     ) -> list[_TaskOutcome]:
         queue: asyncio.Queue[ExtractionTask] = asyncio.Queue(
             maxsize=self._policy.max_concurrent_llm_calls * _QUEUE_CAPACITY_MULTIPLIER
         )
-        outcomes: list[_TaskOutcome] = []
         outcomes_lock = asyncio.Lock()
         worker_count = max(1, min(self._policy.max_concurrent_llm_calls, len(tasks)))
 
@@ -261,7 +306,9 @@ class CompanyExtractionService:
         except LLMInvalidResponseError as exc:
             return _TaskOutcome(task, error=f"invalid response: {exc}")
         except LLMError as exc:
-            return _TaskOutcome(task, error=f"provider failure: {exc}")
+            return _TaskOutcome(
+                task, error=f"provider failure: {exc}", sent=not _refused_before_sending(exc)
+            )
 
         candidates = to_candidate_facts(task, result.value)
         return _TaskOutcome(
@@ -272,3 +319,10 @@ class CompanyExtractionService:
             provider=result.provider,
             model=result.model,
         )
+
+
+def _refused_before_sending(exc: LLMError) -> bool:
+    """Budget and input-size refusals happen before the request; on a first
+    attempt that means the task sent nothing at all."""
+    refused = isinstance(exc, (LLMBudgetExceededError, LLMInputTooLargeError))
+    return refused and (exc.attempts or 1) <= 1

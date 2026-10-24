@@ -42,6 +42,7 @@ from app.services.website_crawl import WebsiteCrawlService
 from app.services.website_discovery import WebsiteDiscoveryService
 from tests.fake_llm_provider import FakeStructuredLLMProvider
 from tests.mock_transport import StreamingMockTransport, streaming_response
+from tests.service_auth_helpers import allow_research_caller
 
 pytestmark = pytest.mark.asyncio
 
@@ -183,7 +184,9 @@ def _fake_provider() -> FakeStructuredLLMProvider:
 
 
 def _mock_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
     def fake_init(self, **kwargs):
         self._discovery = WebsiteDiscoveryService(transport=transport)
@@ -199,7 +202,7 @@ class _CapturingPool:
     def __init__(self) -> None:
         self.enqueued: list[tuple[str, tuple]] = []
 
-    async def enqueue_job(self, name: str, *args) -> None:
+    async def enqueue_job(self, name: str, *args, **kwargs) -> None:
         self.enqueued.append((name, args))
 
 
@@ -220,6 +223,7 @@ async def test_full_lifecycle_produces_evidence_backed_facts_for_every_category(
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     pool = _CapturingPool()
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
 
@@ -279,7 +283,9 @@ async def test_no_source_documents_means_zero_llm_calls_and_zero_facts(db_sessio
         )
 
     provider = _fake_provider()
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
     def fake_init(self, **kwargs):
         self._discovery = WebsiteDiscoveryService(transport=StreamingMockTransport(blocked_handler))
@@ -294,6 +300,7 @@ async def test_no_source_documents_means_zero_llm_calls_and_zero_facts(db_sessio
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     pool = _CapturingPool()
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
 

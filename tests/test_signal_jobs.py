@@ -381,6 +381,12 @@ def test_every_signal_flag_defaults_to_off_and_ats_is_untouched(monkeypatch):
 def test_the_worker_registers_the_job_and_the_recovery_sweep():
     from app.jobs.worker import WorkerSettings
 
-    names = {function.__name__ for function in WorkerSettings.functions}
+    names = {getattr(f, "name", None) or f.__name__ for f in WorkerSettings.functions}
     assert {"research_company", job.JOB_NAME} <= names
-    assert [c.coroutine.__name__ for c in WorkerSettings.cron_jobs] == ["recover_signal_runs"]
+    # PR #8 adds its own (disabled-by-default) people sweep alongside.
+    assert [c.coroutine.__name__ for c in WorkerSettings.cron_jobs] == [
+        "recover_signal_runs",
+        "recover_people_runs",
+        "recover_research_runs",
+        "recover_discovery_runs",
+    ]

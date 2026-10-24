@@ -13,7 +13,11 @@ only backfilling others if room remains. The planner instead optimizes for
 guaranteed category breadth, since the crawl's downstream consumer (a
 content pipeline feeding LLM extraction) benefits more from category
 diversity than from several near-duplicate CAREERS pages crowding out an
-ABOUT or TEAM page."""
+ABOUT or TEAM page.
+
+Editorial categories (blog, news, press) only get the pages the official
+categories leave over: breadth across official pages first, so an article
+never takes a slot a second product or careers page could have had."""
 
 from __future__ import annotations
 
@@ -29,6 +33,8 @@ from app.domain.website_discovery import DiscoveredPage, PageType, SiteScope, We
 # CrawlTarget. See app/crawl/controlled_crawler.py for the analogous
 # second-hop case, which sorts CrawlTargets directly and needs its own
 # small sort key since those carry CrawlProvenance, not DiscoverySource.
+
+_EDITORIAL_TYPES = frozenset({PageType.BLOG, PageType.NEWS, PageType.PRESS})
 
 
 def plan(discovery: WebsiteDiscoveryResult, *, policy: CrawlPolicy) -> list[CrawlTarget]:
@@ -51,7 +57,7 @@ def _round_robin_allocate(
     for page in ordered:
         groups.setdefault(page.page_type, []).append(page)
 
-    category_order = sorted(
+    by_best_page = sorted(
         groups.keys(),
         key=lambda pt: sort_key(
             priority=groups[pt][0].priority,
@@ -59,27 +65,30 @@ def _round_robin_allocate(
             url=groups[pt][0].url,
         ),
     )
+    official = [pt for pt in by_best_page if pt not in _EDITORIAL_TYPES]
+    editorial = [pt for pt in by_best_page if pt in _EDITORIAL_TYPES]
 
     selected: list[DiscoveredPage] = []
     taken_per_category: dict[PageType, int] = dict.fromkeys(groups, 0)
     cursor_per_category: dict[PageType, int] = dict.fromkeys(groups, 0)
 
-    progressed = True
-    while len(selected) < policy.max_pages and progressed:
-        progressed = False
-        for page_type in category_order:
-            if len(selected) >= policy.max_pages:
-                break
-            if taken_per_category[page_type] >= policy.per_category_page_cap:
-                continue
-            cursor = cursor_per_category[page_type]
-            group = groups[page_type]
-            if cursor >= len(group):
-                continue
-            selected.append(group[cursor])
-            cursor_per_category[page_type] = cursor + 1
-            taken_per_category[page_type] += 1
-            progressed = True
+    for category_order in (official, editorial):
+        progressed = True
+        while len(selected) < policy.max_pages and progressed:
+            progressed = False
+            for page_type in category_order:
+                if len(selected) >= policy.max_pages:
+                    break
+                if taken_per_category[page_type] >= policy.per_category_page_cap:
+                    continue
+                cursor = cursor_per_category[page_type]
+                group = groups[page_type]
+                if cursor >= len(group):
+                    continue
+                selected.append(group[cursor])
+                cursor_per_category[page_type] = cursor + 1
+                taken_per_category[page_type] += 1
+                progressed = True
 
     return [
         CrawlTarget(

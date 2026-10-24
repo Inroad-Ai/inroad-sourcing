@@ -1,6 +1,6 @@
 """Pure contract for sourcing's own structured-LLM boundary. No SDK types
 (no `anthropic.*`) leak into this module - a concrete provider
-(app/llm/anthropic_provider.py) implements this Protocol and is the only
+(app/llm/anthropic_provider.py, app/llm/gemini_provider.py) implements this Protocol and is the only
 place that imports an LLM SDK. Every extractor calls generate_structured,
 never a provider SDK directly - same discipline inroad-api's
 BaseLLMProvider enforces, reimplemented here independently (no runtime
@@ -63,6 +63,69 @@ class LLMInvalidResponseError(LLMError):
     sample is worth trying."""
 
     code = "llm_invalid_response"
+
+
+class LLMBudgetExceededError(LLMError):
+    """The run's call budget is spent. Never retried, and raised before any
+    request is sent, so it costs nothing."""
+
+    code = "llm_budget_exceeded"
+
+
+class LLMProviderError(LLMError):
+    """The provider refused the request or could not be reached, for a
+    reason that is neither auth, rate limit nor timeout."""
+
+    code = "llm_provider_error"
+
+
+class LLMInputTooLargeError(LLMProviderError):
+    """The request would exceed the per-request input limit. Refused before
+    sending: never retried, never billed."""
+
+    code = "llm_input_too_large"
+
+
+class LLMBlockedResponseError(LLMError):
+    """The provider blocked the prompt or the answer (safety, recitation...).
+    Never retried - the same request gets the same verdict."""
+
+    code = "llm_blocked_response"
+
+
+class LLMCallBudget:
+    """A per-run ceiling on billable model requests, every retry included.
+    With each request's output bounded by max_tokens and its input by the
+    extraction chunk size, `max_calls` bounds the run's cost.
+
+    One instance per run, shared by every task; asyncio runs them on one
+    thread, so the counters need no lock."""
+
+    def __init__(self, max_calls: int) -> None:
+        if max_calls < 1:
+            raise ValueError("max_calls must be positive")
+        self.max_calls = max_calls
+        self.calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.stopped_reason: str | None = None
+
+    def reserve(self) -> None:
+        if self.stopped_reason is not None:
+            raise LLMBudgetExceededError(f"run LLM budget stopped: {self.stopped_reason}")
+        if self.calls >= self.max_calls:
+            raise LLMBudgetExceededError(f"run LLM call budget of {self.max_calls} spent")
+        self.calls += 1
+
+    def stop(self, reason: str) -> None:
+        """No further calls this run - e.g. a response came back over a
+        per-request token limit, so the run's cost bound no longer holds."""
+        if self.stopped_reason is None:
+            self.stopped_reason = reason
+
+    def record(self, input_tokens: int | None, output_tokens: int | None) -> None:
+        self.input_tokens += input_tokens or 0
+        self.output_tokens += output_tokens or 0
 
 
 @dataclass(frozen=True)

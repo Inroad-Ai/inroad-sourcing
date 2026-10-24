@@ -22,12 +22,14 @@ dependencies = [
     "defusedxml>=0.7.1",
     "tldextract>=5.3.2",
     "protego>=0.7.0",
-    # Structured LLM extraction (PR #5): Anthropic is the sole concrete
-    # provider for app.domain.llm.StructuredLLMProvider, and tenacity is
-    # the one retry layer (the SDK's own retry is disabled) - see
-    # app/llm/anthropic_provider.py.
+    # Structured LLM extraction (PR #5): Anthropic and Gemini are the
+    # concrete providers for app.domain.llm.StructuredLLMProvider (selected
+    # by LLM_PROVIDER), and tenacity is the one retry layer (neither SDK
+    # retries) - see app/llm/.
     "anthropic>=1.11.0",
     "tenacity>=9.0.0",
+    "pyjwt[crypto]==2.15.0",
+    "google-genai==2.25.0",
 ]
 
 [dependency-groups]

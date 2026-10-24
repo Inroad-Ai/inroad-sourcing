@@ -187,7 +187,7 @@ def _report(board: DiscoveredBoard, scan: BoardScan, applied: ApplyReport) -> Bo
 
 def _overall_status(reports: Sequence[BoardReport]) -> JobIngestionStatus:
     def usable(report: BoardReport) -> bool:
-        return report.persistence != ApplyStatus.PERSIST_FAILED and (
+        return report.persistence not in (ApplyStatus.PERSIST_FAILED, ApplyStatus.CLAIM_LOST) and (
             report.outcome != ScanOutcome.FAILED
         )
 

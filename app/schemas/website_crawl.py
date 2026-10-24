@@ -5,6 +5,7 @@ app/db/crawl_result.py's to_summary_dict field for field."""
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -41,3 +42,5 @@ class CrawlSummarySchema(BaseModel):
     completed_at: datetime
     stats: CrawlStatsSchema
     warnings: list[CrawlWarningSchema]
+    # Olostep gap-filling usage for the run, when it ran.
+    augmentation: dict[str, Any] | None = None

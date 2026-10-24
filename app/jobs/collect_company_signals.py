@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -89,7 +90,11 @@ async def collect_company_signals(ctx: dict[str, Any], run_id: str) -> None:
     gdelt_limits = DEFAULT_SIGNAL_POLICY.limits_for(SignalProvider.GDELT)
     if flags.gdelt and gdelt_limits.rate_gate is not None:
         gate = RedisRateGate(ctx["redis"], SignalProvider.GDELT, gdelt_limits.rate_gate)
-    service = CompanySignalService(session_factory=_sessions, flags=flags, gate=gate)
+    policy = replace(
+        DEFAULT_SIGNAL_POLICY,
+        discovery_fallback_enabled=settings.signal_discovery_fallback_enabled,
+    )
+    service = CompanySignalService(session_factory=_sessions, flags=flags, gate=gate, policy=policy)
 
     logger.info("signals.run_started", extra=_log(run_id, attempt=claim.attempt))
     work = asyncio.create_task(service.collect(claim))
