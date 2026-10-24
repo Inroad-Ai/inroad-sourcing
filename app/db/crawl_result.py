@@ -44,6 +44,7 @@ def to_summary_dict(result: WebsiteCrawlResult) -> dict[str, Any]:
         "warnings": [
             {"code": w.code.value, "message": w.message, "url": w.url} for w in result.warnings
         ],
+        **({"augmentation": result.augmentation} if result.augmentation is not None else {}),
     }
 
 
@@ -83,4 +84,5 @@ def from_summary_dict(payload: dict[str, Any]) -> dict[str, Any]:
         "completed_at": datetime.fromisoformat(payload["completed_at"]),
         "stats": stats,
         "warnings": warnings,
+        "augmentation": payload.get("augmentation"),
     }

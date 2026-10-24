@@ -95,7 +95,7 @@ async def test_a_failing_source_streak_is_recorded_and_reset(db_session):
 
 async def _research_run(db, *, payload, age: timedelta):
     run, _ = await research_run_db.create_or_get_existing(
-        db, request_id=f"stored-{age}-{id(payload)}", domain=DOMAIN
+        db, caller_service="inroad-api", request_id=f"stored-{age}-{id(payload)}", domain=DOMAIN
     )
     await db.execute(
         text(

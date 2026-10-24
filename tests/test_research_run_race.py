@@ -29,7 +29,10 @@ async def test_concurrent_create_with_same_request_id_creates_only_one_row(test_
                 session = AsyncSession(bind=connection, expire_on_commit=False)
                 try:
                     run, created = await research_run_db.create_or_get_existing(
-                        session, request_id="race-request", domain="race.com"
+                        session,
+                        caller_service="inroad-api",
+                        request_id="race-request",
+                        domain="race.com",
                     )
                     return str(run.id), created
                 finally:

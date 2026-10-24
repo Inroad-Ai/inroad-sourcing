@@ -1,0 +1,74 @@
+{
+  "schema_version": 2,
+  "run_id": "6f0f3a1e-7c2b-4d5e-9a10-1b2c3d4e5f60",
+  "domain": "acme.com",
+  "status": "completed",
+  "requested_at": "2026-10-24T09:00:00Z",
+  "researched_at": "2026-10-24T09:01:30Z",
+  "company_name": "Acme",
+  "homepage_url": "https://acme.com/",
+  "overview": [
+    {"fact_type": "company_name", "value": {"text": "Acme"}, "verification": "evidence_verified",
+     "extractor": "company_profile", "provider": "gemini", "model": "gemini-3.5-flash-lite",
+     "evidence": [{"source_url": "https://acme.com/", "excerpt": "Acme"}]},
+    {"fact_type": "company_description", "value": {"text": "Acme builds delivery robots."},
+     "verification": "evidence_verified", "extractor": "company_profile", "provider": "gemini",
+     "model": "gemini-3.5-flash-lite",
+     "evidence": [{"source_url": "https://acme.com/about", "excerpt": "Acme builds delivery robots."}]}
+  ],
+  "products": [
+    {"name": "Roadrunner", "description": "A sidewalk delivery robot.", "category": null,
+     "url": null, "target_customer": null,
+     "evidence": [{"source_url": "https://acme.com/products", "excerpt": "Roadrunner, a sidewalk delivery robot"}]}
+  ],
+  "leadership": [
+    {"name": "Wile Coyote", "title": "CEO", "verification": "named_on_company_site",
+     "evidence": [{"source_url": "https://acme.com/team", "excerpt": "Wile Coyote, CEO"}]}
+  ],
+  "engineering": [
+    {"fact_type": "technology", "value": {"text": "Rust"}, "verification": "evidence_verified",
+     "extractor": "engineering", "provider": "gemini", "model": "gemini-3.5-flash-lite",
+     "evidence": [{"source_url": "https://acme.com/engineering", "excerpt": "written in Rust"}]}
+  ],
+  "hiring": {
+    "statements": [],
+    "careers_pages": ["https://acme.com/careers"],
+    "boards": [{"provider": "greenhouse", "board_token": "acme",
+                "discovered_from_url": "https://acme.com/careers",
+                "last_checked_at": "2026-10-24T09:01:00Z",
+                "last_complete_scan_at": "2026-10-24T09:01:00Z"}],
+    "openings": [
+      {"title": "Backend Engineer", "url": "https://boards.greenhouse.io/acme/jobs/1",
+       "provider": "greenhouse", "department": "Engineering", "locations": ["Berlin", "Remote"],
+       "workplace_type": "remote", "employment_type": "full_time", "posted_at": null,
+       "first_seen_at": "2026-10-20T09:00:00Z", "last_seen_at": "2026-10-24T09:01:00Z",
+       "availability": "listed_in_latest_complete_scan",
+       "description_excerpt": "Build the routing service in Rust and Python."},
+      {"title": "Old Role", "url": "https://boards.greenhouse.io/acme/jobs/2",
+       "provider": "greenhouse", "department": null, "locations": [], "workplace_type": null,
+       "employment_type": null, "posted_at": null,
+       "first_seen_at": "2026-09-01T09:00:00Z", "last_seen_at": "2026-10-01T09:00:00Z",
+       "availability": "not_seen_in_latest_scan", "description_excerpt": null}
+    ],
+    "open_postings": 2,
+    "closed_postings": 3,
+    "openings_truncated": false
+  },
+  "documents": [
+    {"url": "https://acme.com/", "page_type": "home", "title": "Acme", "fetched_at": "2026-10-24T09:00:30Z", "acquired_via": "crawler"},
+    {"url": "https://acme.com/team", "page_type": "team", "title": "Team", "fetched_at": "2026-10-24T09:00:40Z", "acquired_via": "olostep"}
+  ],
+  "coverage": {
+    "overview": {"status": "found_verified", "reason": "every value has an excerpt checked against the page it came from", "items": 2, "fresh_until": "2026-10-31T09:01:30Z"},
+    "products": {"status": "found_verified", "reason": "every value has an excerpt checked against the page it came from", "items": 1, "fresh_until": "2026-10-31T09:01:30Z"},
+    "leadership": {"status": "found_verified", "reason": "every value has an excerpt checked against the page it came from", "items": 1, "fresh_until": "2026-10-31T09:01:30Z"},
+    "engineering": {"status": "found_verified", "reason": "every value has an excerpt checked against the page it came from", "items": 1, "fresh_until": "2026-11-07T09:01:30Z"},
+    "hiring": {"status": "not_found", "reason": "the careers pages read make no hiring statement", "items": 0, "fresh_until": "2026-10-25T09:01:30Z"},
+    "job_openings": {"status": "found_verified", "reason": "listed on the company's own job board, linked from its site", "items": 2, "fresh_until": "2026-10-25T09:01:30Z"}
+  },
+  "partial_failures": [],
+  "usage": [
+    {"provider": "llm", "operation": "extraction", "requests": 6, "retries": 1, "max_requests": null, "input_tokens": 7800, "output_tokens": 900, "cache_hits": null, "source": "provider_budget"},
+    {"provider": "olostep", "operation": "gap_fill", "requests": 1, "max_requests": 4, "input_tokens": null, "output_tokens": null, "cache_hits": 0, "source": "provider_budget"}
+  ]
+}

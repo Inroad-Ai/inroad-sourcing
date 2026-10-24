@@ -6,9 +6,11 @@ Conventions follow the research-run endpoints: domains are normalized and
 validated (422 `invalid_domain`); request_id is idempotent (the same id and
 domain returns the existing run; a different domain is 409); a failed
 enqueue marks the run `dispatch_failed`; errors use the one AppError shape.
-Like every route in this service, there is no authentication yet - it is
-explicitly deferred to the platform's service-token work (CLAUDE.md,
-"Security boundary").
+Every route needs an A-03 service token (app/api/company_signals.py): runs
+belong to the calling service - request_id is stored as
+"<service>/<request_id>", the same no-migration scheme as people runs, and
+another service's run is a 404. Signals themselves are per-domain public
+data, readable by any authorized reader.
 
 Requests are refused (503) while collection or every provider is disabled.
 That is a courtesy, not the safety mechanism: the job re-checks the flags
@@ -22,14 +24,22 @@ import binascii
 import ipaddress
 import json
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.caller_quota import (
+    CallerQuota,
+    QuotaExceededError,
+    QuotaLimit,
+    QuotaUnavailableError,
+)
 from app.core.errors import AppError
 from app.core.logging import exception_fields
 from app.core.redis import get_redis_pool
+from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
 from app.db import signal_reads as reads_db
 from app.db import signal_run as run_db
@@ -70,6 +80,61 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 100
 _RUN_NOT_FOUND = AppError("signal_run_not_found", "Signal run not found", status_code=404)
+_QUOTA_UNAVAILABLE = AppError(
+    "quota_unavailable", "Request quotas cannot be checked right now.", status_code=503
+)
+
+
+class SignalQuotaBucket(StrEnum):
+    # Prefixed so a signals window never shares a counter with people's or research's.
+    RUN_CREATE = "signal_run_create"
+    RUN_STATUS = "signal_run_status"
+    READ = "signal_read"
+
+
+def quota_limit(bucket: SignalQuotaBucket) -> QuotaLimit:
+    if bucket is SignalQuotaBucket.RUN_CREATE:
+        return QuotaLimit(
+            bucket.value, settings.signal_quota_run_requests_per_hour, timedelta(hours=1)
+        )
+    if bucket is SignalQuotaBucket.RUN_STATUS:
+        return QuotaLimit(
+            bucket.value, settings.signal_quota_status_requests_per_minute, timedelta(minutes=1)
+        )
+    return QuotaLimit(
+        bucket.value, settings.signal_quota_read_requests_per_minute, timedelta(minutes=1)
+    )
+
+
+async def enforce_quota(
+    quota: CallerQuota | None, bucket: SignalQuotaBucket, caller: ServiceCaller
+) -> None:
+    """Per authenticated service. No backend, or no answer from it, refuses."""
+    if quota is None:
+        raise _QUOTA_UNAVAILABLE
+    try:
+        await quota.consume(quota_limit(bucket), caller.service)
+    except QuotaUnavailableError:
+        raise _QUOTA_UNAVAILABLE from None
+    except QuotaExceededError as exc:
+        logger.warning(
+            "signals.quota.exceeded",
+            extra={"extra_fields": {"service_caller": caller.service, "bucket": bucket.value}},
+        )
+        raise AppError(
+            "quota_exceeded",
+            "Request quota exceeded for this service.",
+            status_code=429,
+            details={"retry_after_seconds": exc.retry_after_seconds},
+        ) from None
+
+
+def run_key(caller: ServiceCaller, request_id: str) -> str:
+    return f"{caller.service}/{request_id}"
+
+
+def owns_run(caller: ServiceCaller, run: SignalRun) -> bool:
+    return run.request_id.startswith(f"{caller.service}/")
 
 
 def _domain(raw: str) -> str:
@@ -89,7 +154,9 @@ def _is_ip_literal(value: str) -> bool:
     return True
 
 
-async def start_signal_run(db: AsyncSession, *, domain: str, request_id: str) -> SignalRunResult:
+async def start_signal_run(
+    db: AsyncSession, *, caller: ServiceCaller, domain: str, request_id: str
+) -> SignalRunResult:
     normalized = _domain(domain)
     flags = SignalFlags.from_settings(settings)
     if not flags.collection:
@@ -101,7 +168,9 @@ async def start_signal_run(db: AsyncSession, *, domain: str, request_id: str) ->
             "no_signal_providers_enabled", "No signal provider is enabled.", status_code=503
         )
 
-    run, created = await run_db.create_or_get_existing(db, request_id=request_id, domain=normalized)
+    run, created = await run_db.create_or_get_existing(
+        db, request_id=run_key(caller, request_id), domain=normalized
+    )
     await db.commit()
     if not created and run.domain != normalized:
         raise AppError(
@@ -138,10 +207,12 @@ async def start_signal_run(db: AsyncSession, *, domain: str, request_id: str) ->
     return _run_result(run)
 
 
-async def get_signal_run(db: AsyncSession, *, run_id: UUID) -> SignalRunResult:
+async def get_signal_run(
+    db: AsyncSession, *, caller: ServiceCaller, run_id: UUID
+) -> SignalRunResult:
     run = await run_db.get_by_id(db, run_id=run_id)
-    if run is None:
-        raise _RUN_NOT_FOUND
+    if run is None or not owns_run(caller, run):
+        raise _RUN_NOT_FOUND  # another service's run reads as absent
     return _run_result(run)
 
 
@@ -152,7 +223,8 @@ def _run_result(run: SignalRun) -> SignalRunResult:
     summary = SignalRunSummary.model_validate(run.summary) if run.summary else None
     return SignalRunResult(
         id=run.id,
-        request_id=run.request_id,
+        # The caller's own id, without the service prefix it is stored under.
+        request_id=run.request_id.split("/", 1)[-1],
         domain=run.domain,
         status=run.status,  # type: ignore[arg-type]
         collection_status=run.collection_status,

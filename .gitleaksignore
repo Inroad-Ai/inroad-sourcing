@@ -1,0 +1,2 @@
+# False positive: a type annotation (key: Ed25519PrivateKey) in a test helper, not a secret.
+0d2a4f98d971cdb58644b0c958ea525dfc6ef3b7:tests/a03_helpers.py:generic-api-key:54

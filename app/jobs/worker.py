@@ -6,17 +6,31 @@ from __future__ import annotations
 
 from typing import Any
 
-from arq import cron
+from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.core.logging import configure_logging
 from app.core.settings import settings
+from app.jobs.collect_company_people import (
+    JOB_MAX_TRIES,
+    JOB_TIMEOUT_SECONDS,
+    collect_company_people,
+    recover_people_runs,
+)
+from app.jobs.collect_company_people import JOB_NAME as PEOPLE_JOB_NAME
+from app.jobs.collect_company_people import SWEEP_INTERVAL_MINUTES as PEOPLE_SWEEP_MINUTES
 from app.jobs.collect_company_signals import (
     SWEEP_INTERVAL_MINUTES,
     collect_company_signals,
     recover_signal_runs,
 )
-from app.jobs.research_company import research_company
+from app.jobs.discover_companies import JOB_TIMEOUT_SECONDS as DISCOVERY_JOB_TIMEOUT_SECONDS
+from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEEP_MINUTES
+from app.jobs.discover_companies import discover_companies, recover_discovery_runs
+from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
+from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
+from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
+from app.jobs.research_company import recover_research_runs, research_company
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -24,16 +38,55 @@ async def _on_startup(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [research_company, collect_company_signals]
+    functions = [
+        func(
+            research_company,
+            timeout=RESEARCH_JOB_TIMEOUT_SECONDS,
+            max_tries=RESEARCH_JOB_MAX_TRIES,
+        ),
+        collect_company_signals,
+        # Company discovery: re-checks COMPANY_DISCOVERY_ENABLED itself.
+        func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # People runs (PR #8): retries belong to the run's claim, not arq.
+        func(
+            collect_company_people,
+            name=PEOPLE_JOB_NAME,
+            timeout=JOB_TIMEOUT_SECONDS,
+            max_tries=JOB_MAX_TRIES,
+        ),
+    ]
     # Signal-run recovery: abandons runs whose workers kept dying and
     # re-enqueues stalled ones. Harmless while collection is disabled - a
     # re-enqueued run then just fails with `collection_disabled`.
+    # People-run recovery only re-offers runs that already exist (created
+    # by the authenticated route), and returns at once while people
+    # collection is disabled. Neither cron starts a collection on its own.
     cron_jobs = [
         cron(
             recover_signal_runs,
             minute=set(range(0, 60, SWEEP_INTERVAL_MINUTES)),
             run_at_startup=False,
-        )
+        ),
+        cron(
+            recover_people_runs,
+            minute=set(range(0, 60, PEOPLE_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        # Research recovery re-offers runs whose lease expired (bounded by
+        # MAX_ATTEMPTS claims) and fails exhausted or lost ones. It acts on
+        # every run in its database: never run it against a database whose
+        # runs are not meant to be retried.
+        cron(
+            recover_research_runs,
+            minute=set(range(0, 60, RESEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_discovery_runs,
+            minute=set(range(1, 60, DISCOVERY_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    queue_name = settings.arq_queue_name

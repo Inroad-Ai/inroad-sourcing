@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.db import job_ingest as job_ingest_db
 from app.db import research_run as research_run_db
+from app.db.research_run import ResearchRunClaim
 from app.domain.job_board import (
     ApplyStatus,
     BoardRef,
@@ -71,17 +72,27 @@ class Harness:
     async def run_id(self) -> uuid.UUID:
         async with self.factory() as session:
             run, _ = await research_run_db.create_or_get_existing(
-                session, request_id=f"dur-{uuid.uuid4().hex}", domain="durability.test"
+                session,
+                caller_service="inroad-api",
+                request_id=f"dur-{uuid.uuid4().hex}",
+                domain="durability.test",
             )
         self.run_ids.append(run.id)
         return run.id
 
+    async def claim(self) -> ResearchRunClaim:
+        """A run held by this test's worker, as a real sink always has."""
+        run_id = await self.run_id()
+        async with self.factory() as session:
+            claim = await research_run_db.claim_run(
+                session, run_id=run_id, ttl=timedelta(minutes=10), max_attempts=3
+            )
+        assert claim is not None
+        return claim
+
     async def sink(self, **kwargs) -> PersistingJobScanSink:
         return PersistingJobScanSink(
-            session_factory=self.factory,
-            research_run_id=await self.run_id(),
-            domain="durability.test",
-            **kwargs,
+            session_factory=self.factory, claim=await self.claim(), **kwargs
         )
 
     async def counts(self, ref: BoardRef) -> dict[str, int]:
@@ -436,8 +447,7 @@ async def backend_state(engine) -> tuple[int, tuple[str, str]]:
 async def pooled_sink(harness, engine, policy=TIGHT) -> PersistingJobScanSink:
     return PersistingJobScanSink(
         session_factory=async_sessionmaker(engine, expire_on_commit=False),
-        research_run_id=await harness.run_id(),
-        domain="durability.test",
+        claim=await harness.claim(),
         persistence=policy,
     )
 

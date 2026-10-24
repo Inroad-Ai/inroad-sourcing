@@ -152,7 +152,9 @@ async def test_partial_extractor_failure_does_not_fail_whole_extraction():
     result = await service.extract([about_doc, careers_doc])
 
     assert result.stats.llm_failures == 1
-    assert result.stats.llm_calls == 1  # the careers/HIRING task still succeeded
+    assert result.stats.llm_tasks_succeeded == 1  # the careers/HIRING task still succeeded
+    # Both tasks reached the provider: the failed reply was a request too.
+    assert result.stats.llm_calls == 2
     assert any(w.code == ExtractionWarningCode.PROVIDER_FAILURE for w in result.warnings)
 
 
@@ -240,7 +242,10 @@ async def test_deadline_exceeded_produces_warning_not_failure():
 
     result = await service.extract([doc])
 
-    assert any(w.code == ExtractionWarningCode.DEADLINE_EXCEEDED for w in result.warnings)
+    deadline = [w for w in result.warnings if w.code == ExtractionWarningCode.DEADLINE_EXCEEDED]
+    assert deadline
+    # Each names an extractor that did not finish, so the dossier can mark it.
+    assert all(w.extractor is not None for w in deadline)
     assert result.facts == []
 
 
@@ -254,3 +259,40 @@ async def test_document_ids_assigned_deterministically_and_consistently():
 
     assert result_a.document_ids == result_b.document_ids
     assert doc.normalized_url in result_a.document_ids
+
+
+async def test_replies_that_finished_before_the_deadline_are_kept():
+    fast_doc = _doc(
+        "https://a.com/about", page_type=PageType.ABOUT, clean_text="Acme builds rockets. " * 40
+    )
+    slow_doc = _doc("https://a.com/careers", page_type=PageType.CAREERS)
+    profile = CompanyProfileExtraction(
+        facts=[
+            CompanyProfileFact(
+                fact_type="company_description",
+                text="Acme builds rockets.",
+                evidence=[EvidenceQuote(quote="Acme builds rockets.")],
+            )
+        ]
+    )
+
+    fast = FakeStructuredLLMProvider(responses={"CompanyProfileExtraction": profile})
+
+    class _HalfSlowProvider:
+        async def generate_structured(self, *, system_prompt, source_data, schema):
+            if schema.__name__ != "CompanyProfileExtraction":
+                await asyncio.sleep(10)
+            return await fast.generate_structured(
+                system_prompt=system_prompt, source_data=source_data, schema=schema
+            )
+
+    policy = ExtractionPolicy(overall_extraction_deadline_seconds=0.2)
+    service = CompanyExtractionService(
+        provider=_HalfSlowProvider(), research_run_id=uuid.uuid4(), policy=policy
+    )
+
+    result = await service.extract([fast_doc, slow_doc])
+
+    assert any(w.code == ExtractionWarningCode.DEADLINE_EXCEEDED for w in result.warnings)
+    assert [fact.value["text"] for fact in result.facts] == ["Acme builds rockets."]
+    assert result.stats.llm_calls == 1

@@ -10,11 +10,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import company_research, company_signals, health
+from app.api import company_discovery, company_people, company_research, company_signals, health
 from app.core.database import engine
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.core.redis import shutdown_redis_pool, startup_redis_pool
+from app.core.service_auth import install_service_auth
+from app.core.service_auth_keys import build_binding
+from app.core.settings import settings
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -22,8 +25,10 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    install_service_auth(build_binding(settings.service_auth_trusted_issuers))
     await startup_redis_pool()
     yield
+    install_service_auth(None)
     await shutdown_redis_pool()
     await engine.dispose()
 
@@ -40,7 +45,12 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(company_research.router)
+    app.include_router(company_discovery.router)
     app.include_router(company_signals.router)
+    # Always mounted: without configured A-03 keys every people route
+    # answers 503, so a public probe sees a refusal, not an absent route
+    # (DESIGN.md 26).
+    app.include_router(company_people.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

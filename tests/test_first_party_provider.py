@@ -643,3 +643,28 @@ async def test_a_nested_listing_is_not_read_as_an_article():
     assert f"{ROOT}/blog/press-releases" not in site.hits
     assert f"{ROOT}/blog/2026" not in site.hits
     assert f"{ROOT}/blog/new-cto" in site.hits
+
+
+async def test_with_the_fallback_off_only_the_homepage_is_read():
+    """DESIGN.md 15.3 gate 7: the reduced discovery ignores robots Disallow,
+    so with it off a company with no registry and no stored discovery is
+    read from its homepage (and the feeds that links) only."""
+    site = standard_site()
+
+    async def discover(domain):
+        raise AssertionError("the discovery fallback must not run")
+
+    policy = replace(DEFAULT_SIGNAL_POLICY, discovery_fallback_enabled=False)
+    batch, budget = await collect(
+        site, FirstPartyRequest(domain="acme.test"), policy=policy, discover=discover
+    )
+
+    assert batch.outcome is not ProviderOutcome.FAILED
+    assert SourceFoundVia.OWN_DISCOVERY not in {s.found_via for s in batch.sources}
+    assert budget.requests_made == len(site.hits)  # nothing reserved for a discovery
+
+
+async def test_the_job_runs_with_the_fallback_off_by_default():
+    from app.core.settings import Settings
+
+    assert Settings.model_fields["signal_discovery_fallback_enabled"].default is False

@@ -310,6 +310,8 @@ class ApplyStatus(StrEnum):
     ALREADY_APPLIED = "already_applied"  # same (run, board) delivered twice
     NOT_RECORDED = "not_recorded"  # e.g. board_not_found: nothing worth persisting
     PERSIST_FAILED = "persist_failed"
+    # The research worker no longer holds its run's claim; nothing was written.
+    CLAIM_LOST = "claim_lost"
 
 
 @dataclass(frozen=True)

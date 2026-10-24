@@ -44,7 +44,12 @@ async def test_public_schema_is_untouched(test_database_url):
                     "'signal_runs', 'signal_collection_states', 'signal_provider_attempts', "
                     "'signal_source_items', 'signal_source_revisions', 'company_signals', "
                     "'signal_evidence', 'signal_status_events', 'signal_source_absences', "
-                    "'signal_sources'"
+                    "'signal_sources', "
+                    "'people_runs', 'people_collection_states', 'people_provider_attempts', "
+                    "'people_pages', 'people_page_revisions', 'persons', 'person_affiliations', "
+                    "'person_roles', 'contact_channels', 'people_evidence', "
+                    "'person_listing_absences', 'people_suppressions', 'people_erasure_requests', "
+                    "'people_page_observations'"
                     ")"
                 )
             )
@@ -332,5 +337,22 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "signal_source_revisions",
             "signal_sources",
             "signal_status_events",
+            # PR #8 (people and contact evidence); see test_people_migration.py.
+            "contact_channels",
+            "people_collection_states",
+            "people_erasure_requests",
+            "people_evidence",
+            "people_page_observations",
+            # Company discovery (c4f1d2a9e7b3).
+            "company_discovery_runs",
+            "people_page_revisions",
+            "people_pages",
+            "people_provider_attempts",
+            "people_runs",
+            "people_suppressions",
+            "person_affiliations",
+            "person_listing_absences",
+            "person_roles",
+            "persons",
         ]
     )

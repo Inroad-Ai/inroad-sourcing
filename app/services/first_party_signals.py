@@ -329,6 +329,8 @@ class _Collection:
             return self._from_discovery(stored, SourceFoundVia.STORED_DISCOVERY, keep_root=True)
         if stored is not None:
             self.stale_historical += 1
+        if not self.provider._policy.discovery_fallback_enabled:
+            return [_Source(self._root_url, None, SourceFoundVia.FEED_AUTODISCOVERY)]
         return self._from_discovery(await self._discover(), SourceFoundVia.OWN_DISCOVERY)
 
     async def _resolve_current_site(self) -> None:

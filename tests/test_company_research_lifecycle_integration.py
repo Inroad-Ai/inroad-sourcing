@@ -7,11 +7,9 @@ repository, real Postgres, the worker job function) runs for real. Faking
 anything more than the queue transport here would prove nothing about the
 actual lifecycle this PR is supposed to establish.
 
-The two crawl-stage scenarios below (robots-blocked-everything, arq
-redelivery) additionally mock CompanyResearchService's transport so they
-don't depend on live network - the original discovery-only lifecycle test
-above does hit the real stripe.com, a pre-existing property of this test
-file predating this PR."""
+Every scenario mocks CompanyResearchService's transport: no test here
+touches the network (tests/conftest.py refuses public DNS lookups). The
+full-lifecycle test used to crawl the real stripe.com."""
 
 from __future__ import annotations
 
@@ -34,6 +32,7 @@ from app.services.website_crawl import WebsiteCrawlService
 from app.services.website_discovery import WebsiteDiscoveryService
 from tests.fake_llm_provider import FakeStructuredLLMProvider
 from tests.mock_transport import StreamingMockTransport, streaming_response
+from tests.service_auth_helpers import allow_research_caller
 
 pytestmark = pytest.mark.asyncio
 
@@ -42,7 +41,7 @@ class _CapturingPool:
     def __init__(self) -> None:
         self.enqueued: list[tuple[str, tuple]] = []
 
-    async def enqueue_job(self, name: str, *args) -> None:
+    async def enqueue_job(self, name: str, *args, **kwargs) -> None:
         self.enqueued.append((name, args))
 
 
@@ -60,7 +59,9 @@ def _patch_llm_provider(monkeypatch) -> None:
     or not) ever runs - so every test exercising the job needs this
     patched regardless of whether it also mocks the service's transport.
     No test in this suite calls a real LLM API."""
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
 
 def _mock_company_research_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
@@ -77,13 +78,37 @@ def _mock_company_research_transport(monkeypatch, transport: httpx.AsyncBaseTran
     monkeypatch.setattr(CompanyResearchService, "__init__", fake_init)
 
 
+def _small_site(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/robots.txt":
+        return streaming_response(
+            200, content=b"User-agent: *\nAllow: /\n", headers={"content-type": "text/plain"}
+        )
+    if request.url.path == "/about":
+        text = (
+            b"<html><body><h1>About</h1><p>"
+            + b"Stripe builds payments. " * 40
+            + b"</p></body></html>"
+        )
+        return streaming_response(200, content=text, headers={"content-type": "text/html"})
+    if request.url.path in ("", "/"):
+        return streaming_response(
+            200,
+            content=b'<html><body><a href="/about">About</a><p>'
+            + b"Payments. " * 50
+            + b"</p></body></html>",
+            headers={"content-type": "text/html"},
+        )
+    return streaming_response(404, content=b"", headers={"content-type": "text/html"})
+
+
 async def test_full_lifecycle_pending_to_completed(db_session, monkeypatch):
-    _patch_llm_provider(monkeypatch)
+    _mock_company_research_transport(monkeypatch, StreamingMockTransport(_small_site))
 
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     pool = _CapturingPool()
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
 
@@ -149,6 +174,7 @@ async def test_lifecycle_with_site_blocked_by_robots_still_completes(db_session,
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     pool = _CapturingPool()
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
 
@@ -190,6 +216,7 @@ async def test_arq_redelivery_does_not_duplicate_source_documents(db_session, mo
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     pool = _CapturingPool()
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: pool)
 

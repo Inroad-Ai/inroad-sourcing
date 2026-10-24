@@ -9,6 +9,7 @@ afterward so nothing persists. Same shape as inroad-api's conftest."""
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -16,13 +17,92 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from alembic.config import Config
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from alembic import command
 from app.core.settings import settings as pg_settings
 
-_TEST_DB_NAME = "inroad_sourcing_test"
+# Overridable so a phase that adds migrations can test them against a
+# dedicated database instead of upgrading the shared test database.
+_TEST_DB_NAME = os.environ.get("SOURCING_TEST_DB_NAME", "inroad_sourcing_test")
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+@pytest.fixture(autouse=True)
+def _llm_provider_is_anthropic(monkeypatch):
+    """Tests patch the provider they expect; a local LLM_PROVIDER=gemini must
+    not make one build a real client instead. Tests that select Gemini do
+    so explicitly."""
+    monkeypatch.setattr(pg_settings, "llm_provider", "anthropic")
+    # Likewise a local GEMINI_THINKING_* setting.
+    monkeypatch.setattr(pg_settings, "gemini_thinking_level", None)
+    monkeypatch.setattr(pg_settings, "gemini_thinking_budget", None)
+    # And never a live Olostep: a local OLOSTEP_COLLECTION_ENABLED=true plus a
+    # real key would otherwise give every research-job test a billable client.
+    monkeypatch.setattr(pg_settings, "olostep_collection_enabled", False)
+    monkeypatch.setattr(pg_settings, "olostep_api_key", SecretStr(""))
+    # Every paid provider, whatever the developer's .env holds: a test that
+    # needs one builds it with a fake client or sets a fake key itself.
+    monkeypatch.setattr(pg_settings, "gemini_api_key", "")
+    monkeypatch.setattr(pg_settings, "anthropic_api_key", "")
+    monkeypatch.setattr(pg_settings, "company_discovery_enabled", False)
+
+
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})
+
+
+def _is_ip_literal(name: str) -> bool:
+    # Resolving a literal involves no DNS (the SSRF tests rely on it).
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _no_outbound_network(monkeypatch):
+    """The backstop under the pins above: no test resolves a public host.
+    Every real provider call starts with a DNS lookup, so a forgotten mock
+    fails here instead of reaching (and billing) the provider. Loopback stays
+    reachable for the test Postgres and Redis."""
+    import socket
+
+    real = socket.getaddrinfo
+
+    def guarded(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name not in _LOOPBACK and not _is_ip_literal(name):
+            raise OSError(f"tests may not resolve {name!r}: mock the provider")
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded)
+
+    # An IP literal skips DNS, so connections are checked too.
+    import ipaddress
+
+    def _check_address(address):
+        if isinstance(address, tuple) and address:
+            ip = ipaddress.ip_address(str(address[0]).split("%")[0])
+            if not ip.is_loopback:
+                raise OSError(f"tests may not connect to {address[0]!r}: mock the provider")
+
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def guarded_connect(self, address):
+        _check_address(address)
+        return real_connect(self, address)
+
+    def guarded_connect_ex(self, address):
+        _check_address(address)
+        return real_connect_ex(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
 
 
 def _with_database(url: str, dbname: str) -> str:

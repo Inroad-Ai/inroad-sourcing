@@ -46,6 +46,8 @@ from app.core.settings import settings
 from app.domain.extraction import ExtractionPolicy
 from app.domain.llm import (
     LLMAuthenticationError,
+    LLMBudgetExceededError,
+    LLMCallBudget,
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
     LLMRateLimitError,
@@ -62,6 +64,8 @@ _MAX_WAIT_SECONDS = 8.0
 
 
 class AnthropicProvider:
+    name = "anthropic"
+
     def __init__(
         self,
         *,
@@ -69,11 +73,13 @@ class AnthropicProvider:
         client: anthropic.AsyncAnthropic | None = None,
         max_output_tokens: int | None = None,
         max_attempts: int | None = None,
+        call_budget: LLMCallBudget | None = None,
     ) -> None:
         self._model = model or settings.anthropic_model
         self._client = client or self._build_client()
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
         self._max_attempts = max_attempts or ExtractionPolicy().max_attempts
+        self._budget = call_budget
 
     @staticmethod
     def _build_client() -> anthropic.AsyncAnthropic:
@@ -126,6 +132,8 @@ class AnthropicProvider:
             f"{system_prompt}\n\nRespond with ONLY a single JSON object matching this "
             f"JSON Schema, no other text:\n{schema.model_json_schema()}"
         )
+        if self._budget is not None:
+            self._budget.reserve()  # before the request: a refused call is never billed
         started = time.monotonic()
         response = await self._client.messages.create(
             model=self._model,
@@ -134,22 +142,12 @@ class AnthropicProvider:
             messages=[{"role": "user", "content": f"DOCUMENT CONTENT:\n{source_data}"}],
         )
         latency_ms = int((time.monotonic() - started) * 1000)
-
-        if response.stop_reason == "max_tokens":
-            raise LLMIncompleteResponseError("response truncated at max_output_tokens")
-
-        text_blocks = [block.text for block in response.content if block.type == "text"]
-        content = "".join(text_blocks).strip()
-        if not content:
-            raise LLMInvalidResponseError("empty response content")
-
-        try:
-            value = schema.model_validate_json(content)
-        except Exception as exc:
-            raise LLMInvalidResponseError(f"response did not match schema: {exc}") from exc
-
         input_tokens = getattr(response.usage, "input_tokens", None)
         output_tokens = getattr(response.usage, "output_tokens", None)
+        if self._budget is not None:
+            self._budget.record(input_tokens, output_tokens)
+        # Logged before any check: a truncated or invalid response is billed
+        # all the same.
         usage_logger.info(
             "llm.call",
             extra={
@@ -165,6 +163,20 @@ class AnthropicProvider:
                 }
             },
         )
+
+        if response.stop_reason == "max_tokens":
+            raise LLMIncompleteResponseError("response truncated at max_output_tokens")
+
+        text_blocks = [block.text for block in response.content if block.type == "text"]
+        content = "".join(text_blocks).strip()
+        if not content:
+            raise LLMInvalidResponseError("empty response content")
+
+        try:
+            value = schema.model_validate_json(content)
+        except Exception as exc:
+            raise LLMInvalidResponseError(f"response did not match schema: {exc}") from exc
+
         return LLMStructuredResult(
             value=value,
             provider="anthropic",
@@ -182,7 +194,9 @@ class AnthropicProvider:
             return LLMRateLimitError(str(exc), attempts=attempts)
         if isinstance(exc, (anthropic.APITimeoutError, TimeoutError)):
             return LLMTimeoutError(str(exc), attempts=attempts)
-        if isinstance(exc, (LLMIncompleteResponseError, LLMInvalidResponseError)):
+        if isinstance(
+            exc, (LLMIncompleteResponseError, LLMInvalidResponseError, LLMBudgetExceededError)
+        ):
             return exc
         if isinstance(exc, (anthropic.APIConnectionError, anthropic.InternalServerError)):
             return LLMInvalidResponseError(str(exc), attempts=attempts)

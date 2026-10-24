@@ -304,6 +304,9 @@ class ExtractionWarning:
     fact_type: FactType | None = None
     identity_key: str | None = None
     task_id: str | None = None
+    # Which extractor a provider failure belongs to, so a reader can tell
+    # "this category's pages could not be read" from "nothing was stated".
+    extractor: ExtractorType | None = None
 
 
 @dataclass
@@ -325,6 +328,15 @@ class ExtractionStats:
     evidence_rejected: int = 0
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # llm_calls counts billable requests (retries included) and the token
+    # totals cover every one of them, failed or truncated replies too, when
+    # the run's LLMCallBudget is the source ("provider_budget"). Without a
+    # budget only finished tasks are known ("task_results").
+    llm_tasks_succeeded: int = 0
+    # Tasks refused before any request was sent (call budget spent, input
+    # over the per-request limit): failures that cost nothing.
+    llm_tasks_not_sent: int = 0
+    usage_source: str = "task_results"
 
 
 @dataclass(frozen=True)

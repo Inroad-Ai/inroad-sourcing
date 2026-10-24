@@ -74,7 +74,9 @@ async def apply(
 
 
 async def new_run(db: AsyncSession, name: str):
-    run, _ = await research_run_db.create_or_get_existing(db, request_id=name, domain=DOMAIN)
+    run, _ = await research_run_db.create_or_get_existing(
+        db, caller_service="inroad-api", request_id=name, domain=DOMAIN
+    )
     return run.id
 
 

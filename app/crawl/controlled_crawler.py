@@ -82,12 +82,20 @@ class ControlledCrawler:
         self._host_semaphores: dict[str, asyncio.Semaphore] = {}
         self._robots: RobotsPolicy | None = None
 
+    @property
+    def robots(self) -> RobotsPolicy:
+        """The site's robots policy, loaded by crawl() (also for no seeds)."""
+        if self._robots is None:
+            raise RuntimeError("robots policy not loaded: call crawl() first")
+        return self._robots
+
     async def crawl(
         self, seeds: list[CrawlTarget]
     ) -> tuple[list[FetchedDocument], CrawlStats, list[CrawlWarning]]:
         stats = CrawlStats(planned_pages=len(seeds))
         warnings: list[CrawlWarning] = []
-        self._robots = await self._load_robots_policy(warnings)
+        if self._robots is None:  # once per crawler, however many crawl() calls
+            self._robots = await self._load_robots_policy(warnings)
 
         fetched: list[FetchedDocument] = []
         seen_normalized: set[str] = {t.normalized_url for t in seeds}
@@ -256,7 +264,19 @@ class ControlledCrawler:
         stats: CrawlStats,
     ) -> list[CrawlTarget]:
         candidates: list[CrawlTarget] = []
-        for doc in fetched:
+        # Official pages' links first, editorial pages' last: the candidate
+        # cap is first come, first served, and one article index linking a
+        # hundred posts must not use it up before the homepage's links are
+        # seen. Also makes the scan independent of fetch completion order.
+        ordered_docs = sorted(
+            fetched,
+            key=lambda d: (
+                classifier.editorial_type(d.final_url) is not None,
+                -priority_for(d.page_type),
+                d.final_url,
+            ),
+        )
+        for doc in ordered_docs:
             if doc.content_type is None or "html" not in doc.content_type:
                 continue
             html = doc.raw_body.decode("utf-8", errors="replace")

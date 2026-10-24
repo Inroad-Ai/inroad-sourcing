@@ -6,25 +6,35 @@ change.
 ## What this project is
 
 Inroad's sourcing service: everything that fetches the outside world. One of
-four services under the `Inroad-Ai` GitHub org (`inroad-api`, `inroad-sourcing`,
-`inroad-intelligence`, plus `inroad-docs` for architecture and planning docs).
-Reference `inroad-docs`'s `docs/six-month-plan.md` §13 for the full service
-split rationale before making a structural decision here.
+the repos under the `Inroad-Ai` GitHub org (`inroad-api`, `inroad-web`,
+`inroad-sourcing`, `inroad-intelligence` (reserved, nothing built yet), plus
+`inroad-docs` for architecture and planning docs). It is called only by
+`inroad-api`, never by the browser. The current-state architecture (services,
+data flow, who owns what) is `inroad-docs`'s
+`docs/architecture/system-architecture.md`; read it, and
+`docs/six-month-plan.md` §13 for the service split rationale, before making a
+structural decision here.
 
 ## What this service owns
 
 Acquisition and normalization of external, public data: website and ATS
 discovery, crawling, scraping, sitemap/robots.txt handling, job fetching and
-normalization, public company information, hiring signals, and people/contact
-sourcing and enrichment (Apollo/Hunter). It owns the `sourcing` Postgres
-schema in the shared Inroad cluster - never another service's schema, and
-never reads another service's tables directly for convenience; go through
-that service's API or a read-only view it publishes.
+normalization, public company information, hiring signals, public company
+discovery, and the public people a company names on its own pages (with any
+contact channel that page itself publishes; PR #8, see `docs/people/DESIGN.md`).
+Apollo/Hunter contact enrichment is **not** sourcing's: `inroad-api` owns it as
+a per-user overlay using the user's own keys, and its results never enter
+this service. It holds no user data (no `user_id`, resume or profile). It
+owns the `sourcing` Postgres schema in the shared Inroad cluster - never
+another service's schema, and never reads another service's tables directly
+for convenience; go through that service's API or a read-only view it
+publishes.
 
 ## What this service does NOT own
 
 Authentication, user profile/product state, application tracking, outreach
-delivery, billing, candidate/company ranking, recommendation scoring, or
+delivery, billing, Apollo/Hunter (or any vendor) contact enrichment,
+candidate/company ranking (matching Stage B), recommendation scoring, or
 learning/evaluation. Those belong to `inroad-api` or `inroad-intelligence`.
 If a task here starts needing one of these, stop and flag it rather than
 building it in this repo.
@@ -78,25 +88,40 @@ Postgres run -> Redis/arq -> sourcing worker -> run state transition ->
 status API. See README for the API contract and example requests.
 
 - **Status lifecycle:** `pending -> running -> completed` or
-  `pending -> running -> failed`. No other transitions are valid.
-- **Claiming:** `app/db/research_run.py`'s `claim_run` is an atomic
-  `UPDATE ... WHERE status = 'pending'`. This is what makes the worker safe
-  against arq retries and at-least-once redelivery - a second invocation of
-  the same job sees `rowcount == 0`, no-ops, and leaves the run exactly as
-  the first invocation left it. Never add a second way to start a run; this
-  is the only safe entry point.
-- **Idempotency:** backed by a database `UNIQUE` constraint on
-  `request_id`, not a `SELECT` then `INSERT` - two concurrent requests with
-  the same `request_id` race at the database, and `ON CONFLICT DO NOTHING`
-  means exactly one of them gets the row. The same `request_id` reused with
-  a different `domain` is a `409`, not a silently-accepted duplicate -
-  don't change this to "last write wins" without a very good reason.
-- **Dispatch failure:** if the Postgres row is created but the Redis
-  enqueue fails, the service marks the run `failed` immediately
-  (`error_code: "dispatch_failed"`) rather than leaving it `pending`
-  forever with no explanation. This is the chosen tradeoff for this PR, not
-  an outbox/event system - revisit only with a demonstrated need (repeated
-  dispatch failures losing real work, not just this one failure mode).
+  `pending -> running -> failed`. A running run whose lease expired can be
+  claimed again (`running -> running`, next attempt), and a caller may
+  retry a run that failed for a retryable reason (`failed -> pending`,
+  `POST /v1/company-research/{id}/retry`). Nothing else.
+- **Ownership:** a run belongs to `caller_service`, the verified A-03 token
+  subject - never a body field or header. Reads and retries filter on it;
+  another caller's run is a 404. Idempotency is
+  `UNIQUE (caller_service, request_id)` with `ON CONFLICT DO NOTHING`, so
+  two concurrent requests race at the database and exactly one gets the
+  row; the same `request_id` with a different `domain` is a `409`.
+- **Claiming and fencing** (`app/db/research_run.py`, same model as
+  `people_run.py`): `claim_run` is one UPDATE that takes a pending run, or a
+  running one whose lease expired, increments `attempt` (the fencing token)
+  and sets a two-minute lease from the database clock; at most
+  `MAX_ATTEMPTS` (3) claims per run. A heartbeat renews the lease every
+  30 s. Every worker write - completion with its documents/facts/evidence
+  (one transaction), failure, each ATS board's ingestion transaction -
+  checks `(attempt, running, lease unexpired)` in the same transaction, so
+  a worker that lost the run writes nothing. Never add a write path for a
+  worker that skips the claim check.
+- **Recovery** (`recover_research_runs`, every 5 min): re-enqueues running
+  runs whose lease expired (job id `research:{run_id}:{attempt}`, so
+  concurrent sweeps enqueue once), fails runs out of attempts as
+  `abandoned`, and fails runs pending over 30 min as `dispatch_lost`. It
+  never creates a run.
+- **Dispatch:** the run is committed before its job is enqueued. If the
+  enqueue fails the run is failed `dispatch_failed` (retryable); if even
+  that write fails, the sweep fails it `dispatch_lost`. A job whose run was
+  already failed finds nothing to claim. No outbox: every inconsistency
+  ends in a terminal, retryable state.
+- **Targets:** `app/utils/domain.research_target` refuses IP literals,
+  non-public names (localhost, .local, .internal...), credentials, other
+  schemes and non-default ports before a run exists - on top of, never
+  instead of, the fetcher's SSRF checks.
 - **Failure fields:** `error_code`/`error_message` on a failed run are
   public-facing through the status API. Never put a raw exception string,
   stack trace, or anything internal there - log full detail with
@@ -296,16 +321,49 @@ test enforces no network imports).
 - **Signal tables reference only each other.** No foreign key into
   `research_runs` or any other table, and no change to existing tables.
 
+## Structured dossier, freshness reuse and company discovery (2026-10-24)
+
+See `inroad-docs/docs/architecture/sourcing-migration.md` for the full
+contract.
+
+- **Dossier v2** (`GET /v1/company-research/{id}/dossier`,
+  `app/services/research_dossier.py`, pure rules in
+  `app/domain/research_dossier.py`): facts by category, products, leaders,
+  hiring statements and the openings on the domain's linked boards (each with
+  an `availability`, closed postings never returned), per-category coverage
+  and `fresh_until`, generic partial failures, provider usage. Coverage
+  states describe the research, never the company. `/results` stays as it was.
+  The contract fixture in `tests/contract/` is shared with inroad-api; change
+  both copies together.
+- **Freshness reuse:** `max_age_seconds` on `POST /v1/company-research`
+  returns the caller's in-flight or recently completed run for the domain
+  (`reused: true`) under a per-(caller, domain) advisory lock. 0 is a forced
+  refresh. Quotas run before it either way.
+- **Usage accounting:** extraction takes the run's `LLMCallBudget`; the
+  persisted `llm_calls`/tokens are the budget's (every billed request).
+- **Company discovery** (`/v1/company-discovery`, `discover_companies` job,
+  `company_discovery_runs`): open-web search through Olostep from a
+  structured, non-sensitive request; never fetches a hit; resolves domains by
+  hit host, known board, or a name search whose result must match the name.
+  `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
+  Ranking is not done here: that is inroad-api's matching Stage B.
+
 ## Security boundary
 
-No authentication on `/v1/company-research` yet. This service is intended
-to run on the private network, called by other Inroad services - not
-exposed publicly. `inroad-docs`'s `six-month-plan.md` §13.4 describes
-service-to-service JWTs issued by a token broker (`inroad-api`'s A-03 work
-item); that broker does not exist yet anywhere in the platform. Treat
-authentication here as explicitly deferred, not implicitly safe. Don't add
-a bespoke auth scheme to this service - wait for A-03 and wire this
-endpoint to verify its tokens then.
+`/v1/company-research`, `/v1/company-discovery`, `/v1/company-people` and
+`/v1/company-signals` require an A-03 service token: an Ed25519-signed JWT from `inroad-api`
+(`inroad-api/app/core/service_tokens.py`), verified here against public
+keys in `SERVICE_AUTH_TRUSTED_ISSUERS` (`app/core/service_auth_keys.py`),
+then held to `app/core/service_auth.py`'s claims policy: trusted issuer and
+the subjects it may assert, audience `inroad-sourcing`, exp/nbf/iat with
+30 s leeway, at most 15 minutes of lifetime, the route's caller allow-list
+and its scope (`research:collect`, `research:read` - also used by
+`/v1/company-discovery` - `people:collect`, `people:read`, `signals:collect`,
+`signals:read`). No keys configured means every authenticated route answers
+503. Never add a setting, header or ENV value that admits a request without
+a verified token, and never verify against a key a token points at.
+Signal collection stays disabled behind its flags and DESIGN.md section 15's
+gates even though the routes now authenticate.
 
 ## Database rules
 
@@ -358,12 +416,20 @@ Website discovery (PR #3), controlled crawling (PR #4), structured LLM
 extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
 and Ashby (PR #6) exist. Company-signal collection, including first-party
 news ingestion (PR #7), is built and disabled - see
-"Company signals" above for its scope. Still out of scope until a task asks
-for them by name: **other ATS providers**, **following custom-domain or
-embedded boards**, **people/contact discovery**, **contact enrichment**
-(Apollo/Hunter), **browser automation** (Playwright/Selenium), **Olostep or
-any other fetch fallback**, **third-party news sources beyond PR #7's
-approved list**, a **companies table**, and **matching/ranking/outreach**.
+"Company signals" above for its scope. First-party people collection (PR #8,
+`/v1/company-people`, `docs/people/DESIGN.md`) exists and is off by default:
+people a company's own site lists, their roles, and contact channels that
+page publishes for them - deterministic, no LLM, no vendor. Company discovery
+and Olostep gap-filling exist (see above). Still out of scope until a task
+asks for them by name: **other ATS providers**, **following custom-domain or
+embedded boards**, **people discovery beyond the company's own site**
+(search engines, LinkedIn, vendors), **contact enrichment** (Apollo/Hunter
+stays in `inroad-api`, per user; no vendor adapter here, D1 in
+`docs/people/DESIGN.md`), **contact ranking or reachability** (that is
+`inroad-intelligence`'s), **browser automation** (Playwright/Selenium), **any fetch
+fallback beyond the Olostep gap-filling and discovery above**,
+**third-party news sources beyond PR #7's approved list**, a **companies
+table**, and **matching/ranking/outreach**.
 Don't get ahead of the task.
 
 ## Ambiguity
@@ -378,6 +444,13 @@ Run the existing test suite before committing. No test depends on a real
 external network call. `DATABASE_URL` and `REDIS_URL` need to be set (see
 `.env`) because the engine and pool are constructed at import time;
 dependency-reachability checks themselves are monkeypatched per test.
+Database tests run against `SOURCING_TEST_DB_NAME` (default
+`inroad_sourcing_test`); point it and `REDIS_URL` (e.g. a spare Redis DB
+number) at a disposable database when another stack shares the machine.
+`tests/conftest.py` blanks every provider key and turns Olostep and
+discovery off whatever `.env` holds, refuses any non-loopback DNS lookup or
+connection, and pins `LLM_PROVIDER=anthropic` - so a missing mock fails
+instead of calling a provider. Never weaken those fixtures.
 
 ## What's tracked vs local only
 

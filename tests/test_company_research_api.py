@@ -27,6 +27,7 @@ from app.main import app
 from app.services import research_run as research_run_service
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
 from tests.fake_llm_provider import FakeStructuredLLMProvider
+from tests.service_auth_helpers import allow_research_caller
 
 pytestmark = pytest.mark.asyncio
 
@@ -37,6 +38,7 @@ def client(db_session, monkeypatch):
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    allow_research_caller(app.dependency_overrides)
     monkeypatch.setattr(research_run_service, "get_redis_pool", lambda: _FakePool())
     try:
         yield AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
@@ -166,7 +168,9 @@ async def test_completed_run_response_includes_bounded_crawl_summary(
         return CompanyResearchResult(discovery=discovery, crawl=crawl, extraction=extraction)
 
     monkeypatch.setattr(CompanyResearchService, "run", fake_run)
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
     @asynccontextmanager
     async def fake_factory():
@@ -288,7 +292,9 @@ async def test_completed_run_extraction_summary_never_leaks_prompts_or_clean_tex
         return CompanyResearchResult(discovery=discovery, crawl=crawl, extraction=extraction)
 
     monkeypatch.setattr(CompanyResearchService, "run", fake_run)
-    monkeypatch.setattr(research_company_module, "AnthropicProvider", FakeStructuredLLMProvider)
+    monkeypatch.setattr(
+        research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
+    )
 
     @asynccontextmanager
     async def fake_factory():

@@ -13,7 +13,9 @@ _pool: ArqRedis | None = None
 
 async def startup_redis_pool() -> None:
     global _pool
-    _pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+    _pool = await create_pool(
+        RedisSettings.from_dsn(settings.redis_url), default_queue_name=settings.arq_queue_name
+    )
 
 
 async def shutdown_redis_pool() -> None:

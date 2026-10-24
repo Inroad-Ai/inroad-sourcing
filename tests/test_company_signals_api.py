@@ -14,7 +14,11 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.api import company_signals as signals_api
+from app.core.caller_quota import CallerQuota
 from app.core.database import get_db
+from app.core.service_auth import get_service_auth
+from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.db import signal_ingest as ingest_db
 from app.db import signal_lease as lease_db
@@ -35,6 +39,7 @@ from app.domain.signals import (
 from app.main import app
 from app.services import signal_api
 from app.services.gdelt_signals import GdeltRequest, GdeltSignalProvider
+from tests.a03_helpers import Issuer, MemoryRedis, trusted
 from tests.signal_db_helpers import (
     ago,
     batch,
@@ -74,14 +79,36 @@ def enabled(monkeypatch):
     monkeypatch.setattr(settings, "signal_provider_gdelt_enabled", False)
 
 
+API = Issuer("inroad-api", "k-api")
+OTHER = Issuer("inroad-intelligence", "k-intel")
+SCOPES = "signals:collect signals:read"
+
+
+def bearer(issuer: Issuer = API, scope: str = SCOPES) -> dict[str, str]:
+    return {"Authorization": f"Bearer {issuer.token(scope)}"}
+
+
 @pytest.fixture
-async def client(db_session):
+async def client(db_session, monkeypatch):
+    """Authenticated as inroad-api with both signal scopes, quota in memory."""
+
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_service_auth] = lambda: build_binding(
+        trusted(API.entry(), OTHER.entry())
+    )
+    redis = MemoryRedis()
+    app.dependency_overrides[signals_api.get_caller_quota] = lambda: CallerQuota(
+        redis, key_prefix="sourcing:signals:quota"
+    )
+    for name in ("signal_collect_callers", "signal_read_callers"):
+        monkeypatch.setattr(settings, name, ["inroad-api", "inroad-intelligence"])
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=bearer()
+        ) as c:
             yield c
     finally:
         app.dependency_overrides.clear()
@@ -583,3 +610,88 @@ async def test_evidence_per_signal_is_bounded_to_the_newest(client, db_session):
     )
     # (Which two are newest is by created_at - one transaction here, so ties.)
     assert (stored[0].n, len(signal["evidence"])) == (4, 2)
+
+
+# --- access control ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("post", "/v1/company-signals"), ("get", "/v1/company-signals?domain=acme.com")],
+)
+async def test_every_route_needs_a_service_token(client, method, path):
+    kwargs = {"json": {"domain": "acme.com", "request_id": "r"}} if method == "post" else {}
+    response = await getattr(client, method)(path, headers={"Authorization": ""}, **kwargs)
+    assert response.status_code == 401
+
+
+async def test_an_unauthenticated_malformed_body_gets_the_auth_refusal(client):
+    response = await client.post(
+        "/v1/company-signals", content=b"{not json", headers={"Authorization": ""}
+    )
+    assert response.status_code == 401
+
+
+async def test_each_route_needs_its_own_scope(client, enabled, pool):
+    read_only = bearer(scope="signals:read")
+    collect_only = bearer(scope="signals:collect")
+    post = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "r-s"}, headers=read_only
+    )
+    read = await client.get("/v1/company-signals?domain=acme.com", headers=collect_only)
+    assert (post.status_code, post.json()["error"]["code"]) == (403, "insufficient_scope")
+    assert (read.status_code, read.json()["error"]["code"]) == (403, "insufficient_scope")
+
+
+async def test_an_unlisted_service_is_refused(client, enabled, monkeypatch):
+    monkeypatch.setattr(settings, "signal_collect_callers", ["inroad-api"])
+    response = await client.post(
+        "/v1/company-signals",
+        json={"domain": "acme.com", "request_id": "r-u"},
+        headers=bearer(OTHER),
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        403,
+        "caller_not_authorized",
+    )
+
+
+async def test_runs_belong_to_the_caller(client, enabled, pool, db_session):
+    mine = (
+        await client.post("/v1/company-signals", json={"domain": "acme.com", "request_id": "same"})
+    ).json()
+    theirs = (
+        await client.post(
+            "/v1/company-signals",
+            json={"domain": "acme.com", "request_id": "same"},
+            headers=bearer(OTHER),
+        )
+    ).json()
+
+    assert mine["id"] != theirs["id"]  # the same request_id is two runs, one per caller
+    assert mine["request_id"] == theirs["request_id"] == "same"  # stored prefix not echoed
+    other_reads_mine = await client.get(
+        f"/v1/company-signals/runs/{mine['id']}", headers=bearer(OTHER)
+    )
+    assert (other_reads_mine.status_code, other_reads_mine.json()["error"]["code"]) == (
+        404,
+        "signal_run_not_found",
+    )
+    stored = await run_db.get_by_id(db_session, run_id=uuid.UUID(mine["id"]))
+    assert stored.request_id == "inroad-api/same"
+
+
+async def test_the_quota_is_enforced_per_caller(client, enabled, pool, monkeypatch):
+    monkeypatch.setattr(settings, "signal_quota_run_requests_per_hour", 1)
+    first = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "q-1"}
+    )
+    second = await client.post(
+        "/v1/company-signals", json={"domain": "acme.com", "request_id": "q-2"}
+    )
+    other = await client.post(
+        "/v1/company-signals",
+        json={"domain": "acme.com", "request_id": "q-3"},
+        headers=bearer(OTHER),
+    )
+    assert (first.status_code, second.status_code, other.status_code) == (202, 429, 202)

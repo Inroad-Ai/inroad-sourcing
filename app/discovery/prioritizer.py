@@ -6,19 +6,24 @@ from __future__ import annotations
 
 from app.domain.website_discovery import DiscoverySource, PageType
 
+# The order research wants under a small page budget: the homepage, then
+# the company's own account of itself (about/company), its product overview,
+# careers, official team/leadership pages, engineering, and only then
+# editorial content. A priority, not a quota - most sites lack some of these.
 PRIORITY_BY_PAGE_TYPE: dict[PageType, int] = {
     PageType.HOME: 100,
-    PageType.CAREERS: 100,
-    PageType.JOBS: 100,
-    PageType.JOB: 100,
-    PageType.TEAM: 95,
-    PageType.LEADERSHIP: 95,
-    PageType.PEOPLE: 92,
-    PageType.ABOUT: 90,
-    PageType.COMPANY: 90,
-    PageType.ENGINEERING: 85,
-    PageType.PRODUCT: 80,
-    PageType.PRODUCTS: 80,
+    PageType.ABOUT: 96,
+    PageType.COMPANY: 95,
+    PageType.PRODUCTS: 92,
+    PageType.PRODUCT: 90,
+    PageType.CAREERS: 88,
+    PageType.JOBS: 87,
+    PageType.LEADERSHIP: 84,
+    PageType.TEAM: 83,
+    PageType.PEOPLE: 82,
+    PageType.ENGINEERING: 80,
+    # A single posting: ATS ingestion reads boards, not posting pages.
+    PageType.JOB: 78,
     PageType.CUSTOMERS: 70,
     PageType.NEWS: 65,
     PageType.PRESS: 65,

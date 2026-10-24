@@ -210,6 +210,12 @@ class SignalCollectionPolicy:
     # A stored research-run discovery older than this is not reused.
     discovery_reuse_max_age: timedelta = timedelta(days=7)
     discovery_fallback: DiscoveryPolicy = SIGNAL_DISCOVERY_POLICY
+    # The reduced discovery does not honour robots Disallow or pin the site
+    # (DESIGN.md 15.3 gate 7), so the job runs with it off unless
+    # SIGNAL_DISCOVERY_FALLBACK_ENABLED says otherwise. Off: with no registry
+    # and no recent research discovery, only the homepage (and the feeds it
+    # links) is read.
+    discovery_fallback_enabled: bool = True
     fetch: SignalFetchPolicy = field(default_factory=SignalFetchPolicy)
     providers: Mapping[SignalProvider, ProviderLimits] = field(
         default_factory=_default_provider_limits
