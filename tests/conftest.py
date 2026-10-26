@@ -46,6 +46,8 @@ def _llm_provider_is_anthropic(monkeypatch):
     # needs one builds it with a fake client or sets a fake key itself.
     monkeypatch.setattr(pg_settings, "gemini_api_key", "")
     monkeypatch.setattr(pg_settings, "anthropic_api_key", "")
+    monkeypatch.setattr(pg_settings, "groq_api_key", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "modelscope_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "company_discovery_enabled", False)
 
 
