@@ -248,6 +248,44 @@ class SignalCollectionPolicy:
 DEFAULT_SIGNAL_POLICY = SignalCollectionPolicy()
 
 
+@dataclass(frozen=True)
+class HnIntakePolicy:
+    """Limits for one intake run of the Hacker News hiring thread (DESIGN.md
+    section 19). Not a company run, so not part of SignalCollectionPolicy."""
+
+    # The user lookup, a few candidate threads, the thread itself and up to
+    # max_posts_per_run posts, with room for SafeFetcher's retries.
+    max_requests: int = 450
+    deadline_seconds: float = 300.0
+    # whoishiring posts three stories a month (hiring, wants to be hired,
+    # freelancer): six candidates reach back across one month boundary.
+    max_thread_candidates: int = 6
+    # A thread has had 230-320 top-level comments; ids past this wait for
+    # the next poll.
+    max_posts_per_run: int = 350
+    concurrency: int = 4
+    fetch: SignalFetchPolicy = field(
+        default_factory=lambda: SignalFetchPolicy(
+            # The API answers directly; a redirect would be a change worth
+            # failing on, not following. Items are a few KB.
+            max_redirects=0,
+            max_response_bytes=256 * 1024,
+            max_decompressed_bytes=1024 * 1024,
+        )
+    )
+
+    def __post_init__(self) -> None:
+        for name in ("max_requests", "max_thread_candidates", "max_posts_per_run", "concurrency"):
+            _require_positive(name, getattr(self, name))
+        if self.deadline_seconds <= 0:
+            raise ValueError("deadline_seconds must be positive")
+        if self.max_posts_per_run + self.max_thread_candidates + 2 > self.max_requests:
+            raise ValueError("max_requests must cover a full run")
+
+
+DEFAULT_HN_POLICY = HnIntakePolicy()
+
+
 # --- rate gate ---------------------------------------------------------------
 
 

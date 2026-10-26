@@ -1337,9 +1337,10 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slice 1 built - the parser (`app/signals/hn.py`) and an offline
-measurement script (`scripts/measure_hn_parser.py`).** Nothing fetches
-Hacker News yet, nothing is stored, and no flag exists. Paid sources are out
+Status: **slices 1-2 built - the parser (`app/signals/hn.py`, offline
+`scripts/measure_hn_parser.py`) and the reader (`app/services/hn_client.py`,
+live `scripts/probe_hn_intake.py`).** Nothing calls the reader on a
+schedule yet, nothing is stored, and no flag exists. Paid sources are out
 of scope; this is the first of the free third-party sources.
 
 ### Why this source
@@ -1408,6 +1409,30 @@ A plain-hyphen separator was tried and dropped: on this thread it added one
 right company and one wrong one. The parser is not the safety boundary for
 a wrong name - matching is: no company site is named "NYC".
 
+### Reader (`HnClient`)
+
+- `latest_hiring_thread` reads `user/whoishiring` and checks its newest
+  submissions in API order, at most `max_thread_candidates` (6: the user
+  posts three stories a month), stopping at the first live hiring thread.
+- `thread` re-reads a known thread for its current post ids.
+- `posts` reads the ids the caller passes - new ids on a poll, every id on
+  the final pass - at most `max_posts_per_run` (350), `concurrency` (4) at
+  a time, and sorts them into posts, removed (deleted, dead, or `null`) and
+  skipped (malformed, a reply, or an answer for another id). The first
+  failure that would repeat (budget, deadline, 429, 5xx after retries,
+  network) stops new requests; what was read is kept and the rest is
+  `unfetched` with `stopped_by`, so the next poll picks it up.
+- Every request goes through `SafeFetcher`: `allowed_hosts` is the API host
+  only, no redirects, JSON only, 256 KiB per response, and charged to a
+  `FeedBudget` (`HnIntakePolicy`: 450 requests, 300 s). Failures use the
+  signal vocabulary (`SignalFailureCode`).
+
+Live probes (`docs/signals/validation/evidence/hn-intake-probe-*.json`,
+counts only): the September 2026 thread read in 301 requests and 30 s with
+the same counts as the offline measurement; the latest thread (October
+2026) was found in 2 requests and read in 321 requests and 30 s, 235 of
+266 live posts parsed.
+
 ### Schedule (planned)
 
 Measured on the same three threads: 58-72% of posts arrive on day 1,
@@ -1428,7 +1453,7 @@ again renews it.
 | # | Slice | State |
 |---|---|---|
 | 1 | Parser and offline measurement | built |
-| 2 | Fetcher: official API through `SafeFetcher`, exact host, budget, size cap | planned |
+| 2 | Reader: official API through `SafeFetcher`, exact host, budget, size cap | built |
 | 3 | Mentions and identity resolutions (migration), new `claim_source` values | planned |
 | 4 | Matching: link -> homepage -> the site's own name must match the post | planned |
 | 5 | Intake cron, lease and flag (default `false`) | planned |

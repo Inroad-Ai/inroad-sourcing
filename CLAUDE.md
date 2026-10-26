@@ -326,8 +326,11 @@ test enforces no network imports).
 Authorized scope: the monthly "Ask HN: Who is hiring?" thread as a free
 third-party source of hiring claims, built in slices.
 `docs/signals/DESIGN.md` section 19 is the contract. Built so far: the
-pure parser, `app/signals/hn.py`, and the offline
-`scripts/measure_hn_parser.py`. Nothing fetches HN yet.
+pure parser (`app/signals/hn.py`) and the reader
+(`app/services/hn_client.py`, budgeted by `FeedBudget` and
+`HnIntakePolicy`), with `scripts/measure_hn_parser.py` (offline) and
+`scripts/probe_hn_intake.py` (live, by hand). Nothing runs on a schedule
+or stores anything yet.
 
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.

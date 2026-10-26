@@ -28,6 +28,7 @@ from app.domain.signals import MAX_EXCERPT_CHARS
 from app.signals.text import collapse, html_to_text, parse_fragment, truncate
 
 HN_API_HOST = "hacker-news.firebaseio.com"
+HN_API = f"https://{HN_API_HOST}/v0"
 HN_SITE_HOST = "news.ycombinator.com"
 HIRING_THREAD_AUTHOR = "whoishiring"
 # A post is a few KB; the cap only stops a hostile or broken response.
@@ -118,24 +119,31 @@ class HnPost:
     links: tuple[HnLink, ...]  # from the whole post, never fetched
 
 
+def item_url(item_id: int) -> str:
+    return f"{HN_API}/item/{item_id}.json"
+
+
+def user_url(username: str) -> str:
+    return f"{HN_API}/user/{username}.json"
+
+
+def parse_submissions(body: bytes, *, username: str) -> tuple[int, ...]:
+    """The ids a user submitted, newest first as the API lists them."""
+    payload = _json_object(body)
+    if payload is None or payload.get("id") != username:
+        raise HnParseError("not the expected user")
+    return _item_ids(payload.get("submitted", []), "submitted")
+
+
 def parse_item(body: bytes) -> HnItem | None:
     """None when the API answers `null`, which it does for an unknown id."""
-    if len(body) > MAX_ITEM_BYTES:
-        raise HnParseError("item too large")
-    try:
-        payload = json.loads(body)
-    except (ValueError, RecursionError) as exc:
-        raise HnParseError("not JSON") from exc
+    payload = _json_object(body)
     if payload is None:
         return None
-    if not isinstance(payload, dict):
-        raise HnParseError("not an object")
     item_id = _positive_int(payload.get("id"))
     if item_id is None:
         raise HnParseError("no item id")
-    kids = payload.get("kids", [])
-    if not isinstance(kids, list) or any(_positive_int(kid) is None for kid in kids):
-        raise HnParseError("kids is not a list of item ids")
+    kids = _item_ids(payload.get("kids", []), "kids")
     return HnItem(
         id=item_id,
         type=_text_field(payload.get("type")),
@@ -144,7 +152,7 @@ def parse_item(body: bytes) -> HnItem | None:
         title=_text_field(payload.get("title")),
         text=_text_field(payload.get("text")),
         parent=_positive_int(payload.get("parent")),
-        kids=tuple(kids),
+        kids=kids,
         deleted=payload.get("deleted") is True,
         dead=payload.get("dead") is True,
     )
@@ -242,6 +250,25 @@ def _link(href: str) -> HnLink | None:
     if parts.scheme.lower() not in ("http", "https") or not host or host == HN_SITE_HOST:
         return None
     return HnLink(url=canonical, host=host, board=detect_board(canonical))
+
+
+def _json_object(body: bytes) -> dict[str, Any] | None:
+    """The body's JSON object, or None for the API's `null`."""
+    if len(body) > MAX_ITEM_BYTES:
+        raise HnParseError("response too large")
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise HnParseError("not JSON") from exc
+    if payload is not None and not isinstance(payload, dict):
+        raise HnParseError("not an object")
+    return payload
+
+
+def _item_ids(value: Any, name: str) -> tuple[int, ...]:
+    if not isinstance(value, list) or any(_positive_int(item) is None for item in value):
+        raise HnParseError(f"{name} is not a list of item ids")
+    return tuple(value)
 
 
 def _positive_int(value: Any) -> int | None:

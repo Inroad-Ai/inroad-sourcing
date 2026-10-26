@@ -338,3 +338,45 @@ class SignalBudgetReservation:
         refund = self.amount - min(max(used, 0), self.amount)
         if refund:
             self._run._add(self._provider, self._host, -refund)
+
+
+class FeedBudget:
+    """A request ceiling and a deadline for one intake run of a feed source
+    (a run that reads a source, not a company). Satisfies the Budget
+    protocol. Raises SignalBudgetExceededError, which SafeFetcher lets
+    propagate unchanged, like the signal budget above.
+
+    `clock` is injectable (monotonic seconds) so limits and deadlines are
+    tested deterministically."""
+
+    def __init__(
+        self,
+        *,
+        max_requests: int,
+        deadline_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if max_requests <= 0 or deadline_seconds <= 0:
+            raise ValueError("max_requests and deadline_seconds must be positive")
+        self._max_requests = max_requests
+        self._deadline_seconds = deadline_seconds
+        self._clock = clock
+        self._started_at = clock()
+        self.requests_made = 0
+
+    def consume_request(self) -> None:
+        self.check_deadline()
+        if self.requests_made >= self._max_requests:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.BUDGET_EXHAUSTED, BudgetScope.RUN, "max_requests exceeded"
+            )
+        self.requests_made += 1
+
+    def remaining_time(self) -> float:
+        return max(0.0, self._deadline_seconds - (self._clock() - self._started_at))
+
+    def check_deadline(self) -> None:
+        if self.remaining_time() <= 0:
+            raise SignalBudgetExceededError(
+                SignalFailureCode.DEADLINE_EXCEEDED, BudgetScope.RUN, "deadline exceeded"
+            )

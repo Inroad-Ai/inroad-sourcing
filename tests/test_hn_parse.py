@@ -20,8 +20,11 @@ from app.signals.hn import (
     HnParseError,
     PostParseStatus,
     hiring_thread_month,
+    item_url,
     parse_item,
     parse_post,
+    parse_submissions,
+    user_url,
 )
 
 THREAD_ID = 1000
@@ -314,3 +317,34 @@ def test_only_live_top_level_comments_of_the_thread_are_posts(candidate):
 def test_a_post_does_not_carry_its_author():
     result = parsed("Acme | Engineer", by="someone")
     assert "someone" not in repr(result)
+
+
+# --- users and urls -------------------------------------------------------------------
+
+
+def test_submissions_are_the_users_item_ids_in_api_order():
+    raw = body(id=HIRING_THREAD_AUTHOR, submitted=[30, 20, 10], karma=5)
+    assert parse_submissions(raw, username=HIRING_THREAD_AUTHOR) == (30, 20, 10)
+    assert parse_submissions(body(id=HIRING_THREAD_AUTHOR), username=HIRING_THREAD_AUTHOR) == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"null",
+        b"[]",
+        body(id="someone_else", submitted=[1]),
+        body(id=HIRING_THREAD_AUTHOR, submitted="1,2"),
+        body(id=HIRING_THREAD_AUTHOR, submitted=[1, -2]),
+    ],
+)
+def test_a_wrong_or_malformed_user_is_an_error(raw):
+    with pytest.raises(HnParseError):
+        parse_submissions(raw, username=HIRING_THREAD_AUTHOR)
+
+
+def test_api_urls_are_built_from_ids_on_the_api_host():
+    assert item_url(42) == "https://hacker-news.firebaseio.com/v0/item/42.json"
+    assert user_url(HIRING_THREAD_AUTHOR) == (
+        "https://hacker-news.firebaseio.com/v0/user/whoishiring.json"
+    )
