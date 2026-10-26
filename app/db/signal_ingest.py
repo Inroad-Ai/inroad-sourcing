@@ -95,7 +95,7 @@ from app.domain.signal_lifecycle import (
     removal_confirmed,
 )
 from app.domain.signal_outcomes import ProviderOutcome, SignalPersistErrorCode, from_persist_error
-from app.domain.signals import SignalCandidate, SourceItem
+from app.domain.signals import SignalCandidate, SignalProvider, SourceItem
 from app.models.company_signal import CompanySignal
 from app.models.signal_collection_state import SignalCollectionState as State
 from app.models.signal_evidence import SignalEvidence
@@ -221,9 +221,17 @@ async def apply_signal_batch(
     for item in sorted(batch.items, key=lambda observed: observed.source.source_key):
         if item.classification_complete:
             key = item.source.source_key
-            await _apply_claim_absence(db, batch, heads[key], seen[key], lease.run_id, tally)
+            await apply_claim_absence(
+                db,
+                head=heads[key],
+                seen=seen[key],
+                domain=batch.domain,
+                classifier_version=batch.classifier_version,
+                run_id=lease.run_id,
+                tally=tally,
+            )
     for item_id, removed_at in removed:
-        await _apply_removal(db, item_id, removed_at, lease.run_id, tally)
+        await apply_removal(db, item_id, removed_at, run_id=lease.run_id, tally=tally)
 
     tally.sources_registered = await sources_db.upsert_sources(
         db, domain=batch.domain, provider=batch.provider, sources=batch.sources, now=now
@@ -486,27 +494,31 @@ def _signal_values(candidate: SignalCandidate, head: SourceHead) -> dict[str, An
     }
 
 
-async def _apply_claim_absence(
+async def apply_claim_absence(
     db: AsyncSession,
-    batch: SignalBatch,
+    *,
     head: SourceHead,
     seen: set[UUID],
-    run_id: UUID,
+    domain: str | None,
+    classifier_version: str,
+    run_id: UUID | None,
     tally: ApplyTally,
 ) -> None:
-    """Signals this domain has from this item that the classifier - the same
-    version, over the whole revision - did not produce again. A signal whose
-    evidence already includes this very revision is skipped: one revision is
-    never both evidence for a claim and its absence."""
+    """Signals from this item - for `domain`, or for any domain when None -
+    that the same classifier version, over the whole revision `head` is, did
+    not produce again (`seen` holds the ones it did). A signal whose evidence
+    already includes this very revision is skipped: one revision is never
+    both evidence for a claim and its absence."""
     query = select(*lifecycle_db.LIFECYCLE_COLUMNS).where(
-        CompanySignal.domain == batch.domain,
         CompanySignal.source_item_id == head.item_id,
-        CompanySignal.classifier_version == batch.classifier_version,
+        CompanySignal.classifier_version == classifier_version,
         ~exists().where(
             SignalEvidence.signal_id == CompanySignal.id,
             SignalEvidence.revision_id == head.revision_id,
         ),
     )
+    if domain is not None:
+        query = query.where(CompanySignal.domain == domain)
     if seen:
         query = query.where(CompanySignal.id.not_in(seen))
     rows = (await db.execute(query.order_by(CompanySignal.id).with_for_update())).all()
@@ -569,9 +581,34 @@ async def _record_gone(
     return item.id, removed_at
 
 
-async def _apply_removal(
-    db: AsyncSession, item_id: UUID, removed_at: datetime, run_id: UUID, tally: ApplyTally
+async def remove_source(
+    db: AsyncSession, *, provider: SignalProvider, source_key: str, removed_at: datetime
+) -> UUID | None:
+    """Mark a source item removed on its provider's own word (a post the
+    site reports deleted), with no absence threshold. The item's id, or None
+    when it was never stored or is already removed."""
+    removed: UUID | None = await db.scalar(
+        update(Item)
+        .where(
+            Item.provider == provider.value,
+            Item.source_key == source_key,
+            Item.removed_at.is_(None),
+        )
+        .values(removed_at=removed_at)
+        .returning(Item.id)
+    )
+    return removed
+
+
+async def apply_removal(
+    db: AsyncSession,
+    item_id: UUID,
+    removed_at: datetime,
+    *,
+    run_id: UUID | None,
+    tally: ApplyTally,
 ) -> None:
+    """Invalidate every signal from a removed item (source_removed)."""
     rows = (
         await db.execute(
             select(*lifecycle_db.LIFECYCLE_COLUMNS)

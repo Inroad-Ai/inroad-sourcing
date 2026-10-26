@@ -272,7 +272,7 @@ async def test_a_committed_batch_is_visible_to_another_connection(harness):
         (ingest_db, "observe_source"),
         (ingest_db, "observe_claim"),
         (ingest_db, "_record_gone"),
-        (ingest_db, "_apply_claim_absence"),
+        (ingest_db, "apply_claim_absence"),
         (ingest_db, "_update_state"),
         (lifecycle_db, "record_event"),
     ],

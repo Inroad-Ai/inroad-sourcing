@@ -1337,16 +1337,17 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-6 built - the parser (`app/signals/hn.py`, offline
+Status: **slices 1-8 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
 live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
 and identity resolutions (migration `370d96a80107`), the matcher
 (`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`),
 the recorder (`app/services/hn_ingest.py`, migration `5ec3c245aa50`) and
 the intake job (`app/jobs/hn_intake.py`, `app/services/hn_intake.py`,
-migration `0f1927bd7c61`).** The job is off: `HN_INTAKE_ENABLED` defaults
-to `false`, and it has not run end to end against the real thread yet
-(slice 8). Paid sources are out of scope; this is the first
+migration `0f1927bd7c61`), and retiring signals; validated end to end on
+a disposable database.** The job is off: `HN_INTAKE_ENABLED` defaults to
+`false`. Two read-side gaps remain before HN signals are useful to a
+consumer (see "End-to-end validation"). Paid sources are out of scope; this is the first
 of the free third-party sources.
 
 ### Why this source
@@ -1545,8 +1546,7 @@ had the same path; the update was refused either way).
 An `hn_hiring` signal exists only for a domain its post's resolution
 resolved to: the only code that builds one, `hn_claims.hiring_claim`,
 refuses any other decision, and the recorder writes the decision and the
-signal in one transaction. Retiring a signal whose post is deleted, or
-whose later decision no longer resolves, is slice 7.
+signal in one transaction. Retiring is below.
 
 ### Matching a mention to a domain (`item_link_site_name`)
 
@@ -1640,6 +1640,65 @@ for these signals, so none is `current` yet. The window in "Currency
 (planned)" above needs a deliberate rule (the post is the statement, so its
 publication dates it) and lands with the read path.
 
+### Retiring signals
+
+With the lifecycle events company runs use (`signal_ingest.apply_removal`,
+`apply_claim_absence`, now shared), never a delete:
+
+- **A deleted post.** HN marks it `deleted` or `dead` (or answers `null`):
+  the site's own word, so one observation is enough - unlike a web page,
+  which needs spaced 404s. `HnPostRecorder.remove` sets the item's
+  `removed_at` (`signal_ingest.remove_source`) and invalidates its signals
+  as `source_removed`. Polls of new posts never re-read a post, so
+  deletions are found by the final pass.
+- **An edit that no longer makes the claim.** An edit is a new revision,
+  decided anew. When that decision is final - resolved to another domain,
+  rejected, or the revision names no company - the post's claims that the
+  revision does not make are invalidated as `claim_absent_from_revision`.
+  A claim the new revision makes again (same domain) is re-observed, not
+  retired. An `ambiguous` decision proves nothing and retires nothing.
+
+HN claims carry their own rule version (`hn_claims.HIRING_CLAIM_VERSION`,
+`hn-header-v1`) instead of the first-party classifier's, and only a revision
+read under the same version can retire one (section 9's rule), so a change
+to either set of rules never retires the other's signals. A reappearing
+post is handled as before: observing it again clears `removed_at`.
+
+### End-to-end validation (2026-10-26)
+
+The production job code (`scripts/run_hn_intake_once.py`, which runs
+`build_intake().run()` once) against the real API, the real company sites,
+and a disposable database migrated to head
+(`docs/signals/validation/evidence/hn-intake-e2e-2026-10.json`, counts only):
+
+- **Run 1.** No thread tracked, so the latest was looked up and adopted:
+  October 2026, 25 days old, so its first poll was the final pass. 319
+  ids, 264 live posts recorded, 55 deleted; 234 decisions - 131 resolved,
+  68 rejected, 35 ambiguous - and 131 signals. 322 requests to HN, 126 s,
+  outcome `succeeded`, thread closed.
+- **Hand review.** All 131 resolved decisions checked against the post and
+  the site: none is the wrong company. Three rest on leading words and are
+  right but worth knowing: "Radar Labs" is radar.com ("Radar"), "Tenki
+  Cloud by Luxor Tech" is tenki.cloud ("Tenki"), and "Cisco ThousandEyes"
+  is cisco.com ("Cisco") - a subsidiary's post lands on its parent.
+- **Run 2.** The thread is closed, so the run looked for a newer one (2
+  requests), found none, and did nothing.
+- **Read path.** `list_company_signals` returns the stored signal with its
+  provenance (`self_posted_third_party_site`, `excerpt_in_fetched_post`,
+  `unverified`), the post time as `provider_item_time`, the post URL and the
+  header as evidence.
+
+Gaps found, both on the read side and needed before enabling:
+
+1. **Currency.** With no event date, every HN signal is
+   `recency_unconfirmed` and never `current` (blocker `not_within_window`).
+   A deliberate rule is needed: the post is the statement, so its
+   publication dates it, with the shorter window in "Currency (planned)".
+2. **Coverage.** `coverage` lists per-domain collection attempts; HN has
+   none, so a reader cannot tell "HN has nothing for this company" from
+   "HN was not collected". The thread table can answer it (latest closed or
+   polled thread, and when).
+
 ### Slices
 
 | # | Slice | State |
@@ -1650,5 +1709,6 @@ publication dates it) and lands with the read path.
 | 4 | Matching: link -> homepage -> the site's own name must match the post | built |
 | 5 | Recording: posts, mentions, decisions and signals (`HnPostRecorder`) | built |
 | 6 | Intake job: schedule, thread progress, flag (default `false`), new posts only, final pass retries ambiguous decisions | built |
-| 7 | Retiring signals: deleted posts, later decisions that no longer resolve | planned |
-| 8 | Live validation end to end on a disposable database, reviewed by hand | planned |
+| 7 | Retiring signals: deleted posts, edits whose final decision no longer makes the claim | built |
+| 8 | Live validation end to end on a disposable database, reviewed by hand | done |
+| 9 | Read side: an HN currency rule, and HN coverage in `/v1/company-signals` | planned |

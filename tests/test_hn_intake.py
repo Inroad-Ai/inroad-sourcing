@@ -260,3 +260,24 @@ async def test_a_thread_that_disappears_fails_the_poll_and_stays_open(db_session
     row = await world.thread_row()
     assert (row["last_poll_outcome"], row["last_failure_code"]) == ("failed", "not_found")
     assert row["final_pass_at"] is None
+
+
+async def test_the_final_pass_retires_the_signals_of_deleted_posts(db_session):
+    world = World(db_session, age=timedelta(days=13, hours=23), posts=POSTS)
+    await world.run(StubMatcher(RESOLVED, REJECTED))
+    await world.age_thread(timedelta(hours=2))
+    world.delete(1)
+
+    report = await world.run(StubMatcher())
+
+    assert (report.poll, report.outcome) == (PollKind.FINAL, ProviderOutcome.SUCCEEDED)
+    assert (report.removed, report.retired) == (1, 1)
+    active = await db_session.scalar(
+        text(
+            "SELECT count(*) FROM sourcing.company_signals s "
+            "JOIN sourcing.signal_source_items i ON i.id = s.source_item_id "
+            "WHERE i.normalized_url = :url AND s.lifecycle_status = 'active'"
+        ),
+        {"url": f"https://news.ycombinator.com/item?id={world.thread_id + 1}"},
+    )
+    assert active == 0

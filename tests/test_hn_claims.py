@@ -29,6 +29,7 @@ from app.domain.signals import (
 )
 from app.signals.hn import HnPost, parse_item, parse_post
 from app.signals.hn_claims import (
+    HIRING_CLAIM_VERSION,
     HIRING_POST_RULE,
     hiring_claim,
     mention_of,
@@ -138,6 +139,7 @@ def test_a_resolved_post_claims_its_company_is_hiring():
     )
     assert evidence.revision_hash == source.revision_hash
     assert claim.event_date is None
+    assert claim.classifier_version == HIRING_CLAIM_VERSION
 
 
 @pytest.mark.parametrize(

@@ -59,6 +59,7 @@ class IntakeReport:
     decided: int = 0
     resolved: int = 0
     signals: int = 0
+    retired: int = 0
     unfinished: int = 0
     requests_made: int = 0
     decisions: dict[str, int] = field(default_factory=dict)
@@ -146,13 +147,15 @@ class HnIntake:
         batch = await self._client.posts(thread, wanted, budget)
         report.posts_read, report.removed = len(batch.posts), len(batch.removed)
         report.skipped = len(batch.skipped)
-        # Deleted and malformed items are settled for a poll of new posts;
-        # the final pass reads every id again regardless.
-        seen.update(batch.removed, batch.skipped)
+        # Malformed items are settled for a poll of new posts, and deleted
+        # ones once their removal is stored; the final pass reads every id
+        # again regardless.
+        seen.update(batch.skipped)
+        removal_stopped = await self._remove_all(report, batch.removed, seen)
 
         stopped = await self._record_all(report, batch.posts, kind, seen)
         report.unfinished = len(batch.unfetched) + len(batch.posts) - report.recorded
-        report.failure_code = batch.stopped_by or stopped
+        report.failure_code = batch.stopped_by or removal_stopped or stopped
         report.outcome = (
             ProviderOutcome.SUCCEEDED if report.failure_code is None else ProviderOutcome.PARTIAL
         )
@@ -193,6 +196,22 @@ class HnIntake:
         await asyncio.gather(*(record(post) for post in posts))
         return stopped
 
+    async def _remove_all(
+        self, report: IntakeReport, item_ids: tuple[int, ...], seen: set[int]
+    ) -> SignalFailureCode | None:
+        """Posts the site reports deleted: removed, their signals retired.
+        Stops at the first failure, which would repeat for the rest."""
+        for item_id in item_ids:
+            try:
+                report.retired += await self._recorder.remove(item_id)
+            except Exception as exc:  # noqa: BLE001 - the poll goes on; the removal is retried
+                logger.warning(
+                    "signals.hn.remove_failed", extra={"extra_fields": exception_fields(exc)}
+                )
+                return SignalFailureCode.PERSIST_FAILED
+            seen.add(item_id)
+        return None
+
     async def _open_thread(self) -> tuple[ThreadState | None, datetime]:
         async with self._sessions() as db:
             state = await threads_db.open_thread(db)
@@ -218,6 +237,7 @@ def _count(report: IntakeReport, result: PostRecord) -> None:
         report.decisions[result.decision.value] = report.decisions.get(result.decision.value, 0) + 1
         if result.decision is ResolutionStatus.RESOLVED:
             report.resolved += 1
+    report.retired += result.retired
     if result.signal_id is not None:
         report.signals += 1
 
@@ -234,6 +254,7 @@ def _log_fields(report: IntakeReport) -> dict[str, object]:
         "decided": report.decided,
         "resolved": report.resolved,
         "signals": report.signals,
+        "retired": report.retired,
         "unfinished": report.unfinished,
         "requests_made": report.requests_made,
     }

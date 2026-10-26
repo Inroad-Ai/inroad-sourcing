@@ -26,6 +26,10 @@ from app.signals.hn import HN_SITE_HOST, HnPost
 
 # Stored with the evidence: the post's header is what makes it a claim.
 HIRING_POST_RULE = "hn.hiring_thread.post_header"
+# The rules that turn a post into a claim, stored on every HN signal. Only a
+# revision read under the same version can retire a claim (DESIGN.md
+# section 9), so a change here never silently invalidates older signals.
+HIRING_CLAIM_VERSION = "hn-header-v1"
 
 
 def post_url(item_id: int) -> str:
@@ -94,6 +98,7 @@ def hiring_claim(post: HnPost, source: SourceItem, resolution: Resolution) -> Si
         ),
         source=source,
         title=post.header,
+        classifier_version=HIRING_CLAIM_VERSION,
         evidence=(
             EvidenceExcerpt(
                 text=post.header,

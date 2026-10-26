@@ -22,7 +22,7 @@ from app.services.hn_ingest import HnPostRecorder
 from app.services.identity_matcher import MatchStopped
 from app.signals.hn import HnPost, parse_item, parse_post
 from app.signals.hn_claims import post_url
-from tests.hn_helpers import StubMatcher, savepoint_sessions
+from tests.hn_helpers import StubMatcher, decision, savepoint_sessions
 
 pytestmark = pytest.mark.asyncio
 
@@ -229,3 +229,99 @@ async def test_running_out_of_budget_keeps_the_post_for_the_next_pass(db_session
     record = await hn.record(post(item_id), budget())
     assert (record.decided_now, record.decision) == (True, ResolutionStatus.RESOLVED)
     assert (await stored(db_session, item_id))["signals"] == 1
+
+
+# --- retiring -------------------------------------------------------------------------
+
+EDITED = f"{HEADER}<p>We build better robots."
+
+
+async def lifecycle(db: AsyncSession, item_id: int) -> dict[str, tuple[str, str | None]]:
+    """domain -> (lifecycle status, invalidation reason) for the post's signals."""
+    rows = await db.execute(
+        text(
+            "SELECT s.domain, s.lifecycle_status, s.invalidation_reason "
+            "FROM sourcing.company_signals s "
+            "JOIN sourcing.signal_source_items i ON i.id = s.source_item_id "
+            "WHERE i.normalized_url = :url"
+        ),
+        {"url": post_url(item_id)},
+    )
+    return {domain: (status, reason) for domain, status, reason in rows.all()}
+
+
+async def test_a_deleted_post_retires_its_signals(db_session):
+    item_id = new_id()
+    hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED))
+    await hn.record(post(item_id), budget())
+
+    assert await hn.remove(item_id) == 1
+    assert await lifecycle(db_session, item_id) == {"acme.com": ("invalidated", "source_removed")}
+    removed_at = await db_session.scalar(
+        text("SELECT removed_at FROM sourcing.signal_source_items WHERE normalized_url = :url"),
+        {"url": post_url(item_id)},
+    )
+    assert removed_at is not None
+    assert await hn.remove(item_id) == 0  # already removed
+
+
+async def test_removing_a_post_never_stored_changes_nothing(db_session):
+    assert await recorder(db_session, StubMatcher()).remove(new_id()) == 0
+
+
+async def test_an_edit_that_now_matches_another_company_retires_the_old_claim(db_session):
+    item_id = new_id()
+    hn = recorder(
+        db_session,
+        StubMatcher(ResolutionStatus.RESOLVED, decision(ResolutionStatus.RESOLVED, "globex.com")),
+    )
+    await hn.record(post(item_id), budget())
+
+    edited = await hn.record(post(item_id, EDITED), budget())
+
+    assert edited.retired == 1
+    assert await lifecycle(db_session, item_id) == {
+        "acme.com": ("invalidated", "claim_absent_from_revision"),
+        "globex.com": ("active", None),
+    }
+
+
+async def test_an_edit_matched_to_the_same_company_keeps_its_claim(db_session):
+    item_id = new_id()
+    hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED, ResolutionStatus.RESOLVED))
+    await hn.record(post(item_id), budget())
+    edited = await hn.record(post(item_id, EDITED), budget())
+    assert edited.retired == 0
+    assert await lifecycle(db_session, item_id) == {"acme.com": ("active", None)}
+
+
+@pytest.mark.parametrize(
+    ("answer", "retired"),
+    [(ResolutionStatus.REJECTED, 1), (ResolutionStatus.AMBIGUOUS, 0)],
+)
+async def test_an_edit_retires_a_claim_only_on_a_final_decision(db_session, answer, retired):
+    item_id = new_id()
+    hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED, answer))
+    await hn.record(post(item_id), budget())
+
+    edited = await hn.record(post(item_id, EDITED), budget())
+
+    assert edited.retired == retired
+    status = "invalidated" if retired else "active"
+    assert (await lifecycle(db_session, item_id))["acme.com"][0] == status
+
+
+async def test_an_edit_that_names_no_company_retires_the_claim(db_session):
+    item_id = new_id()
+    matcher = StubMatcher(ResolutionStatus.RESOLVED)
+    hn = recorder(db_session, matcher)
+    await hn.record(post(item_id), budget())
+
+    edited = await hn.record(post(item_id, "Lead SWE | Toronto"), budget())
+
+    assert (edited.decision, edited.retired) == (None, 1)
+    assert len(matcher.asked) == 1
+    assert (await lifecycle(db_session, item_id))["acme.com"] == (
+        "invalidated",
+        "claim_absent_from_revision",
+    )

@@ -114,7 +114,7 @@ def answer(status: int, content: bytes = b"null", headers: dict[str, str] | None
 class StubMatcher:
     """Answers with the given decisions in turn and records what it was asked."""
 
-    def __init__(self, *answers: ResolutionStatus | Exception) -> None:
+    def __init__(self, *answers: ResolutionStatus | Resolution | Exception) -> None:
         self.answers = list(answers)
         self.asked: list[Mention] = []
 
@@ -123,7 +123,8 @@ class StubMatcher:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return MatchResult(resolution=decision(answer), reason=answer.value)
+        resolution = answer if isinstance(answer, Resolution) else decision(answer)
+        return MatchResult(resolution=resolution, reason=resolution.status.value)
 
 
 def decision(status: ResolutionStatus, domain: str = "acme.com") -> Resolution:
