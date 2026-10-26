@@ -74,9 +74,12 @@ class SignalRunResult(BaseModel):
 
 
 class Provenance(BaseModel):
-    claim_source: Literal["company_statement", "third_party_report"]
+    claim_source: Literal["company_statement", "third_party_report", "self_posted_third_party_site"]
     evidence_check: Literal[
-        "excerpt_in_fetched_page", "excerpt_in_fetched_feed", "provider_metadata_only"
+        "excerpt_in_fetched_page",
+        "excerpt_in_fetched_feed",
+        "provider_metadata_only",
+        "excerpt_in_fetched_post",
     ]
     independent_verification: Literal["unverified"]
     publisher_relation: str
@@ -156,6 +159,10 @@ class SignalView(BaseModel):
 
 class ProviderCoverage(BaseModel):
     provider: str
+    # `company`: this domain's own collection. `feed`: a source read for every
+    # company at once (Hacker News); its state is the feed's, and no signal
+    # for this domain means none was found in what the feed read.
+    scope: Literal["company", "feed"] = "company"
     last_attempt_at: datetime | None = None
     last_attempt_outcome: str | None = None
     last_failure_code: str | None = None

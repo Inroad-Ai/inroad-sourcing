@@ -4,6 +4,7 @@ from app.models.company_signal import CompanySignal
 from app.models.contact_channel import ContactChannel
 from app.models.domain_job_board import DomainJobBoard
 from app.models.evidence_excerpt import EvidenceExcerpt
+from app.models.hn_hiring_thread import HnHiringThread
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
 from app.models.job_posting import JobPosting
@@ -23,6 +24,8 @@ from app.models.person_role import PersonRole
 from app.models.research_run import ResearchRun
 from app.models.signal_collection_state import SignalCollectionState
 from app.models.signal_evidence import SignalEvidence
+from app.models.signal_identity_resolution import SignalIdentityResolution
+from app.models.signal_mention import SignalMention
 from app.models.signal_provider_attempt import SignalProviderAttempt
 from app.models.signal_run import SignalRun
 from app.models.signal_source import SignalSource
@@ -40,6 +43,7 @@ __all__ = [
     "ContactChannel",
     "DomainJobBoard",
     "EvidenceExcerpt",
+    "HnHiringThread",
     "JobBoard",
     "JobBoardScan",
     "JobPosting",
@@ -59,6 +63,8 @@ __all__ = [
     "ResearchRun",
     "SignalCollectionState",
     "SignalEvidence",
+    "SignalIdentityResolution",
+    "SignalMention",
     "SignalProviderAttempt",
     "SignalRun",
     "SignalSource",

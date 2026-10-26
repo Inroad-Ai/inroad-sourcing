@@ -45,6 +45,8 @@ from tests.signal_helpers import (
     excerpt,
     first_party_identity,
     first_party_item,
+    hn_candidate,
+    hn_post,
     index_record,
     published,
     sha,
@@ -65,6 +67,28 @@ def test_first_party_claim_is_a_company_statement_checked_against_fetched_conten
     assert signal.claim_source is ClaimSource.COMPANY_STATEMENT
     assert signal.evidence_check is EvidenceCheck.EXCERPT_IN_FETCHED_PAGE
     assert signal.independent_verification is IndependentVerification.UNVERIFIED
+
+
+def test_a_hiring_post_is_self_posted_and_checked_against_the_post():
+    signal = hn_candidate()
+    assert signal.claim_source is ClaimSource.SELF_POSTED_THIRD_PARTY_SITE
+    assert signal.evidence_check is EvidenceCheck.EXCERPT_IN_FETCHED_POST
+    assert signal.independent_verification is IndependentVerification.UNVERIFIED
+    assert signal.source.is_fetched
+
+
+def test_a_hiring_post_is_only_ever_a_community_post_quoted_as_body_text():
+    with _raises(SignalInvariant.SOURCE_KIND_NOT_ALLOWED):
+        hn_post(kind=SourceKind.WEB_PAGE)
+    with _raises(SignalInvariant.EVIDENCE_KIND_MISMATCH):
+        hn_candidate(
+            evidence=(excerpt(kind=EvidenceKind.TITLE, revision_hash=hn_post().revision_hash),)
+        )
+
+
+def test_a_hiring_post_is_never_first_party():
+    with _raises(SignalInvariant.PUBLISHER_RELATION_MISMATCH):
+        hn_candidate(identity=first_party_identity())
 
 
 def test_third_party_index_claim_is_a_report_with_metadata_only_evidence():
@@ -480,7 +504,11 @@ def test_site_key(host, key):
 
 def test_publisher_relation_and_claim_source_are_distinct_vocabularies():
     assert {r.value for r in PublisherRelation} == {"first_party", "third_party"}
-    assert {c.value for c in ClaimSource} == {"company_statement", "third_party_report"}
+    assert {c.value for c in ClaimSource} == {
+        "company_statement",
+        "third_party_report",
+        "self_posted_third_party_site",
+    }
 
 
 # --- evidence provenance per source kind ------------------------------------------------

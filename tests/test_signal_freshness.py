@@ -203,3 +203,55 @@ def test_policy_windows_must_be_positive():
 
 def test_every_type_has_a_default_window():
     assert set(FreshnessPolicy().windows) == set(SignalType)
+
+
+# --- a window by how the event is dated ------------------------------------------------
+
+HN_WINDOW_START = date(2026, 9, 5)  # 45 days before NOW
+
+
+def _thread_month(year: int, month: int) -> EventDate:
+    return EventDate(
+        date(year, month, 1),
+        DatePrecision.MONTH,
+        EventDateBasis.THREAD_MONTH,
+        f"Ask HN: Who is hiring? (month {month} {year})",
+    )
+
+
+def test_a_thread_months_hiring_post_is_current_for_45_days_from_the_month():
+    october = _assess(
+        signal_type=SignalType.HIRING_ANNOUNCEMENT, event_date=_thread_month(2026, 10)
+    )
+    assert (october.freshness, october.is_current) == (Freshness.CURRENT, True)
+    assert (october.window, october.window_start) == (timedelta(days=45), HN_WINDOW_START)
+
+    september = _assess(
+        signal_type=SignalType.HIRING_ANNOUNCEMENT, event_date=_thread_month(2026, 9)
+    )
+    assert september.freshness is Freshness.WINDOW_BOUNDARY_UNCERTAIN
+    assert september.is_current is False
+
+
+def test_the_same_month_stated_in_text_keeps_the_types_window():
+    stated = _assess(signal_type=SignalType.HIRING_ANNOUNCEMENT, event_date=_month(2026, 8))
+    assert stated.window == timedelta(days=90)
+    assert stated.is_current is True  # 2026-08-01 is inside 90 days, not inside 45
+
+
+def test_window_for_prefers_the_basis():
+    policy = FreshnessPolicy()
+    hiring = SignalType.HIRING_ANNOUNCEMENT
+    assert policy.window_for(hiring, EventDateBasis.THREAD_MONTH) == timedelta(days=45)
+    assert policy.window_for(hiring, EventDateBasis.EXPLICIT_IN_TEXT) == timedelta(days=90)
+    assert policy.window_for(hiring, None) == timedelta(days=90)
+
+
+def test_basis_windows_must_be_positive():
+    with pytest.raises(ValueError):
+        FreshnessPolicy(basis_windows={EventDateBasis.THREAD_MONTH: timedelta(0)})
+
+
+def test_a_thread_month_is_month_precise():
+    with pytest.raises(ValueError):
+        EventDate(date(2026, 10, 1), DatePrecision.DAY, EventDateBasis.THREAD_MONTH, "x")

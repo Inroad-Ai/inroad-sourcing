@@ -30,6 +30,8 @@ SIGNAL_TABLES = (
     "company_signals",
     "signal_collection_states",
     "signal_evidence",
+    "signal_identity_resolutions",
+    "signal_mentions",
     "signal_provider_attempts",
     "signal_runs",
     "signal_source_absences",
@@ -196,6 +198,8 @@ async def test_existing_tables_reference_nothing_new(test_database_url):
         ("signal_status_events", "r"),
         ("signal_source_revisions", "r"),
         ("signal_source_absences", "r"),
+        ("signal_mentions", "r"),
+        ("signal_identity_resolutions", "r"),
     ],
 )
 async def test_history_foreign_keys_restrict_deletes(test_database_url, table, delete_rule):
@@ -219,6 +223,8 @@ async def test_history_guards_are_installed(test_database_url):
     assert {table for (table,) in triggers} == {
         "company_signals",
         "signal_evidence",
+        "signal_identity_resolutions",
+        "signal_mentions",
         "signal_provider_attempts",
         "signal_source_absences",
         "signal_source_items",
@@ -238,6 +244,8 @@ async def test_history_guards_are_installed(test_database_url):
             "signal_provider_attempts_run_provider_epoch_key",
             ["signal_run_id", "provider", "lease_epoch"],
         ),
+        ("signal_mentions_identity_key", ["revision_id", "kind", "mention_key"]),
+        ("signal_identity_resolutions_mention_time_key", ["mention_id", "decided_at"]),
     ],
 )
 async def test_identity_constraints(test_database_url, constraint, columns):
@@ -258,6 +266,7 @@ def _enum_checks():
     so without this a value added in Python but not in a migration would
     only fail at insert time."""
     from app.domain.signal_batch import SourceFoundVia, SourceRegistryKind
+    from app.domain.signal_identity import MentionKind, ResolutionMethod, ResolutionStatus
     from app.domain.signal_lifecycle import (
         InvalidationReason,
         LifecycleEventKind,
@@ -285,6 +294,12 @@ def _enum_checks():
         ("signal_runs_collection_status_check", values(CollectionStatus)),
         ("signal_runs_error_code_check", values(RunErrorCode)),
         ("signal_collection_states_provider_check", values(SignalProvider)),
+        ("signal_source_items_provider_check", values(SignalProvider)),
+        ("signal_sources_provider_check", values(SignalProvider)),
+        ("signal_source_revisions_kind_check", values(SourceKind)),
+        ("signal_mentions_kind_check", values(MentionKind)),
+        ("signal_identity_resolutions_status_check", values(ResolutionStatus)),
+        ("signal_identity_resolutions_method_check", values(ResolutionMethod)),
         ("signal_collection_states_failure_code_check", values(SignalFailureCode)),
         ("signal_provider_attempts_failure_code_check", values(SignalFailureCode)),
         ("signal_source_items_kind_check", values(SourceKind)),

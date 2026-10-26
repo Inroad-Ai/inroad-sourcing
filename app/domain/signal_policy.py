@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from types import MappingProxyType
 
-from app.domain.signals import SignalFailureCode, SignalProvider
+from app.domain.signals import COMPANY_RUN_PROVIDERS, SignalFailureCode, SignalProvider
 from app.domain.website_discovery import DiscoveryPolicy, PageType
 
 
@@ -226,9 +226,12 @@ class SignalCollectionPolicy:
         _require_positive("max_concurrent_providers", self.max_concurrent_providers)
         if self.overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive")
-        missing = set(SignalProvider) - set(self.providers)
+        missing = COMPANY_RUN_PROVIDERS - set(self.providers)
         if missing:
             raise ValueError(f"no limits for providers: {sorted(p.value for p in missing)}")
+        others = set(self.providers) - COMPANY_RUN_PROVIDERS
+        if others:
+            raise ValueError(f"not collected by a company run: {sorted(p.value for p in others)}")
         for provider, limits in self.providers.items():
             if limits.max_requests > self.max_total_requests:
                 raise ValueError(f"{provider.value} may not exceed the run's request limit")
@@ -246,6 +249,88 @@ class SignalCollectionPolicy:
 
 
 DEFAULT_SIGNAL_POLICY = SignalCollectionPolicy()
+
+
+@dataclass(frozen=True)
+class HnIntakePolicy:
+    """Limits for one intake run of the Hacker News hiring thread (DESIGN.md
+    section 19). Not a company run, so not part of SignalCollectionPolicy."""
+
+    # The user lookup, a few candidate threads, the thread itself and up to
+    # max_posts_per_run posts, with room for SafeFetcher's retries.
+    max_requests: int = 450
+    deadline_seconds: float = 300.0
+    # whoishiring posts three stories a month (hiring, wants to be hired,
+    # freelancer): six candidates reach back across one month boundary.
+    max_thread_candidates: int = 6
+    # A thread has had 230-320 top-level comments; ids past this wait for
+    # the next poll.
+    max_posts_per_run: int = 350
+    concurrency: int = 4
+    # The schedule, from when the thread was posted: most posts arrive in the
+    # first days (58-72% on day 1), the rest trickle in, and the thread takes
+    # no new comments after 14 days.
+    early_period: timedelta = timedelta(days=3)
+    early_interval: timedelta = timedelta(hours=3)
+    late_interval: timedelta = timedelta(days=1)
+    close_after: timedelta = timedelta(days=14)
+    # A poll counts from when the last one started; this much early is still
+    # on time, so a slow run does not push the next one a whole interval.
+    poll_tolerance: timedelta = timedelta(minutes=15)
+    # Matching a first poll's posts: about two requests per post.
+    match_max_requests: int = 1000
+    match_deadline_seconds: float = 480.0
+    record_concurrency: int = 4
+    fetch: SignalFetchPolicy = field(
+        default_factory=lambda: SignalFetchPolicy(
+            # The API answers directly; a redirect would be a change worth
+            # failing on, not following. Items are a few KB.
+            max_redirects=0,
+            max_response_bytes=256 * 1024,
+            max_decompressed_bytes=1024 * 1024,
+        )
+    )
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_requests",
+            "max_thread_candidates",
+            "max_posts_per_run",
+            "concurrency",
+            "match_max_requests",
+            "record_concurrency",
+        ):
+            _require_positive(name, getattr(self, name))
+        if self.deadline_seconds <= 0 or self.match_deadline_seconds <= 0:
+            raise ValueError("deadlines must be positive")
+        if not timedelta(0) < self.early_period < self.close_after:
+            raise ValueError("the early period must end before the thread closes")
+        if not timedelta(0) <= self.poll_tolerance < self.early_interval <= self.late_interval:
+            raise ValueError("intervals must grow and outlast the tolerance")
+        if self.max_posts_per_run + self.max_thread_candidates + 2 > self.max_requests:
+            raise ValueError("max_requests must cover a full run")
+
+
+DEFAULT_HN_POLICY = HnIntakePolicy()
+
+
+@dataclass(frozen=True)
+class IdentityMatchPolicy:
+    """Limits for matching one mention to a company site (DESIGN.md section
+    19). Requests are charged to the caller's budget."""
+
+    # The item's links are tried in order; past the first two they are
+    # mostly docs, repos and socials, never worth a request each.
+    max_candidates: int = 2
+    # robots.txt and the homepage are small; a homepage that is not is
+    # still read only for its name.
+    fetch: SignalFetchPolicy = field(default_factory=SignalFetchPolicy)
+
+    def __post_init__(self) -> None:
+        _require_positive("max_candidates", self.max_candidates)
+
+
+DEFAULT_IDENTITY_MATCH_POLICY = IdentityMatchPolicy()
 
 
 # --- rate gate ---------------------------------------------------------------

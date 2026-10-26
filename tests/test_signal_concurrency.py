@@ -269,10 +269,10 @@ async def test_a_committed_batch_is_visible_to_another_connection(harness):
     ("module", "step"),
     [
         (ingest_db, "_record_attempt"),
-        (ingest_db, "_observe_item"),
-        (ingest_db, "_observe_claim"),
+        (ingest_db, "observe_source"),
+        (ingest_db, "observe_claim"),
         (ingest_db, "_record_gone"),
-        (ingest_db, "_apply_claim_absence"),
+        (ingest_db, "apply_claim_absence"),
         (ingest_db, "_update_state"),
         (lifecycle_db, "record_event"),
     ],
@@ -328,13 +328,13 @@ async def test_a_lock_timeout_fails_cleanly_and_the_retry_applies(harness):
 async def test_a_statement_timeout_fails_cleanly(harness, monkeypatch):
     domain = harness.domain()
     lease = await harness.lease(domain)
-    real = ingest_db._observe_item
+    real = ingest_db.observe_source
 
     async def slow(db, *args, **kwargs):
         await db.execute(text("SELECT pg_sleep(1)"))
         return await real(db, *args, **kwargs)
 
-    monkeypatch.setattr(ingest_db, "_observe_item", slow)
+    monkeypatch.setattr(ingest_db, "observe_source", slow)
     policy = PersistencePolicy(statement_timeout=timedelta(milliseconds=200))
     with pytest.raises(DBAPIError) as failure:
         await harness.apply(lease, funding_batch(domain), persistence=policy)

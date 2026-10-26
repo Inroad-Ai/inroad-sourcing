@@ -319,7 +319,54 @@ test enforces no network imports).
   not add a collection flag that defaults to on, and do not change database
   roles or credentials as part of this PR.
 - **Signal tables reference only each other.** No foreign key into
-  `research_runs` or any other table, and no change to existing tables.
+  `research_runs` or any other table. Non-signal tables are never changed
+  by signal migrations.
+
+## Hacker News hiring posts (in progress)
+
+Authorized scope: the monthly "Ask HN: Who is hiring?" thread as a free
+third-party source of hiring claims, built in slices.
+`docs/signals/DESIGN.md` section 19 is the contract. Built so far: the
+pure parser (`app/signals/hn.py`), the reader
+(`app/services/hn_client.py`, budgeted by `FeedBudget` and
+`HnIntakePolicy`), with `scripts/measure_hn_parser.py` (offline) and
+`scripts/probe_hn_intake.py` (live, by hand), and the `hn_hiring`
+vocabulary plus the `signal_mentions` / `signal_identity_resolutions`
+history tables (`app/db/signal_identity.py`), and the matcher
+(`app/services/identity_matcher.py`, rules in
+`app/signals/identity_match.py`, live `scripts/probe_hn_matching.py`), and
+the recorder (`app/services/hn_ingest.py`, conversions in
+`app/signals/hn_claims.py`), and the intake cron (`app/jobs/hn_intake.py`,
+`app/services/hn_intake.py`, progress in `hn_hiring_threads`).
+`HN_INTAKE_ENABLED` defaults to `false` and the job re-checks it on every
+run. It has been validated end to end, read side included (DESIGN.md
+section 19); turning it on is an operator decision, and production still
+needs section 15's gates (retention, the bot page, the runtime role).
+`thread_month` dating and its 45-day window live in both
+`FreshnessPolicy.basis_windows` and the SQL filter: change them together.
+`scripts/run_hn_intake_once.py` runs one intake by hand against
+DATABASE_URL - point it at a disposable database. The cron's fixed `job_id` is what keeps it to one run
+at a time: never remove it.
+
+- Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
+  product code.
+- Only `whoishiring`'s "Who is hiring?" threads and their live top-level
+  comments. "Who wants to be hired?" is never read, and a poster's
+  username is never kept.
+- A post never becomes a signal without a domain match backed by recorded
+  proof. Don't guess a domain from a company name.
+- A match needs the linked site to name itself as the post does: its own
+  declared name, or only failing that an exact homepage-title segment.
+  Never body text, never a name alone, and robots.txt is read first.
+  Loosening a rule needs a live re-measurement checked by hand.
+- HN signals are built only by `hn_claims.hiring_claim` from a resolved
+  decision, and written through `signal_ingest.observe_source` /
+  `observe_claim` - the same writes company runs use - never a parallel
+  insert path. Never hold a transaction across the matcher's requests.
+- `hn_hiring` is not a company-run provider: never add it to
+  `SignalCollectionPolicy` or the per-company signal run.
+- Mentions and resolutions are history like the other signal tables: insert
+  only, a newer decision supersedes an older one, nothing is rewritten.
 
 ## Structured dossier, freshness reuse and company discovery (2026-10-24)
 
@@ -428,7 +475,8 @@ stays in `inroad-api`, per user; no vendor adapter here, D1 in
 `docs/people/DESIGN.md`), **contact ranking or reachability** (that is
 `inroad-intelligence`'s), **browser automation** (Playwright/Selenium), **any fetch
 fallback beyond the Olostep gap-filling and discovery above**,
-**third-party news sources beyond PR #7's approved list**, a **companies
+**third-party news sources beyond PR #7's approved list and the Hacker
+News hiring threads**, a **companies
 table**, and **matching/ranking/outreach**.
 Don't get ahead of the task.
 

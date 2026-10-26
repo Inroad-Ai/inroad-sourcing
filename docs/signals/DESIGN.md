@@ -5,7 +5,9 @@ provider, the GDELT provider with its Redis rate gate, and the
 orchestration, arq job and API (section 18).** Every signal flag defaults
 to `false`, so the API refuses new runs and the job collects nothing. No
 collection runs anywhere until each provider has been validated against
-real sources and the gates in section 15 are recorded.
+real sources and the gates in section 15 are recorded. Hacker News hiring
+posts, the first free third-party source, are being added in slices
+(section 19).
 
 This document is the contract for PR #7. Where code and this document
 disagree, one of them has a bug - fix whichever is wrong, don't let them
@@ -383,8 +385,9 @@ nothing calls it, and enabling it requires every gate in section 15.
 SEC EDGAR Form D (US-only; needs a deliberate domain -> CIK design, since
 filings carry issuer names and addresses but no website; requires a
 declared User-Agent with a contact address; 10 requests/s), Google News RSS
-(reportedly for non-commercial use), Hacker News (discussion, not events),
-paid vendors.
+(reportedly for non-commercial use), paid vendors. Hacker News was deferred
+here as discussion, not events; its monthly hiring threads are now in
+scope as their own source (section 19).
 
 ## 7. Deduplication
 
@@ -1331,3 +1334,402 @@ no observations, so it records the attempt only.
   purged), lifecycle, and `currency` computed at read time. Invalidated
   signals are excluded unless `include_invalidated=true`; their history is
   kept either way.
+
+## 19. Hacker News hiring posts (in progress)
+
+Status: **slices 1-9 built - the parser (`app/signals/hn.py`, offline
+`scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
+live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
+and identity resolutions (migration `370d96a80107`), the matcher
+(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`),
+the recorder (`app/services/hn_ingest.py`, migration `5ec3c245aa50`) and
+the intake job (`app/jobs/hn_intake.py`, `app/services/hn_intake.py`,
+migration `0f1927bd7c61`), retiring signals, and the read side (dated by
+the thread's month, HN coverage; migration `e813c966de57`); validated end to
+end on a disposable database.** The job is off: `HN_INTAKE_ENABLED`
+defaults to `false`, and production still needs the section 15 gates
+(retention, the bot page, the runtime role). Paid sources are out of scope; this is the first
+of the free third-party sources.
+
+### Why this source
+
+The monthly "Ask HN: Who is hiring?" thread is companies, usually a founder
+or an engineer, stating that they are hiring, in a mostly regular header
+(`Company | Role | Location | ...`). Measured on the July-September 2026
+threads: 227-258 top-level posts each, 84-91% with a `|` header, 86-87%
+with at least one link.
+
+Access is the official API (`hacker-news.firebaseio.com/v0`): no key, and
+its README says "There is currently no rate limit". No usage terms are
+published, so we keep to short excerpts and structured fields (section 8)
+and pace requests ourselves. Algolia's HN search is a third-party copy: it
+can lag, and a post missing from it is not proof of deletion. It is used
+only for offline measurement, never by the product.
+
+Free sources considered and not used: Reddit (its free Data API tier is
+non-commercial), LinkedIn and X (no free legitimate access to posts), Google
+News RSS (reportedly non-commercial). Press-wire feeds and Bluesky wait on a
+terms check. SEC EDGAR Form D is the next source and gets its own section.
+
+### Rules
+
+- **Only the hiring thread.** A thread counts only if `whoishiring` posted
+  it as a story titled exactly `Ask HN: Who is hiring? (<Month> <YYYY>)`.
+  "Who wants to be hired?" is people describing themselves; it is never
+  read.
+- **Only posts.** A post is a live top-level comment of that thread.
+  Replies, deleted and dead items are not posts.
+- **No author.** The poster's username is never kept; the parser's output
+  has no field for it.
+- **A post is the poster's claim.** It is not the company's own statement
+  and not a press report, so it will carry its own `claim_source`
+  (`self_posted_third_party_site`, a later slice). Nothing is "verified".
+- **No signal without a match.** A post names a company; it never proves
+  which domain that company owns. The parser does not guess. A signal is
+  created only once a mention is matched to a domain with recorded proof
+  (a later slice); a post that cannot be matched stays unmatched.
+- **Links are data.** The parser never fetches a link. Each link is kept
+  normalized, with its host, and with the ATS board it points at when
+  `app/ats/detector.py` recognizes one. Links back to HN are dropped.
+- **Malformed is not empty.** A body that is not a JSON object with an id
+  is `HnParseError`; the API's `null` means an unknown id.
+
+### Parser output (`HnPost`)
+
+`item_id`, `thread_id`, `posted_at` (the item's time), `status`
+(`parsed` | `no_header` | `no_company`), `header` (the first line as plain
+text, at most 300 characters - the future evidence excerpt), `company_name`
+(the first header field without URLs or trailing parenthetical notes such
+as "(YC W24)"), `header_fields` (the other fields as written), `links`.
+Role, location and remote are not classified: no consumer needs them yet,
+and the raw fields keep that possible later. When a header has no `|`, an
+em or en dash with spaces around it separates fields instead; a plain
+hyphen never does. A first field that reads as a role, a work mode, a
+location list (a comma) or a sentence about hiring is `no_company`, not a
+name.
+
+Measured on the September 2026 thread through the official API
+(`docs/signals/validation/evidence/hn-parser-2026-09.json`, counts only):
+248 live posts, 227 `parsed` (91.5%), 8 `no_company`, 13 `no_header`;
+86.7% of posts carry a link and 16.5% a recognized ATS board. Reviewing all
+227 names by hand found one wrong ("NYC", a location in the company slot).
+A plain-hyphen separator was tried and dropped: on this thread it added one
+right company and one wrong one. The parser is not the safety boundary for
+a wrong name - matching is: no company site is named "NYC".
+
+### Reader (`HnClient`)
+
+- `latest_hiring_thread` reads `user/whoishiring` and checks its newest
+  submissions in API order, at most `max_thread_candidates` (6: the user
+  posts three stories a month), stopping at the first live hiring thread.
+- `thread` re-reads a known thread for its current post ids.
+- `posts` reads the ids the caller passes - new ids on a poll, every id on
+  the final pass - at most `max_posts_per_run` (350), `concurrency` (4) at
+  a time, and sorts them into posts, removed (deleted, dead, or `null`) and
+  skipped (malformed, a reply, or an answer for another id). The first
+  failure that would repeat (budget, deadline, 429, 5xx after retries,
+  network) stops new requests; what was read is kept and the rest is
+  `unfetched` with `stopped_by`, so the next poll picks it up.
+- Every request goes through `SafeFetcher`: `allowed_hosts` is the API host
+  only, no redirects, JSON only, 256 KiB per response, and charged to a
+  `FeedBudget` (`HnIntakePolicy`: 450 requests, 300 s). Failures use the
+  signal vocabulary (`SignalFailureCode`).
+
+Live probes (`docs/signals/validation/evidence/hn-intake-probe-*.json`,
+counts only): the September 2026 thread read in 301 requests and 30 s with
+the same counts as the offline measurement; the latest thread (October
+2026) was found in 2 requests and read in 321 requests and 30 s, 235 of
+266 live posts parsed.
+
+### Schedule
+
+Measured on the same three threads: 58-72% of posts arrive on day 1,
+75-89% by day 3, 89-94% by day 7 and all of them by day 14, after which the
+thread takes no new comments. So: every 3 hours on days 0-2, daily on days
+3-14, one final pass on day 14 that also re-checks every post for deletion,
+then stop. Later polls fetch only ids not seen before. About 500-700
+requests a month to HN, plus about two per new post to company sites.
+
+As built (`app/domain/hn_schedule.py`, limits in `HnIntakePolicy`):
+`next_poll` answers from the thread's stored `posted_at` and the database
+clock. A thread never polled is polled at once; after that a poll is due
+3 hours (days 0-2) or a day (days 3-14) after the last one *started*, less
+15 minutes, so a slow run does not push the next one a whole interval. From
+day 14 the answer is the final pass until it succeeds; a closed thread is
+never polled again.
+
+### Intake job (`intake_hn_hiring`)
+
+An arq cron at minute 17 of every third hour (00:17, 03:17, ... UTC; the
+thread appears about 15:00 UTC on the first weekday of the month). It does
+nothing unless `HN_INTAKE_ENABLED` is true, checked on every run. One run
+at a time: the cron has a fixed job id, so arq will not enqueue it while one
+is queued or running, and its timeout (15 minutes) is far below the
+interval. Every write is safe to repeat, so a run started by hand alongside
+it only repeats work.
+
+One run (`HnIntake.run`):
+
+1. The open thread is the newest row of `hn_hiring_threads` with no
+   `final_pass_at`. With none, the latest "Who is hiring?" thread is looked
+   up (2 requests) and adopted when new; one already closed is left alone.
+2. `next_poll` decides; nothing due means the run ends there, with no
+   request at all.
+3. `start_poll` records the poll's kind and start before any work.
+4. The thread is re-read for its post ids. A poll of new posts reads the
+   ids not in `seen_item_ids`; the final pass reads every id and retries
+   ambiguous decisions. Posts are recorded four at a time
+   (`HnPostRecorder`), matching under its own budget (1000 requests, 480 s).
+5. `finish_poll` stores the outcome and adds to `seen_item_ids` only the ids
+   fully handled: posts recorded, plus deleted and malformed items. A post
+   that failed or was not reached is read again next time. The final pass
+   closes the thread only if it succeeded.
+
+The first failure that would repeat - budget, deadline, rate limit, 5xx,
+network, the database - stops new work and makes the poll `partial` with
+that code. A missing thread, or a failed lookup, is `failed`. Nothing is
+lost, only deferred. `hn_hiring_threads` is progress, not history: it is
+updated in place, with CHECKs on the poll kind, outcome and failure code.
+
+Tested against Postgres with the fake API and a scripted matcher
+(`tests/test_hn_intake.py`): adoption, a run before the next poll is due
+making no request, a later poll reading only the new post, the final pass
+re-reading everything, retrying only the ambiguous decision and closing
+the thread, budget exhaustion leaving the rest for the next run, a final
+pass that does not finish leaving the thread open, and failures.
+
+### Currency
+
+A hiring post is dated by the month its thread names - event date
+basis `thread_month` (migration `e813c966de57`): month precision, the
+month's first day, and the thread's title ("Ask HN: Who is hiring?
+(October 2026)") as the evidence. The post never states a date itself, but
+it answers a thread that does; a post cannot predate its thread's month
+(a contract check). `FreshnessPolicy.basis_windows` gives `thread_month`
+its own 45-day window in place of the 90-day `hiring_announcement` one, so
+an October post is current until about November 15, when the next thread
+closes; a company that posts again is current again. The SQL filter
+(`signal_reads._is_current`, from `CurrencyBounds.basis_window_starts`)
+applies the same window, and the parity test now compares the query's own
+result as well, since the service re-checks every row in Python and would
+otherwise hide a filter that lets too much through.
+
+### Vocabulary and identity tables (`370d96a80107`)
+
+New values, each in its Python enum and its database CHECK (the migration
+test compares the two):
+
+| Enum | Value | Meaning |
+|---|---|---|
+| `SignalProvider` | `hn_hiring` | HN hiring posts. Not a company-run provider: `COMPANY_RUN_PROVIDERS` (first-party, GDELT) is what `SignalCollectionPolicy` holds limits for, and limits for any other provider are refused |
+| `SourceKind` | `community_post` | A post on a site the company does not own, read whole from that site's API; counts as fetched. Its evidence is `body_text` only |
+| `ClaimSource` | `self_posted_third_party_site` | Someone presenting themselves as the company posted it there. Third-party providers map to their claim source in `THIRD_PARTY_CLAIM_SOURCES` |
+| `EvidenceCheck` | `excerpt_in_fetched_post` | The excerpt was found in the post we read |
+
+An HN signal is `publisher_relation = third_party` and `participant_basis =
+named_subject` with the post's company name as `matched_alias`; the
+existing provenance CHECKs hold unchanged.
+
+Two history tables (`app/domain/signal_identity.py`,
+`app/db/signal_identity.py`):
+
+- `signal_mentions`: what one revision names - `kind` (`company`),
+  `mention_key` (sha256 of kind and the name lowercased with spacing
+  collapsed, 32 hex), `name` (at most 200), `links` (at most 10, each
+  `url`, `host` and an optional ATS `board_provider`/`board_token`). Unique
+  per `(revision_id, kind, mention_key)`; a composite FK pins the revision
+  to the mention's own source item. A replay returns the existing row.
+- `signal_identity_resolutions`: one decision per row - `status`
+  (`resolved` | `ambiguous` | `rejected`), `method`
+  (`item_link_site_name`), the candidate `domain`, `proof` (at most 6
+  steps of `item_link` | `site_url` | `site_name`), `resolver_version`,
+  `decided_at`. `resolved` needs a domain and at least one proof step (a
+  CHECK as well as the domain type). The newest decision per mention is
+  current; one per `(mention_id, decided_at)`, so a replay adds nothing and
+  the first write stands.
+
+Both refuse UPDATE, DELETE and TRUNCATE through the existing guards. Their
+FKs are RESTRICT and stay inside the signal tables. The same migration fixes
+`signal_history_guard()` for tables with no allowed changes: it looped over
+a NULL `TG_ARGV` and raised 22004 instead of 55000 (`signal_source_absences`
+had the same path; the update was refused either way).
+
+An `hn_hiring` signal exists only for a domain its post's resolution
+resolved to: the only code that builds one, `hn_claims.hiring_claim`,
+refuses any other decision, and the recorder writes the decision and the
+signal in one transaction. Retiring is below.
+
+### Matching a mention to a domain (`item_link_site_name`)
+
+Pure rules in `app/signals/identity_match.py`; fetching in
+`SiteNameMatcher` (`app/services/identity_matcher.py`, resolver version
+`site-name-v1`).
+
+1. **Candidates.** The mention's links in post order, as registrable
+   domains (`careers.acme.co.uk` is `acme.co.uk`), distinct, at most
+   `IdentityMatchPolicy.max_candidates` (2). ATS board links, non-public
+   hosts (`research_target`) and `PLATFORM_DOMAINS` (profiles, repos, forms,
+   job systems, link shorteners) are skipped: their homepage is never one
+   company's. The filter only saves requests; the name check below is what
+   keeps a wrong site out.
+2. **robots.txt first**, RFC 9309: 4xx is no rules; 5xx, 429 or no answer
+   means the site cannot be read now. The homepage must be allowed.
+3. **The homepage**, `https://<domain>/`, pinned to the domain and its
+   `www.` variant; every redirect hop is checked against robots.txt, and a
+   redirect to any other host is refused, not followed.
+4. **The name.** The site's own names (`og:site_name`, JSON-LD
+   Organization) are compared with the mention, ignoring case, spacing,
+   punctuation, legal suffixes ("Inc.", "GmbH") and a domain-like name's TLD
+   ("Modash.io" is "Modash"). A name that shares the other's leading words
+   also matches when that part is at least 4 characters and the domain's
+   label contains its first word ("Odin" on `useodin.com` is "ODIN Labs,
+   Inc."). Only when the site declares no name is the homepage title used,
+   and then only a title segment equal to the mention counts (`site_title`
+   proof, weaker than `site_name`); a title that does not match decides
+   nothing. Body text is never read.
+
+| Outcome | Status | Proof |
+|---|---|---|
+| A site name or title segment matches | `resolved` | item link, site URL, `site_name` or `site_title` |
+| The site names someone else | `rejected` | item link, site URL, the site's first name |
+| No usable link | `rejected` (no domain) | none |
+| robots.txt refuses or is unavailable, the site cannot be reached, it names itself nowhere, or it fails unexpectedly | `ambiguous` | what was read |
+
+Candidates are tried in order and the first `resolved` wins; otherwise an
+`ambiguous` one is preferred over a `rejected` one, since it can still
+change. Running out of budget or time raises `MatchStopped` and decides
+nothing.
+
+Measured live on the September 2026 thread
+(`docs/signals/validation/evidence/hn-matching-2026-09.json`, counts only;
+469 requests to company sites, 86 s): of 227 posts naming a company, 135
+`resolved` (92 by site name, 43 by title), 69 `rejected` (62 without a
+usable link, 7 naming someone else) and 23 `ambiguous` (10 without a
+name, 7 unreachable, 6 refused by robots.txt). Every one of the 135 was
+checked by hand against the post and the site: none was wrong. The first
+pass, site names only and exact, resolved 83; the 52 added by leading-word
+and title matching were each checked the same way.
+
+### Recording a post (`HnPostRecorder`)
+
+`app/signals/hn_claims.py` turns a parsed post into the signal model, pure:
+
+- **Source item.** `hn_hiring` / `community_post`, URL
+  `https://news.ycombinator.com/item?id=<id>` (also the normalized URL, so
+  the source key is stable), titled by the header, revision hash = sha256
+  of the post's text (an edit is a new revision), `published_at` = the
+  item's `time` with source `provider_item_time` (migration
+  `5ec3c245aa50`: the site's own API says when it was posted). A post whose
+  first line has no text is not stored.
+- **Mention.** The header's company and the post's links (ATS boards
+  marked).
+- **Claim**, for a resolved decision only: `hiring_announcement` about the
+  resolved domain, `third_party` / `named_subject` with the post's company
+  as `matched_alias`, `company_site` = the domain, evidence = the header as
+  `body_text` (rule `hn.hiring_thread.post_header`), no event date.
+
+`HnPostRecorder.record(post, budget, retry_ambiguous=False)`:
+
+1. One transaction (with the PR #6 lock and statement timeouts): the
+   database clock, the source item and revision (`observe_source`, shared
+   with company runs, with no provider attempt), the mention, and the
+   mention's current decision. Committed.
+2. No transaction: if there is no decision yet - or the caller asks and
+   the current one is `ambiguous` - the matcher decides. `MatchStopped`
+   propagates and leaves the post stored and undecided.
+3. One transaction: a new decision is stored, and for a resolved one the
+   claim (`observe_claim`, shared with company runs, with no attempt and no
+   run). Committed.
+
+Reading a post again re-observes its revision and its signal (windows
+widen, nothing is duplicated) without asking the matcher. Tested against
+Postgres with a stand-in matcher (`tests/test_hn_ingest.py`); the matcher
+itself was measured live in slice 4.
+
+Currency: with no event date, the read side computes `recency_unconfirmed`
+for these signals, so none is `current` yet. The window in "Currency
+(planned)" above needs a deliberate rule (the post is the statement, so its
+publication dates it) and lands with the read path.
+
+### Retiring signals
+
+With the lifecycle events company runs use (`signal_ingest.apply_removal`,
+`apply_claim_absence`, now shared), never a delete:
+
+- **A deleted post.** HN marks it `deleted` or `dead` (or answers `null`):
+  the site's own word, so one observation is enough - unlike a web page,
+  which needs spaced 404s. `HnPostRecorder.remove` sets the item's
+  `removed_at` (`signal_ingest.remove_source`) and invalidates its signals
+  as `source_removed`. Polls of new posts never re-read a post, so
+  deletions are found by the final pass.
+- **An edit that no longer makes the claim.** An edit is a new revision,
+  decided anew. When that decision is final - resolved to another domain,
+  rejected, or the revision names no company - the post's claims that the
+  revision does not make are invalidated as `claim_absent_from_revision`.
+  A claim the new revision makes again (same domain) is re-observed, not
+  retired. An `ambiguous` decision proves nothing and retires nothing.
+
+HN claims carry their own rule version (`hn_claims.HIRING_CLAIM_VERSION`,
+`hn-header-v1`) instead of the first-party classifier's, and only a revision
+read under the same version can retire one (section 9's rule), so a change
+to either set of rules never retires the other's signals. A reappearing
+post is handled as before: observing it again clears `removed_at`.
+
+### End-to-end validation (2026-10-26)
+
+The production job code (`scripts/run_hn_intake_once.py`, which runs
+`build_intake().run()` once) against the real API, the real company sites,
+and a disposable database migrated to head
+(`docs/signals/validation/evidence/hn-intake-e2e-2026-10.json`, counts only):
+
+- **Run 1.** No thread tracked, so the latest was looked up and adopted:
+  October 2026, 25 days old, so its first poll was the final pass. 319
+  ids, 264 live posts recorded, 55 deleted; 234 decisions - 131 resolved,
+  68 rejected, 35 ambiguous - and 131 signals. 322 requests to HN, 126 s,
+  outcome `succeeded`, thread closed.
+- **Hand review.** All 131 resolved decisions checked against the post and
+  the site: none is the wrong company. Three rest on leading words and are
+  right but worth knowing: "Radar Labs" is radar.com ("Radar"), "Tenki
+  Cloud by Luxor Tech" is tenki.cloud ("Tenki"), and "Cisco ThousandEyes"
+  is cisco.com ("Cisco") - a subsidiary's post lands on its parent.
+- **Run 2.** The thread is closed, so the run looked for a newer one (2
+  requests), found none, and did nothing.
+- **Read path.** `list_company_signals` returns the stored signal with its
+  provenance (`self_posted_third_party_site`, `excerpt_in_fetched_post`,
+  `unverified`), the post time as `provider_item_time`, the post URL and the
+  header as evidence.
+
+Two read-side gaps found here - every HN signal `recency_unconfirmed`, and
+no HN entry in `coverage` - were closed by slice 9 ("Currency", "Coverage")
+and checked live on the same database
+(`docs/signals/validation/evidence/hn-read-side-2026-10.json`): with the
+thread re-read under `hn-header-v2`, 132 signals carry `thread_month`, the
+posthog.com signal is `current` (45-day window) and comes back with
+`current_only`, the 35 ambiguous decisions were retried (2 more resolved,
+both checked by hand), and a post deleted on HN since the first run
+retired its signal as `source_removed`.
+
+### Coverage
+
+`GET /v1/company-signals` lists, after the domain's own collections, the
+feeds read for every company, with `scope: "feed"` (company collections are
+`scope: "company"`, the default). For `hn_hiring`
+(`hn_threads.feed_coverage`): the latest poll's start, outcome and failure
+code, the latest poll that read anything (`last_usable_at`), and the latest
+closed thread (`last_complete_at`). No entry until a poll has started. A
+feed entry and no `hn_hiring` signal for the domain means none was found
+in what the feed read.
+
+### Slices
+
+| # | Slice | State |
+|---|---|---|
+| 1 | Parser and offline measurement | built |
+| 2 | Reader: official API through `SafeFetcher`, exact host, budget, size cap | built |
+| 3 | Mentions and identity resolutions (migration), new `claim_source` values | built |
+| 4 | Matching: link -> homepage -> the site's own name must match the post | built |
+| 5 | Recording: posts, mentions, decisions and signals (`HnPostRecorder`) | built |
+| 6 | Intake job: schedule, thread progress, flag (default `false`), new posts only, final pass retries ambiguous decisions | built |
+| 7 | Retiring signals: deleted posts, edits whose final decision no longer makes the claim | built |
+| 8 | Live validation end to end on a disposable database, reviewed by hand | done |
+| 9 | Read side: dated by the thread's month (45-day window), HN coverage in `/v1/company-signals` | built |

@@ -117,7 +117,7 @@ class CompanyAliases:
         usable: list[str] = []
         refused: list[str] = []
         for name in raw:
-            alias = _clean(name)
+            alias = clean_name(name)
             if not alias:
                 continue
             target = usable if _usable(alias) else refused
@@ -134,7 +134,7 @@ class CompanyAliases:
         usable: list[str] = []
         refused: list[str] = []
         for name in names:
-            alias = _clean(name)
+            alias = clean_name(name)
             if alias and alias.lower() not in {a.lower() for a in usable + refused}:
                 (usable if _usable(alias) else refused).append(alias)
         return cls(usable=tuple(sorted(usable, key=len, reverse=True)), refused=tuple(refused))
@@ -148,7 +148,9 @@ def _domain_label(site: str) -> str:
     return registrable.split(".")[0] if "." in registrable else registrable
 
 
-def _clean(name: str) -> str:
+def clean_name(name: str) -> str:
+    """The name with spacing collapsed and trailing legal or section suffixes
+    ("Inc.", "GmbH", "Blog") removed, as written otherwise."""
     value = " ".join(name.split())
     previous = None
     while previous != value:

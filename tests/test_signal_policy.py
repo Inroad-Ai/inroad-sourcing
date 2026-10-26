@@ -20,7 +20,12 @@ from app.domain.signal_policy import (
     cooldown_until,
     decide_rate_gate,
 )
-from app.domain.signals import EXPERIMENTAL_PROVIDERS, SignalFailureCode, SignalProvider
+from app.domain.signals import (
+    COMPANY_RUN_PROVIDERS,
+    EXPERIMENTAL_PROVIDERS,
+    SignalFailureCode,
+    SignalProvider,
+)
 from app.domain.website_discovery import DEFAULT_POLICY as DEFAULT_DISCOVERY_POLICY
 from app.net.fetcher import SafeFetcher
 from tests.mock_transport import StreamingMockTransport, streaming_response
@@ -35,9 +40,9 @@ GATE = RateGatePolicy(
 # --- defaults ---------------------------------------------------------------------
 
 
-def test_every_provider_has_limits_within_the_run():
+def test_every_company_run_provider_has_limits_within_the_run():
     policy = DEFAULT_SIGNAL_POLICY
-    assert set(policy.providers) == set(SignalProvider)
+    assert set(policy.providers) == COMPANY_RUN_PROVIDERS
     for limits in policy.providers.values():
         assert limits.max_requests <= policy.max_total_requests
         assert limits.deadline_seconds <= policy.overall_timeout_seconds
@@ -108,6 +113,13 @@ async def test_fetch_policy_is_usable_by_safe_fetcher():
 def test_run_must_define_limits_for_every_provider():
     with pytest.raises(ValueError):
         SignalCollectionPolicy(providers={SignalProvider.FIRST_PARTY: FIRST_PARTY_LIMITS})
+
+
+def test_a_feed_provider_has_no_place_in_a_company_run():
+    assert SignalProvider.HN_HIRING not in COMPANY_RUN_PROVIDERS
+    providers = {**DEFAULT_SIGNAL_POLICY.providers, SignalProvider.HN_HIRING: FIRST_PARTY_LIMITS}
+    with pytest.raises(ValueError, match="not collected by a company run"):
+        SignalCollectionPolicy(providers=providers)
 
 
 def test_provider_cannot_exceed_the_run_request_limit():

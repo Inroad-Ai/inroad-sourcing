@@ -20,14 +20,18 @@ def collapse(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
-def html_to_text(fragment: str) -> str:
-    """Text of an HTML fragment (feed summary, description). Never executes
-    or follows anything - BeautifulSoup only parses."""
-    if "<" not in fragment and "&" not in fragment:
-        return collapse(fragment)
+def parse_fragment(fragment: str) -> BeautifulSoup:
+    """Never executes or follows anything - BeautifulSoup only parses."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MarkupResemblesLocatorWarning)
-        soup = BeautifulSoup(fragment, "html.parser")
+        return BeautifulSoup(fragment, "html.parser")
+
+
+def html_to_text(fragment: str) -> str:
+    """Text of an HTML fragment (feed summary, description)."""
+    if "<" not in fragment and "&" not in fragment:
+        return collapse(fragment)
+    soup = parse_fragment(fragment)
     for tag in soup(["script", "style"]):
         tag.decompose()
     return collapse(soup.get_text(" "))

@@ -20,12 +20,17 @@ from app.core.database import get_db
 from app.core.service_auth import get_service_auth
 from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
+from app.db import hn_threads as hn_threads_db
 from app.db import signal_ingest as ingest_db
 from app.db import signal_lease as lease_db
 from app.db import signal_lifecycle as lifecycle_db
+from app.db import signal_reads as reads_db
 from app.db import signal_run as run_db
-from app.domain.budget import SignalBudget
-from app.domain.signal_outcomes import CollectionStatus, CollectionVerdict
+from app.domain.budget import FeedBudget, SignalBudget
+from app.domain.hn_schedule import PollKind
+from app.domain.signal_freshness import currency_bounds
+from app.domain.signal_identity import ResolutionStatus
+from app.domain.signal_outcomes import CollectionStatus, CollectionVerdict, ProviderOutcome
 from app.domain.signal_policy import DEFAULT_SIGNAL_POLICY
 from app.domain.signals import (
     DatePrecision,
@@ -39,7 +44,10 @@ from app.domain.signals import (
 from app.main import app
 from app.services import signal_api
 from app.services.gdelt_signals import GdeltRequest, GdeltSignalProvider
+from app.services.hn_ingest import HnPostRecorder
+from app.signals.hn import parse_item, parse_post
 from tests.a03_helpers import Issuer, MemoryRedis, trusted
+from tests.hn_helpers import StubMatcher, decision, hn_thread, savepoint_sessions
 from tests.signal_db_helpers import (
     ago,
     batch,
@@ -459,6 +467,43 @@ async def test_current_only_pages_are_full_and_skip_nothing(client, db_session):
     assert all(s["currency"]["is_current"] for page in pages for s in page)
 
 
+_MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+
+
+def _months_back(count: int) -> date:
+    today = datetime.now(UTC).date()
+    index = today.year * 12 + today.month - 1 - count
+    return date(index // 12, index % 12 + 1, 1)
+
+
+async def _seed_hn(db_session, domain: str, month: date) -> None:
+    """A Hacker News hiring post for `domain` from `month`'s thread, written
+    by the recorder - so it is dated by its thread's month."""
+    thread_id = uuid.uuid4().int % 10**8 + 10**8
+    name = _MONTH_NAMES[month.month - 1]
+    thread = hn_thread(thread_id, f"Ask HN: Who is hiring? ({name} {month.year})")
+    posted = datetime(month.year, month.month, 2, 12, tzinfo=UTC)
+    payload = {
+        "id": thread_id + 1,
+        "type": "comment",
+        "parent": thread_id,
+        "time": int(posted.timestamp()),
+        "text": "Acme | Engineer | Remote",
+    }
+    item = parse_item(json.dumps(payload).encode())
+    assert item is not None
+    post = parse_post(item, thread_id=thread_id)
+    assert post is not None
+    recorder = HnPostRecorder(
+        matcher=StubMatcher(decision(ResolutionStatus.RESOLVED, domain)),
+        sessions=savepoint_sessions(db_session),
+    )
+    await recorder.record(post, thread, FeedBudget(max_requests=1, deadline_seconds=5.0))
+
+
 async def test_the_current_only_query_matches_the_currency_assessment(client, db_session):
     """Parity between the SQL filter and assess_currency, across every rule:
     window edges per type, precision straddling the edge, future dates,
@@ -495,6 +540,11 @@ async def test_the_current_only_query_matches_the_currency_assessment(client, db
             signal_type=kind,
         )
     await _seed_gdelt(db_session, domain)  # metadata only: never current
+    # Dated by their thread's month, with its own 45-day window: two months
+    # back is inside the hiring type's 90 days but not inside 45, so the SQL
+    # must apply the basis's window to agree.
+    for back in (0, 1, 2):
+        await _seed_hn(db_session, domain, _months_back(back))
     everything = (
         await client.get("/v1/company-signals", params={"domain": domain, "limit": 100})
     ).json()["signals"]
@@ -520,10 +570,28 @@ async def test_the_current_only_query_matches_the_currency_assessment(client, db
             },
         )
     ).json()["signals"]
-    assert len(everything) == len(cases) + 1
+    assert len(everything) == len(cases) + 4
     expected = {s["id"] for s in everything if s["currency"]["is_current"]}
     assert {s["id"] for s in filtered} == expected
-    labels = {s["dates"]["event_date"]["evidence"] for s in filtered}
+    # The service re-checks every row in Python, which would hide a SQL
+    # filter that lets too much through; so the query is compared on its own.
+    by_sql = await reads_db.list_signals(
+        db_session,
+        domain=domain,
+        include_invalidated=True,
+        after=None,
+        limit=100,
+        current=currency_bounds(now=datetime.now(UTC)),
+    )
+    assert {str(row.id) for row in by_sql} == expected
+    hn = [s for s in everything if s["provenance"]["provider"] == "hn_hiring"]
+    assert {s["dates"]["event_date"]["basis"] for s in hn} == {"thread_month"}
+    assert {s["currency"]["window_days"] for s in hn} == {45}
+    labels = {
+        s["dates"]["event_date"]["evidence"]
+        for s in filtered
+        if s["provenance"]["provider"] == "first_party"
+    }
     assert labels == {
         "recent",
         "funding-edge",
@@ -695,3 +763,30 @@ async def test_the_quota_is_enforced_per_caller(client, enabled, pool, monkeypat
         headers=bearer(OTHER),
     )
     assert (first.status_code, second.status_code, other.status_code) == (202, 429, 202)
+
+
+async def test_coverage_reports_the_hn_feed_as_a_feed(client, db_session):
+    month = _months_back(0)
+    await hn_threads_db.adopt(
+        db_session, thread_id=10**9 + 7, month=month, posted_at=datetime.now(UTC)
+    )
+    started = datetime.now(UTC)
+    await hn_threads_db.start_poll(
+        db_session, thread_id=10**9 + 7, kind=PollKind.NEW_POSTS, now=started
+    )
+    await hn_threads_db.finish_poll(
+        db_session,
+        thread_id=10**9 + 7,
+        outcome=ProviderOutcome.SUCCEEDED,
+        failure_code=None,
+        seen=[],
+        closed_at=None,
+    )
+
+    body = (await client.get("/v1/company-signals", params={"domain": fresh_domain()})).json()
+
+    (feed,) = body["coverage"]
+    assert (feed["provider"], feed["scope"]) == ("hn_hiring", "feed")
+    assert feed["last_attempt_outcome"] == "succeeded" and feed["last_failure_code"] is None
+    assert feed["last_attempt_at"] is not None and feed["last_usable_at"] is not None
+    assert feed["last_complete_at"] is None  # no thread closed yet
