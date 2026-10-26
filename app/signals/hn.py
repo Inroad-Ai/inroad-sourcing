@@ -103,6 +103,14 @@ class HnItem:
 
 
 @dataclass(frozen=True)
+class HnThread:
+    """A live "Who is hiring?" thread and the month its title names."""
+
+    item: HnItem
+    month: date
+
+
+@dataclass(frozen=True)
 class HnLink:
     url: str
     host: str

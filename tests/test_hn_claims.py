@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -18,8 +18,11 @@ from app.domain.signal_identity import (
 )
 from app.domain.signals import (
     ClaimSource,
+    DatePrecision,
+    EventDateBasis,
     EvidenceCheck,
     EvidenceKind,
+    InvalidSignalError,
     ParticipantBasis,
     PublishedAtSource,
     PublisherRelation,
@@ -36,11 +39,14 @@ from app.signals.hn_claims import (
     post_url,
     source_of,
 )
+from tests.hn_helpers import hn_thread
 
 THREAD_ID = 1000
 POSTED = 1790000000
 OBSERVED = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
 HEADER = "Acme | Senior Backend Engineer | Remote (EU)"
+SEPTEMBER = "Ask HN: Who is hiring? (September 2026)"  # POSTED is 2026-09-21
+THREAD = hn_thread(THREAD_ID, SEPTEMBER)
 
 
 def post(text: str = f"{HEADER}<p>We build robots.", **fields) -> HnPost:
@@ -123,7 +129,7 @@ def test_a_resolved_post_claims_its_company_is_hiring():
     the_post = post()
     source = source_of(the_post, observed_at=OBSERVED)
     assert source is not None
-    claim = hiring_claim(the_post, source, decision())
+    claim = hiring_claim(the_post, THREAD, source, decision())
 
     assert (claim.domain, claim.signal_type) == ("acme.com", SignalType.HIRING_ANNOUNCEMENT)
     assert claim.identity.publisher_relation is PublisherRelation.THIRD_PARTY
@@ -138,7 +144,13 @@ def test_a_resolved_post_claims_its_company_is_hiring():
         HIRING_POST_RULE,
     )
     assert evidence.revision_hash == source.revision_hash
-    assert claim.event_date is None
+    assert claim.event_date is not None
+    assert (claim.event_date.start, claim.event_date.precision) == (
+        date(2026, 9, 1),
+        DatePrecision.MONTH,
+    )
+    assert claim.event_date.basis is EventDateBasis.THREAD_MONTH
+    assert claim.event_date.evidence == SEPTEMBER
     assert claim.classifier_version == HIRING_CLAIM_VERSION
 
 
@@ -155,4 +167,21 @@ def test_only_a_resolved_domain_becomes_a_claim(unresolved):
     source = source_of(the_post, observed_at=OBSERVED)
     assert source is not None
     with pytest.raises(ValueError):
-        hiring_claim(the_post, source, unresolved)
+        hiring_claim(the_post, THREAD, source, unresolved)
+
+
+def test_a_claim_is_dated_only_by_its_own_thread():
+    the_post = post()
+    source = source_of(the_post, observed_at=OBSERVED)
+    assert source is not None
+    with pytest.raises(ValueError):
+        hiring_claim(the_post, hn_thread(THREAD_ID + 1, SEPTEMBER), source, decision())
+
+
+def test_a_post_cannot_predate_its_threads_month():
+    the_post = post()  # posted 2026-09-21
+    source = source_of(the_post, observed_at=OBSERVED)
+    assert source is not None
+    october = hn_thread(THREAD_ID, "Ask HN: Who is hiring? (October 2026)")
+    with pytest.raises(InvalidSignalError, match="^invalid_event_date:"):
+        hiring_claim(the_post, october, source, decision())

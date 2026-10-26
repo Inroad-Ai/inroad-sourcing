@@ -339,8 +339,11 @@ the recorder (`app/services/hn_ingest.py`, conversions in
 `app/signals/hn_claims.py`), and the intake cron (`app/jobs/hn_intake.py`,
 `app/services/hn_intake.py`, progress in `hn_hiring_threads`).
 `HN_INTAKE_ENABLED` defaults to `false` and the job re-checks it on every
-run. It has been validated end to end (DESIGN.md section 19); keep it off
-until the read-side gaps there (currency, coverage - slice 9) are closed.
+run. It has been validated end to end, read side included (DESIGN.md
+section 19); turning it on is an operator decision, and production still
+needs section 15's gates (retention, the bot page, the runtime role).
+`thread_month` dating and its 45-day window live in both
+`FreshnessPolicy.basis_windows` and the SQL filter: change them together.
 `scripts/run_hn_intake_once.py` runs one intake by hand against
 DATABASE_URL - point it at a disposable database. The cron's fixed `job_id` is what keeps it to one run
 at a time: never remove it.

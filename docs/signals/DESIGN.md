@@ -1337,17 +1337,18 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-8 built - the parser (`app/signals/hn.py`, offline
+Status: **slices 1-9 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
 live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
 and identity resolutions (migration `370d96a80107`), the matcher
 (`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`),
 the recorder (`app/services/hn_ingest.py`, migration `5ec3c245aa50`) and
 the intake job (`app/jobs/hn_intake.py`, `app/services/hn_intake.py`,
-migration `0f1927bd7c61`), and retiring signals; validated end to end on
-a disposable database.** The job is off: `HN_INTAKE_ENABLED` defaults to
-`false`. Two read-side gaps remain before HN signals are useful to a
-consumer (see "End-to-end validation"). Paid sources are out of scope; this is the first
+migration `0f1927bd7c61`), retiring signals, and the read side (dated by
+the thread's month, HN coverage; migration `e813c966de57`); validated end to
+end on a disposable database.** The job is off: `HN_INTAKE_ENABLED`
+defaults to `false`, and production still needs the section 15 gates
+(retention, the bot page, the runtime role). Paid sources are out of scope; this is the first
 of the free third-party sources.
 
 ### Why this source
@@ -1497,11 +1498,21 @@ re-reading everything, retrying only the ambiguous decision and closing
 the thread, budget exhaustion leaving the rest for the next run, a final
 pass that does not finish leaving the thread open, and failures.
 
-### Currency (planned)
+### Currency
 
-A hiring post is current until the next month's thread closes (about 45
-days), not the 90-day `hiring_announcement` window; a company that posts
-again renews it.
+A hiring post is dated by the month its thread names - event date
+basis `thread_month` (migration `e813c966de57`): month precision, the
+month's first day, and the thread's title ("Ask HN: Who is hiring?
+(October 2026)") as the evidence. The post never states a date itself, but
+it answers a thread that does; a post cannot predate its thread's month
+(a contract check). `FreshnessPolicy.basis_windows` gives `thread_month`
+its own 45-day window in place of the 90-day `hiring_announcement` one, so
+an October post is current until about November 15, when the next thread
+closes; a company that posts again is current again. The SQL filter
+(`signal_reads._is_current`, from `CurrencyBounds.basis_window_starts`)
+applies the same window, and the parity test now compares the query's own
+result as well, since the service re-checks every row in Python and would
+otherwise hide a filter that lets too much through.
 
 ### Vocabulary and identity tables (`370d96a80107`)
 
@@ -1688,16 +1699,26 @@ and a disposable database migrated to head
   `unverified`), the post time as `provider_item_time`, the post URL and the
   header as evidence.
 
-Gaps found, both on the read side and needed before enabling:
+Two read-side gaps found here - every HN signal `recency_unconfirmed`, and
+no HN entry in `coverage` - were closed by slice 9 ("Currency", "Coverage")
+and checked live on the same database
+(`docs/signals/validation/evidence/hn-read-side-2026-10.json`): with the
+thread re-read under `hn-header-v2`, 132 signals carry `thread_month`, the
+posthog.com signal is `current` (45-day window) and comes back with
+`current_only`, the 35 ambiguous decisions were retried (2 more resolved,
+both checked by hand), and a post deleted on HN since the first run
+retired its signal as `source_removed`.
 
-1. **Currency.** With no event date, every HN signal is
-   `recency_unconfirmed` and never `current` (blocker `not_within_window`).
-   A deliberate rule is needed: the post is the statement, so its
-   publication dates it, with the shorter window in "Currency (planned)".
-2. **Coverage.** `coverage` lists per-domain collection attempts; HN has
-   none, so a reader cannot tell "HN has nothing for this company" from
-   "HN was not collected". The thread table can answer it (latest closed or
-   polled thread, and when).
+### Coverage
+
+`GET /v1/company-signals` lists, after the domain's own collections, the
+feeds read for every company, with `scope: "feed"` (company collections are
+`scope: "company"`, the default). For `hn_hiring`
+(`hn_threads.feed_coverage`): the latest poll's start, outcome and failure
+code, the latest poll that read anything (`last_usable_at`), and the latest
+closed thread (`last_complete_at`). No entry until a poll has started. A
+feed entry and no `hn_hiring` signal for the domain means none was found
+in what the feed read.
 
 ### Slices
 
@@ -1711,4 +1732,4 @@ Gaps found, both on the read side and needed before enabling:
 | 6 | Intake job: schedule, thread progress, flag (default `false`), new posts only, final pass retries ambiguous decisions | built |
 | 7 | Retiring signals: deleted posts, edits whose final decision no longer makes the claim | built |
 | 8 | Live validation end to end on a disposable database, reviewed by hand | done |
-| 9 | Read side: an HN currency rule, and HN coverage in `/v1/company-signals` | planned |
+| 9 | Read side: dated by the thread's month (45-day window), HN coverage in `/v1/company-signals` | built |

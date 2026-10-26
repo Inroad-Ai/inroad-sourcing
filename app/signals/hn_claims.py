@@ -8,6 +8,9 @@ from datetime import datetime
 
 from app.domain.signal_identity import Mention, MentionLink, Resolution, ResolutionStatus
 from app.domain.signals import (
+    DatePrecision,
+    EventDate,
+    EventDateBasis,
     EvidenceExcerpt,
     EvidenceKind,
     IdentityAssessment,
@@ -22,14 +25,15 @@ from app.domain.signals import (
     SourceKind,
     site_key,
 )
-from app.signals.hn import HN_SITE_HOST, HnPost
+from app.signals.hn import HN_SITE_HOST, HnPost, HnThread
 
 # Stored with the evidence: the post's header is what makes it a claim.
 HIRING_POST_RULE = "hn.hiring_thread.post_header"
 # The rules that turn a post into a claim, stored on every HN signal. Only a
 # revision read under the same version can retire a claim (DESIGN.md
 # section 9), so a change here never silently invalidates older signals.
-HIRING_CLAIM_VERSION = "hn-header-v1"
+# v2: the claim is dated by its thread's month (`thread_month`).
+HIRING_CLAIM_VERSION = "hn-header-v2"
 
 
 def post_url(item_id: int) -> str:
@@ -78,14 +82,19 @@ def mention_of(post: HnPost) -> Mention | None:
     )
 
 
-def hiring_claim(post: HnPost, source: SourceItem, resolution: Resolution) -> SignalCandidate:
+def hiring_claim(
+    post: HnPost, thread: HnThread, source: SourceItem, resolution: Resolution
+) -> SignalCandidate:
     """The post's claim that the company it names is hiring, about the domain
-    `resolution` resolved that name to. Raises ValueError for any decision
-    other than a resolution: a name alone never becomes a domain."""
+    `resolution` resolved that name to, dated by the month its thread is
+    for. Raises ValueError for any decision other than a resolution: a name
+    alone never becomes a domain."""
     if resolution.status is not ResolutionStatus.RESOLVED or resolution.domain is None:
         raise ValueError("a hiring claim needs a resolved domain")
     if post.company_name is None:
         raise ValueError("a hiring claim needs the company the post names")
+    if post.thread_id != thread.item.id or thread.item.title is None:
+        raise ValueError("a hiring claim is dated by the post's own thread")
     return SignalCandidate(
         domain=resolution.domain,
         signal_type=SignalType.HIRING_ANNOUNCEMENT,
@@ -99,6 +108,12 @@ def hiring_claim(post: HnPost, source: SourceItem, resolution: Resolution) -> Si
         source=source,
         title=post.header,
         classifier_version=HIRING_CLAIM_VERSION,
+        event_date=EventDate(
+            start=thread.month,
+            precision=DatePrecision.MONTH,
+            basis=EventDateBasis.THREAD_MONTH,
+            evidence=thread.item.title,
+        ),
         evidence=(
             EvidenceExcerpt(
                 text=post.header,

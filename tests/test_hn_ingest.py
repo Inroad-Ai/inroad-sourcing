@@ -22,13 +22,14 @@ from app.services.hn_ingest import HnPostRecorder
 from app.services.identity_matcher import MatchStopped
 from app.signals.hn import HnPost, parse_item, parse_post
 from app.signals.hn_claims import post_url
-from tests.hn_helpers import StubMatcher, decision, savepoint_sessions
+from tests.hn_helpers import StubMatcher, decision, hn_thread, savepoint_sessions
 
 pytestmark = pytest.mark.asyncio
 
 THREAD_ID = 1000
 POSTED = 1790000000
 HEADER = "Acme | Senior Backend Engineer | Remote (EU)"
+THREAD = hn_thread(THREAD_ID)  # September 2026: the posts are from 2026-09-21
 
 
 def post(item_id: int, text: str = f"{HEADER}<p>We build robots.") -> HnPost:
@@ -82,7 +83,7 @@ async def test_a_resolved_post_becomes_a_hiring_signal_for_its_domain(db_session
     item_id = new_id()
     matcher = StubMatcher(ResolutionStatus.RESOLVED)
 
-    record = await recorder(db_session, matcher).record(post(item_id), budget())
+    record = await recorder(db_session, matcher).record(post(item_id), THREAD, budget())
 
     assert record.stored and record.decided_now
     assert record.decision is ResolutionStatus.RESOLVED and record.signal_id is not None
@@ -132,7 +133,7 @@ async def test_a_resolved_post_becomes_a_hiring_signal_for_its_domain(db_session
 @pytest.mark.parametrize("status", [ResolutionStatus.REJECTED, ResolutionStatus.AMBIGUOUS])
 async def test_an_unresolved_post_is_kept_with_its_decision_and_no_signal(db_session, status):
     item_id = new_id()
-    record = await recorder(db_session, StubMatcher(status)).record(post(item_id), budget())
+    record = await recorder(db_session, StubMatcher(status)).record(post(item_id), THREAD, budget())
     assert (record.decision, record.signal_id) == (status, None)
     found = await stored(db_session, item_id)
     assert (found["mentions"], found["decisions"], found["signals"]) == (1, 1, 0)
@@ -143,8 +144,8 @@ async def test_reading_a_post_again_decides_nothing_new_and_duplicates_nothing(d
     matcher = StubMatcher(ResolutionStatus.RESOLVED)
     hn = recorder(db_session, matcher)
 
-    first = await hn.record(post(item_id), budget())
-    again = await hn.record(post(item_id), budget())
+    first = await hn.record(post(item_id), THREAD, budget())
+    again = await hn.record(post(item_id), THREAD, budget())
 
     assert len(matcher.asked) == 1
     assert (again.decided_now, again.decision) == (False, ResolutionStatus.RESOLVED)
@@ -163,9 +164,9 @@ async def test_an_ambiguous_decision_is_retried_only_when_asked(db_session):
     matcher = StubMatcher(ResolutionStatus.AMBIGUOUS, ResolutionStatus.RESOLVED)
     hn = recorder(db_session, matcher)
 
-    await hn.record(post(item_id), budget())
-    kept = await hn.record(post(item_id), budget())
-    retried = await hn.record(post(item_id), budget(), retry_ambiguous=True)
+    await hn.record(post(item_id), THREAD, budget())
+    kept = await hn.record(post(item_id), THREAD, budget())
+    retried = await hn.record(post(item_id), THREAD, budget(), retry_ambiguous=True)
 
     assert (kept.decided_now, kept.decision) == (False, ResolutionStatus.AMBIGUOUS)
     assert (retried.decided_now, retried.decision) == (True, ResolutionStatus.RESOLVED)
@@ -179,8 +180,8 @@ async def test_an_edited_post_is_a_new_revision_decided_anew(db_session):
     matcher = StubMatcher(ResolutionStatus.RESOLVED, ResolutionStatus.RESOLVED)
     hn = recorder(db_session, matcher)
 
-    await hn.record(post(item_id), budget())
-    await hn.record(post(item_id, f"{HEADER}<p>We build better robots."), budget())
+    await hn.record(post(item_id), THREAD, budget())
+    await hn.record(post(item_id, f"{HEADER}<p>We build better robots."), THREAD, budget())
 
     assert len(matcher.asked) == 2
     found = await stored(db_session, item_id)
@@ -197,7 +198,7 @@ async def test_a_post_naming_no_company_is_kept_without_a_mention(db_session):
     item_id = new_id()
     matcher = StubMatcher()
     record = await recorder(db_session, matcher).record(
-        post(item_id, "Lead SWE | Toronto"), budget()
+        post(item_id, "Lead SWE | Toronto"), THREAD, budget()
     )
     assert (record.stored, record.decision, record.signal_id) == (True, None, None)
     assert matcher.asked == []
@@ -208,7 +209,7 @@ async def test_a_post_naming_no_company_is_kept_without_a_mention(db_session):
 async def test_a_post_with_no_first_line_is_not_kept(db_session):
     item_id = new_id()
     record = await recorder(db_session, StubMatcher()).record(
-        post(item_id, "<p>Acme is hiring."), budget()
+        post(item_id, "<p>Acme is hiring."), THREAD, budget()
     )
     assert not record.stored
     assert await stored(db_session, item_id) == {}
@@ -222,11 +223,11 @@ async def test_running_out_of_budget_keeps_the_post_for_the_next_pass(db_session
     hn = recorder(db_session, matcher)
 
     with pytest.raises(MatchStopped):
-        await hn.record(post(item_id), budget())
+        await hn.record(post(item_id), THREAD, budget())
     found = await stored(db_session, item_id)
     assert (found["mentions"], found["decisions"]) == (1, 0)
 
-    record = await hn.record(post(item_id), budget())
+    record = await hn.record(post(item_id), THREAD, budget())
     assert (record.decided_now, record.decision) == (True, ResolutionStatus.RESOLVED)
     assert (await stored(db_session, item_id))["signals"] == 1
 
@@ -253,7 +254,7 @@ async def lifecycle(db: AsyncSession, item_id: int) -> dict[str, tuple[str, str 
 async def test_a_deleted_post_retires_its_signals(db_session):
     item_id = new_id()
     hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED))
-    await hn.record(post(item_id), budget())
+    await hn.record(post(item_id), THREAD, budget())
 
     assert await hn.remove(item_id) == 1
     assert await lifecycle(db_session, item_id) == {"acme.com": ("invalidated", "source_removed")}
@@ -275,9 +276,9 @@ async def test_an_edit_that_now_matches_another_company_retires_the_old_claim(db
         db_session,
         StubMatcher(ResolutionStatus.RESOLVED, decision(ResolutionStatus.RESOLVED, "globex.com")),
     )
-    await hn.record(post(item_id), budget())
+    await hn.record(post(item_id), THREAD, budget())
 
-    edited = await hn.record(post(item_id, EDITED), budget())
+    edited = await hn.record(post(item_id, EDITED), THREAD, budget())
 
     assert edited.retired == 1
     assert await lifecycle(db_session, item_id) == {
@@ -289,8 +290,8 @@ async def test_an_edit_that_now_matches_another_company_retires_the_old_claim(db
 async def test_an_edit_matched_to_the_same_company_keeps_its_claim(db_session):
     item_id = new_id()
     hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED, ResolutionStatus.RESOLVED))
-    await hn.record(post(item_id), budget())
-    edited = await hn.record(post(item_id, EDITED), budget())
+    await hn.record(post(item_id), THREAD, budget())
+    edited = await hn.record(post(item_id, EDITED), THREAD, budget())
     assert edited.retired == 0
     assert await lifecycle(db_session, item_id) == {"acme.com": ("active", None)}
 
@@ -302,9 +303,9 @@ async def test_an_edit_matched_to_the_same_company_keeps_its_claim(db_session):
 async def test_an_edit_retires_a_claim_only_on_a_final_decision(db_session, answer, retired):
     item_id = new_id()
     hn = recorder(db_session, StubMatcher(ResolutionStatus.RESOLVED, answer))
-    await hn.record(post(item_id), budget())
+    await hn.record(post(item_id), THREAD, budget())
 
-    edited = await hn.record(post(item_id, EDITED), budget())
+    edited = await hn.record(post(item_id, EDITED), THREAD, budget())
 
     assert edited.retired == retired
     status = "invalidated" if retired else "active"
@@ -315,9 +316,9 @@ async def test_an_edit_that_names_no_company_retires_the_claim(db_session):
     item_id = new_id()
     matcher = StubMatcher(ResolutionStatus.RESOLVED)
     hn = recorder(db_session, matcher)
-    await hn.record(post(item_id), budget())
+    await hn.record(post(item_id), THREAD, budget())
 
-    edited = await hn.record(post(item_id, "Lead SWE | Toronto"), budget())
+    edited = await hn.record(post(item_id, "Lead SWE | Toronto"), THREAD, budget())
 
     assert (edited.decision, edited.retired) == (None, 1)
     assert len(matcher.asked) == 1

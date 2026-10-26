@@ -24,7 +24,7 @@ from app.domain.signal_identity import (
     ResolutionStatus,
 )
 from app.services.identity_matcher import MatchResult
-from app.signals.hn import HIRING_THREAD_AUTHOR
+from app.signals.hn import HIRING_THREAD_AUTHOR, HnThread, hiring_thread_month, parse_item
 from tests.mock_transport import streaming_response
 
 JSON = {"content-type": "application/json; charset=utf-8"}
@@ -150,3 +150,14 @@ def savepoint_sessions(db: AsyncSession) -> Callable[[], AsyncSession]:
         )
 
     return sessions
+
+
+def hn_thread(
+    thread_id: int, title: str = "Ask HN: Who is hiring? (September 2026)", **fields: Any
+) -> HnThread:
+    """A parsed hiring thread, as the reader returns it."""
+    item = parse_item(json.dumps(story(thread_id, title, **fields)).encode())
+    assert item is not None
+    month = hiring_thread_month(item)
+    assert month is not None
+    return HnThread(item=item, month=month)

@@ -41,6 +41,7 @@ from app.core.logging import exception_fields
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
+from app.db import hn_threads as hn_threads_db
 from app.db import signal_reads as reads_db
 from app.db import signal_run as run_db
 from app.domain.signal_freshness import CurrencyInput, assess_currency, currency_bounds
@@ -53,6 +54,7 @@ from app.domain.signals import (
     InvalidSignalError,
     PublishedAt,
     PublishedAtSource,
+    SignalProvider,
     SignalType,
 )
 from app.jobs.collect_company_signals import JOB_NAME
@@ -275,14 +277,27 @@ async def list_company_signals(
     return SignalListResponse(
         domain=normalized,
         generated_at=now,
-        coverage=[
-            ProviderCoverage.model_validate(row, from_attributes=True)
-            for row in await reads_db.coverage(db, domain=normalized)
-        ],
+        coverage=await _coverage(db, normalized),
         signals=views,
         limit=limit,
         next_cursor=next_cursor,
     )
+
+
+async def _coverage(db: AsyncSession, domain: str) -> list[ProviderCoverage]:
+    """The domain's own collections, then the feeds read for every company."""
+    coverage = [
+        ProviderCoverage.model_validate(row, from_attributes=True)
+        for row in await reads_db.coverage(db, domain=domain)
+    ]
+    feed = await hn_threads_db.feed_coverage(db)
+    if feed is not None:
+        coverage.append(
+            ProviderCoverage(
+                provider=SignalProvider.HN_HIRING.value, scope="feed", **feed._asdict()
+            )
+        )
+    return coverage
 
 
 def _signal_view(row, evidence_rows, now: datetime) -> SignalView:  # type: ignore[no-untyped-def]

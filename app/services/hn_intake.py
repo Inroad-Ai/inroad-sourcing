@@ -35,10 +35,10 @@ from app.domain.signal_identity import ResolutionStatus
 from app.domain.signal_outcomes import ProviderOutcome
 from app.domain.signal_policy import DEFAULT_HN_POLICY, HnIntakePolicy
 from app.domain.signals import SignalFailureCode
-from app.services.hn_client import HnClient, HnFetchError, HnThread
+from app.services.hn_client import HnClient, HnFetchError
 from app.services.hn_ingest import HnPostRecorder, PostRecord
 from app.services.identity_matcher import MatchStopped
-from app.signals.hn import HnPost
+from app.signals.hn import HnPost, HnThread
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class HnIntake:
         seen.update(batch.skipped)
         removal_stopped = await self._remove_all(report, batch.removed, seen)
 
-        stopped = await self._record_all(report, batch.posts, kind, seen)
+        stopped = await self._record_all(report, thread, batch.posts, kind, seen)
         report.unfinished = len(batch.unfetched) + len(batch.posts) - report.recorded
         report.failure_code = batch.stopped_by or removal_stopped or stopped
         report.outcome = (
@@ -161,7 +161,12 @@ class HnIntake:
         )
 
     async def _record_all(
-        self, report: IntakeReport, posts: tuple[HnPost, ...], kind: PollKind, seen: set[int]
+        self,
+        report: IntakeReport,
+        thread: HnThread,
+        posts: tuple[HnPost, ...],
+        kind: PollKind,
+        seen: set[int],
     ) -> SignalFailureCode | None:
         """Records posts a few at a time; the first failure that would repeat
         stops new ones. Returns that failure's code, if any."""
@@ -179,7 +184,7 @@ class HnIntake:
                     return
                 try:
                     result = await self._recorder.record(
-                        post, budget, retry_ambiguous=kind is PollKind.FINAL
+                        post, thread, budget, retry_ambiguous=kind is PollKind.FINAL
                     )
                 except MatchStopped as exc:
                     stopped = stopped or exc.code

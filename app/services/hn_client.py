@@ -11,7 +11,6 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import TypeVar
 
 import httpx
@@ -23,9 +22,9 @@ from app.net.fetcher import FetchError, SafeFetcher
 from app.signals.hn import (
     HIRING_THREAD_AUTHOR,
     HN_API_HOST,
-    HnItem,
     HnParseError,
     HnPost,
+    HnThread,
     hiring_thread_month,
     item_url,
     parse_item,
@@ -46,12 +45,6 @@ class HnFetchError(Exception):
     def __init__(self, code: SignalFailureCode) -> None:
         super().__init__(code.value)
         self.code = code
-
-
-@dataclass(frozen=True)
-class HnThread:
-    item: HnItem
-    month: date
 
 
 @dataclass(frozen=True)

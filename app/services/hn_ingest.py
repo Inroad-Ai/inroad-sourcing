@@ -45,7 +45,7 @@ from app.domain.job_board import DEFAULT_PERSISTENCE_POLICY, PersistencePolicy
 from app.domain.signal_identity import Mention, Resolution, ResolutionStatus
 from app.domain.signals import SignalProvider, SourceItem, source_key_for_url
 from app.services.identity_matcher import MatchResult
-from app.signals.hn import HnPost
+from app.signals.hn import HnPost, HnThread
 from app.signals.hn_claims import (
     HIRING_CLAIM_VERSION,
     hiring_claim,
@@ -91,7 +91,12 @@ class HnPostRecorder:
         self._persistence = persistence
 
     async def record(
-        self, post: HnPost, budget: FeedBudget, *, retry_ambiguous: bool = False
+        self,
+        post: HnPost,
+        thread: HnThread,
+        budget: FeedBudget,
+        *,
+        retry_ambiguous: bool = False,
     ) -> PostRecord:
         """Raises MatchStopped when the budget or deadline runs out before a
         needed decision: the post is stored, its decision is left for the
@@ -117,7 +122,9 @@ class HnPostRecorder:
         assert decision is not None
         signal_id, retired = None, 0
         if decided_now or decision.status is ResolutionStatus.RESOLVED:
-            signal_id, retired = await self._decide(post, stored, decision, record=decided_now)
+            signal_id, retired = await self._decide(
+                post, thread, stored, decision, record=decided_now
+            )
         return PostRecord(
             stored=True,
             decision=decision.status,
@@ -169,7 +176,13 @@ class HnPostRecorder:
         return _Stored(source, head, mention, mention_id, current, tally.signals_invalidated)
 
     async def _decide(
-        self, post: HnPost, stored: _Stored, decision: Resolution, *, record: bool
+        self,
+        post: HnPost,
+        thread: HnThread,
+        stored: _Stored,
+        decision: Resolution,
+        *,
+        record: bool,
     ) -> tuple[UUID | None, int]:
         """(the signal, if resolved; how many earlier claims were retired)."""
         assert stored.mention_id is not None
@@ -184,7 +197,7 @@ class HnPostRecorder:
             if decision.status is ResolutionStatus.RESOLVED:
                 signal_id = await observe_claim(
                     db,
-                    hiring_claim(post, stored.source, decision),
+                    hiring_claim(post, thread, stored.source, decision),
                     stored.head,
                     attempt_id=None,
                     run_id=None,

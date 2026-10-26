@@ -159,6 +159,10 @@ class SignalView(BaseModel):
 
 class ProviderCoverage(BaseModel):
     provider: str
+    # `company`: this domain's own collection. `feed`: a source read for every
+    # company at once (Hacker News); its state is the feed's, and no signal
+    # for this domain means none was found in what the feed read.
+    scope: Literal["company", "feed"] = "company"
     last_attempt_at: datetime | None = None
     last_attempt_outcome: str | None = None
     last_failure_code: str | None = None

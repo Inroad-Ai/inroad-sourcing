@@ -94,8 +94,16 @@ async def list_signals(
 def _is_current(bounds: CurrencyBounds) -> list[Any]:
     published = cast(func.timezone("UTC", Revision.published_at), Date)
     plausible = and_(Revision.published_at.is_not(None), published <= bounds.latest_allowed)
+    # A basis with its own window comes first, as FreshnessPolicy.window_for.
     window_start = case(
-        *((Signal.signal_type == kind.value, start) for kind, start in bounds.window_starts.items())
+        *(
+            (Signal.event_date_basis == basis.value, start)
+            for basis, start in bounds.basis_window_starts.items()
+        ),
+        *(
+            (Signal.signal_type == kind.value, start)
+            for kind, start in bounds.window_starts.items()
+        ),
     )
     conditions = [
         Signal.lifecycle_status == SignalLifecycleStatus.ACTIVE.value,

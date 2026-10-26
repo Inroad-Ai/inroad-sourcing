@@ -5,7 +5,6 @@ synthetic."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from typing import Any
 
@@ -14,8 +13,8 @@ import pytest
 from app.domain.budget import BudgetScope, FeedBudget, SignalBudgetExceededError
 from app.domain.signal_policy import DEFAULT_HN_POLICY, HnIntakePolicy
 from app.domain.signals import SignalFailureCode
-from app.services.hn_client import HnClient, HnFetchError, HnThread
-from app.signals.hn import HN_API_HOST, MAX_ITEM_BYTES, hiring_thread_month, parse_item
+from app.services.hn_client import HnClient, HnFetchError
+from app.signals.hn import HN_API_HOST, MAX_ITEM_BYTES, HnThread
 from tests.hn_helpers import (
     FREELANCER,
     HIRING,
@@ -24,6 +23,7 @@ from tests.hn_helpers import (
     FakeHnApi,
     answer,
     comment,
+    hn_thread,
     story,
     threads,
 )
@@ -38,11 +38,7 @@ def budget(max_requests: int = 100, deadline_seconds: float = 30.0) -> FeedBudge
 
 
 def hiring_thread() -> HnThread:
-    item = parse_item(json.dumps(threads()[HIRING]).encode())
-    assert item is not None
-    month = hiring_thread_month(item)
-    assert month is not None
-    return HnThread(item=item, month=month)
+    return hn_thread(HIRING, "Ask HN: Who is hiring? (October 2026)", kids=[1, 2, 3])
 
 
 # --- finding the thread ---------------------------------------------------------------

@@ -246,6 +246,10 @@ class EventDateBasis(StrEnum):
     # "today announced" / "yesterday": the publication date, but only
     # because the source's own words say the event happened then.
     RELATIVE_TO_PUBLICATION = "relative_to_publication"
+    # A post answering a thread that names the month it is for ("Ask HN: Who
+    # is hiring? (October 2026)"): a statement of that month. The evidence is
+    # the thread's title as published; month precision.
+    THREAD_MONTH = "thread_month"
 
 
 # --- failures ----------------------------------------------------------------
@@ -443,6 +447,10 @@ class EventDate:
         ):
             raise InvalidSignalError(
                 SignalInvariant.INVALID_EVENT_DATE, "a relative event date has day precision"
+            )
+        if self.basis is EventDateBasis.THREAD_MONTH and self.precision is not DatePrecision.MONTH:
+            raise InvalidSignalError(
+                SignalInvariant.INVALID_EVENT_DATE, "a thread's month has month precision"
             )
         require_text(self.evidence, "event date evidence", MAX_EXCERPT_CHARS)
 
@@ -700,14 +708,22 @@ class SignalCandidate:
 
     def _check_event_date(self) -> None:
         event_date = self.event_date
-        if event_date is None or event_date.basis is not EventDateBasis.RELATIVE_TO_PUBLICATION:
+        if event_date is None or event_date.basis is EventDateBasis.EXPLICIT_IN_TEXT:
             return
         published = self.source.published_at
         if published is None:
             raise InvalidSignalError(
                 SignalInvariant.EVENT_DATE_NEEDS_PUBLICATION,
-                "a relative event date needs a real publication date",
+                f"a {event_date.basis.value} event date needs a real publication date",
             )
+        if event_date.basis is EventDateBasis.THREAD_MONTH:
+            # A reply cannot be posted before the month its thread is for.
+            if published.utc_date < event_date.start:
+                raise InvalidSignalError(
+                    SignalInvariant.INVALID_EVENT_DATE,
+                    "a post cannot predate its thread's month",
+                )
+            return
         lag = published.utc_date - event_date.start
         if not timedelta(0) <= lag <= MAX_RELATIVE_EVENT_LAG:
             raise InvalidSignalError(

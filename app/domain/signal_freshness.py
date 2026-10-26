@@ -21,7 +21,13 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from app.domain.signal_lifecycle import SignalLifecycleStatus
-from app.domain.signals import EventDate, EvidenceCheck, PublishedAt, SignalType
+from app.domain.signals import (
+    EventDate,
+    EventDateBasis,
+    EvidenceCheck,
+    PublishedAt,
+    SignalType,
+)
 
 
 class Freshness(StrEnum):
@@ -55,11 +61,22 @@ _DEFAULT_WINDOWS: dict[SignalType, timedelta] = {
     SignalType.LAYOFF: timedelta(days=180),
 }
 
+# A window that replaces the type's for an event dated this way. A hiring
+# post dated by its thread's month is current until the next month's thread
+# closes (about 45 days from the month's first day); a company that posts
+# again is current again.
+_DEFAULT_BASIS_WINDOWS: dict[EventDateBasis, timedelta] = {
+    EventDateBasis.THREAD_MONTH: timedelta(days=45),
+}
+
 
 @dataclass(frozen=True)
 class FreshnessPolicy:
     windows: Mapping[SignalType, timedelta] = field(
         default_factory=lambda: MappingProxyType(dict(_DEFAULT_WINDOWS))
+    )
+    basis_windows: Mapping[EventDateBasis, timedelta] = field(
+        default_factory=lambda: MappingProxyType(dict(_DEFAULT_BASIS_WINDOWS))
     )
     # Tolerance for clocks and time zones when comparing a date to "now" or
     # to a publication date.
@@ -72,10 +89,17 @@ class FreshnessPolicy:
         missing = set(SignalType) - set(self.windows)
         if missing:
             raise ValueError(f"no window for: {sorted(t.value for t in missing)}")
-        if any(window <= timedelta(0) for window in self.windows.values()):
+        windows = (*self.windows.values(), *self.basis_windows.values())
+        if any(window <= timedelta(0) for window in windows):
             raise ValueError("every window must be positive")
         if self.max_future_skew < timedelta(0):
             raise ValueError("max_future_skew must not be negative")
+
+    def window_for(self, signal_type: SignalType, basis: EventDateBasis | None) -> timedelta:
+        """The basis's window when it has one, else the type's."""
+        if basis is not None and basis in self.basis_windows:
+            return self.basis_windows[basis]
+        return self.windows[signal_type]
 
 
 DEFAULT_FRESHNESS_POLICY = FreshnessPolicy()
@@ -112,7 +136,8 @@ def assess_currency(
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     now_utc = now.astimezone(UTC)
-    window = policy.windows[signal.signal_type]
+    basis = signal.event_date.basis if signal.event_date else None
+    window = policy.window_for(signal.signal_type, basis)
     window_start = (now_utc - window).date()
     freshness = _freshness(signal, now_utc=now_utc, window_start=window_start, policy=policy)
 
@@ -141,8 +166,10 @@ class CurrencyBounds:
     """assess_currency's `is_current` rule as plain comparisons, for a reader
     that must filter in a query (keyset pagination of current signals only).
     A signal is current exactly when it is active; its evidence check is
-    allowed; it has an event date with `window_starts[type] <= start <=
-    latest_allowed`; and it is not scheduled (its start is at most
+    allowed; it has an event date with `window_start <= start <=
+    latest_allowed`, where the window start is `basis_window_starts[basis]`
+    when its basis has one and `window_starts[type]` otherwise; and it is
+    not scheduled (its start is at most
     `future_skew_days` after a plausible publication date, i.e. one on or
     before `latest_allowed`). tests/test_company_signals_api.py holds the
     two in parity."""
@@ -150,6 +177,7 @@ class CurrencyBounds:
     latest_allowed: date
     future_skew_days: int
     window_starts: Mapping[SignalType, date]
+    basis_window_starts: Mapping[EventDateBasis, date]
     allow_metadata_only_evidence: bool
 
 
@@ -165,6 +193,9 @@ def currency_bounds(
         future_skew_days=policy.max_future_skew.days,
         window_starts=MappingProxyType(
             {kind: (now_utc - window).date() for kind, window in policy.windows.items()}
+        ),
+        basis_window_starts=MappingProxyType(
+            {basis: (now_utc - window).date() for basis, window in policy.basis_windows.items()}
         ),
         allow_metadata_only_evidence=policy.allow_metadata_only_evidence,
     )

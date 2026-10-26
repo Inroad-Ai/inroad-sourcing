@@ -87,6 +87,37 @@ async def finish_poll(
     await db.execute(update(Thread).where(Thread.thread_id == thread_id).values(**values))
 
 
+async def feed_coverage(db: AsyncSession) -> Any | None:
+    """The feed's collection state for coverage, across threads: its latest
+    poll (when, how it went), the latest poll that read anything, and the
+    latest closed thread. None until a poll has started."""
+    latest = (
+        select(Thread.last_poll_started_at, Thread.last_poll_outcome, Thread.last_failure_code)
+        .where(Thread.last_poll_started_at.is_not(None))
+        .order_by(Thread.last_poll_started_at.desc())
+        .limit(1)
+        .subquery()
+    )
+    read_something = Thread.last_poll_outcome.in_(
+        (ProviderOutcome.SUCCEEDED.value, ProviderOutcome.PARTIAL.value)
+    )
+    row = (
+        await db.execute(
+            select(
+                latest.c.last_poll_started_at.label("last_attempt_at"),
+                latest.c.last_poll_outcome.label("last_attempt_outcome"),
+                latest.c.last_failure_code,
+                select(func.max(Thread.last_poll_started_at))
+                .where(read_something)
+                .scalar_subquery()
+                .label("last_usable_at"),
+                select(func.max(Thread.final_pass_at)).scalar_subquery().label("last_complete_at"),
+            )
+        )
+    ).one_or_none()
+    return row
+
+
 def _state(row: Thread) -> ThreadState:
     return ThreadState(
         thread_id=row.thread_id,
