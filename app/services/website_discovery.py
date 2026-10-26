@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.discovery import classifier, homepage_parser, robots_parser, selector
+from app.discovery import classifier, homepage_parser, locale_filter, robots_parser, selector
 from app.discovery.prioritizer import priority_for
 from app.discovery.scope_policy import classify_scope
 from app.discovery.sitemap_parser import SitemapParseError, parse_sitemap_xml
@@ -121,6 +121,15 @@ class WebsiteDiscoveryService:
         stats.requests_made = budget.requests_made
         stats.candidates_found = len(candidates)
         pages = list(candidates.values())
+        # Drop non-English locale duplicates (/de/..., /fr/...) on
+        # English-default sites so crawl slots go to distinct English pages.
+        site_default_english = locale_filter.site_defaults_to_english(
+            homepage_parser.extract_language(html)
+        )
+        pages, dropped = locale_filter.english_only(
+            pages, site_default_english=site_default_english
+        )
+        stats.non_english_pages_dropped = dropped
         selected = selector.select(pages, max_selected=self._policy.max_selected_pages)
         stats.pages_selected = len(selected)
 
@@ -130,6 +139,7 @@ class WebsiteDiscoveryService:
                 "extra_fields": {
                     "domain": domain,
                     "candidates_found": stats.candidates_found,
+                    "non_english_pages_dropped": stats.non_english_pages_dropped,
                     "pages_selected": stats.pages_selected,
                     "warnings": len(warnings),
                 }
