@@ -289,6 +289,25 @@ class HnIntakePolicy:
 DEFAULT_HN_POLICY = HnIntakePolicy()
 
 
+@dataclass(frozen=True)
+class IdentityMatchPolicy:
+    """Limits for matching one mention to a company site (DESIGN.md section
+    19). Requests are charged to the caller's budget."""
+
+    # The item's links are tried in order; past the first two they are
+    # mostly docs, repos and socials, never worth a request each.
+    max_candidates: int = 2
+    # robots.txt and the homepage are small; a homepage that is not is
+    # still read only for its name.
+    fetch: SignalFetchPolicy = field(default_factory=SignalFetchPolicy)
+
+    def __post_init__(self) -> None:
+        _require_positive("max_candidates", self.max_candidates)
+
+
+DEFAULT_IDENTITY_MATCH_POLICY = IdentityMatchPolicy()
+
+
 # --- rate gate ---------------------------------------------------------------
 
 

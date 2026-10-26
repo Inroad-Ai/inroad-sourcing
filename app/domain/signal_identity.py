@@ -49,6 +49,9 @@ class ProofKind(StrEnum):
     ITEM_LINK = "item_link"  # the link as it appears in the item
     SITE_URL = "site_url"  # the company site the link led to
     SITE_NAME = "site_name"  # the name that site gives itself
+    # The homepage title, when the site declares no name: weaker, so only an
+    # exact match counts and a mismatch says nothing.
+    SITE_TITLE = "site_title"
 
 
 @dataclass(frozen=True)

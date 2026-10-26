@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from app.ats.detector import detect_board
 from app.discovery.url_normalizer import normalize, resolve
 from app.domain.job_board import BoardRef
+from app.domain.signal_identity import MAX_MENTION_LINKS, Mention, MentionLink
 from app.domain.signals import MAX_EXCERPT_CHARS
 from app.signals.text import collapse, html_to_text, parse_fragment, truncate
 
@@ -33,7 +34,7 @@ HN_SITE_HOST = "news.ycombinator.com"
 HIRING_THREAD_AUTHOR = "whoishiring"
 # A post is a few KB; the cap only stops a hostile or broken response.
 MAX_ITEM_BYTES = 256 * 1024
-MAX_LINKS_PER_POST = 10
+MAX_LINKS_PER_POST = MAX_MENTION_LINKS
 MAX_COMPANY_CHARS = 80
 MAX_COMPANY_WORDS = 8
 
@@ -192,6 +193,25 @@ def parse_post(item: HnItem, *, thread_id: int) -> HnPost | None:
         company_name=company,
         header_fields=tuple(fields[1:]),
         links=_links(item.text),
+    )
+
+
+def mention_of(post: HnPost) -> Mention | None:
+    """The company a parsed post names, with its links; None when the post
+    names no company."""
+    if post.company_name is None:
+        return None
+    return Mention(
+        name=post.company_name,
+        links=tuple(
+            MentionLink(
+                url=link.url,
+                host=link.host,
+                board_provider=link.board.provider.value if link.board else None,
+                board_token=link.board.token if link.board else None,
+            )
+            for link in post.links
+        ),
     )
 
 

@@ -1337,11 +1337,12 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-3 built - the parser (`app/signals/hn.py`, offline
+Status: **slices 1-4 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
-live `scripts/probe_hn_intake.py`), and the vocabulary and tables for
-mentions and identity resolutions (migration `370d96a80107`).** Nothing
-calls the reader on a schedule yet, nothing writes the new tables outside
+live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
+and identity resolutions (migration `370d96a80107`), and the matcher
+(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`).**
+Nothing runs on a schedule yet, nothing writes the new tables outside
 tests, and no flag exists. Paid sources are out of scope; this is the first
 of the free third-party sources.
 
@@ -1496,6 +1497,57 @@ current resolution resolved to. Slice 6 enforces it in the same transaction
 that writes the signal, and retires signals whose resolution is later
 rejected.
 
+### Matching a mention to a domain (`item_link_site_name`)
+
+Pure rules in `app/signals/identity_match.py`; fetching in
+`SiteNameMatcher` (`app/services/identity_matcher.py`, resolver version
+`site-name-v1`).
+
+1. **Candidates.** The mention's links in post order, as registrable
+   domains (`careers.acme.co.uk` is `acme.co.uk`), distinct, at most
+   `IdentityMatchPolicy.max_candidates` (2). ATS board links, non-public
+   hosts (`research_target`) and `PLATFORM_DOMAINS` (profiles, repos, forms,
+   job systems, link shorteners) are skipped: their homepage is never one
+   company's. The filter only saves requests; the name check below is what
+   keeps a wrong site out.
+2. **robots.txt first**, RFC 9309: 4xx is no rules; 5xx, 429 or no answer
+   means the site cannot be read now. The homepage must be allowed.
+3. **The homepage**, `https://<domain>/`, pinned to the domain and its
+   `www.` variant; every redirect hop is checked against robots.txt, and a
+   redirect to any other host is refused, not followed.
+4. **The name.** The site's own names (`og:site_name`, JSON-LD
+   Organization) are compared with the mention, ignoring case, spacing,
+   punctuation, legal suffixes ("Inc.", "GmbH") and a domain-like name's TLD
+   ("Modash.io" is "Modash"). A name that shares the other's leading words
+   also matches when that part is at least 4 characters and the domain's
+   label contains its first word ("Odin" on `useodin.com` is "ODIN Labs,
+   Inc."). Only when the site declares no name is the homepage title used,
+   and then only a title segment equal to the mention counts (`site_title`
+   proof, weaker than `site_name`); a title that does not match decides
+   nothing. Body text is never read.
+
+| Outcome | Status | Proof |
+|---|---|---|
+| A site name or title segment matches | `resolved` | item link, site URL, `site_name` or `site_title` |
+| The site names someone else | `rejected` | item link, site URL, the site's first name |
+| No usable link | `rejected` (no domain) | none |
+| robots.txt refuses or is unavailable, the site cannot be reached, it names itself nowhere, or it fails unexpectedly | `ambiguous` | what was read |
+
+Candidates are tried in order and the first `resolved` wins; otherwise an
+`ambiguous` one is preferred over a `rejected` one, since it can still
+change. Running out of budget or time raises `MatchStopped` and decides
+nothing.
+
+Measured live on the September 2026 thread
+(`docs/signals/validation/evidence/hn-matching-2026-09.json`, counts only;
+469 requests to company sites, 86 s): of 227 posts naming a company, 135
+`resolved` (92 by site name, 43 by title), 69 `rejected` (62 without a
+usable link, 7 naming someone else) and 23 `ambiguous` (10 without a
+name, 7 unreachable, 6 refused by robots.txt). Every one of the 135 was
+checked by hand against the post and the site: none was wrong. The first
+pass, site names only and exact, resolved 83; the 52 added by leading-word
+and title matching were each checked the same way.
+
 ### Slices
 
 | # | Slice | State |
@@ -1503,7 +1555,7 @@ rejected.
 | 1 | Parser and offline measurement | built |
 | 2 | Reader: official API through `SafeFetcher`, exact host, budget, size cap | built |
 | 3 | Mentions and identity resolutions (migration), new `claim_source` values | built |
-| 4 | Matching: link -> homepage -> the site's own name must match the post | planned |
+| 4 | Matching: link -> homepage -> the site's own name must match the post | built |
 | 5 | Intake cron, lease and flag (default `false`) | planned |
 | 6 | Persistence through `apply_signal_batch`; deletion retires the signal | planned |
 | 7 | Live validation on a small sample, reviewed by hand, recorded here | planned |
