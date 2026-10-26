@@ -319,18 +319,21 @@ test enforces no network imports).
   not add a collection flag that defaults to on, and do not change database
   roles or credentials as part of this PR.
 - **Signal tables reference only each other.** No foreign key into
-  `research_runs` or any other table, and no change to existing tables.
+  `research_runs` or any other table. Non-signal tables are never changed
+  by signal migrations.
 
 ## Hacker News hiring posts (in progress)
 
 Authorized scope: the monthly "Ask HN: Who is hiring?" thread as a free
 third-party source of hiring claims, built in slices.
 `docs/signals/DESIGN.md` section 19 is the contract. Built so far: the
-pure parser (`app/signals/hn.py`) and the reader
+pure parser (`app/signals/hn.py`), the reader
 (`app/services/hn_client.py`, budgeted by `FeedBudget` and
 `HnIntakePolicy`), with `scripts/measure_hn_parser.py` (offline) and
-`scripts/probe_hn_intake.py` (live, by hand). Nothing runs on a schedule
-or stores anything yet.
+`scripts/probe_hn_intake.py` (live, by hand), and the `hn_hiring`
+vocabulary plus the `signal_mentions` / `signal_identity_resolutions`
+history tables (`app/db/signal_identity.py`). Nothing runs on a schedule
+yet.
 
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.
@@ -339,6 +342,10 @@ or stores anything yet.
   username is never kept.
 - A post never becomes a signal without a domain match backed by recorded
   proof. Don't guess a domain from a company name.
+- `hn_hiring` is not a company-run provider: never add it to
+  `SignalCollectionPolicy` or the per-company signal run.
+- Mentions and resolutions are history like the other signal tables: insert
+  only, a newer decision supersedes an older one, nothing is rewritten.
 
 ## Structured dossier, freshness reuse and company discovery (2026-10-24)
 

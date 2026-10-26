@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from types import MappingProxyType
 
-from app.domain.signals import SignalFailureCode, SignalProvider
+from app.domain.signals import COMPANY_RUN_PROVIDERS, SignalFailureCode, SignalProvider
 from app.domain.website_discovery import DiscoveryPolicy, PageType
 
 
@@ -226,9 +226,12 @@ class SignalCollectionPolicy:
         _require_positive("max_concurrent_providers", self.max_concurrent_providers)
         if self.overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive")
-        missing = set(SignalProvider) - set(self.providers)
+        missing = COMPANY_RUN_PROVIDERS - set(self.providers)
         if missing:
             raise ValueError(f"no limits for providers: {sorted(p.value for p in missing)}")
+        others = set(self.providers) - COMPANY_RUN_PROVIDERS
+        if others:
+            raise ValueError(f"not collected by a company run: {sorted(p.value for p in others)}")
         for provider, limits in self.providers.items():
             if limits.max_requests > self.max_total_requests:
                 raise ValueError(f"{provider.value} may not exceed the run's request limit")

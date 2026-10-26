@@ -1337,11 +1337,13 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-2 built - the parser (`app/signals/hn.py`, offline
-`scripts/measure_hn_parser.py`) and the reader (`app/services/hn_client.py`,
-live `scripts/probe_hn_intake.py`).** Nothing calls the reader on a
-schedule yet, nothing is stored, and no flag exists. Paid sources are out
-of scope; this is the first of the free third-party sources.
+Status: **slices 1-3 built - the parser (`app/signals/hn.py`, offline
+`scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
+live `scripts/probe_hn_intake.py`), and the vocabulary and tables for
+mentions and identity resolutions (migration `370d96a80107`).** Nothing
+calls the reader on a schedule yet, nothing writes the new tables outside
+tests, and no flag exists. Paid sources are out of scope; this is the first
+of the free third-party sources.
 
 ### Why this source
 
@@ -1448,13 +1450,59 @@ A hiring post is current until the next month's thread closes (about 45
 days), not the 90-day `hiring_announcement` window; a company that posts
 again renews it.
 
+### Vocabulary and identity tables (`370d96a80107`)
+
+New values, each in its Python enum and its database CHECK (the migration
+test compares the two):
+
+| Enum | Value | Meaning |
+|---|---|---|
+| `SignalProvider` | `hn_hiring` | HN hiring posts. Not a company-run provider: `COMPANY_RUN_PROVIDERS` (first-party, GDELT) is what `SignalCollectionPolicy` holds limits for, and limits for any other provider are refused |
+| `SourceKind` | `community_post` | A post on a site the company does not own, read whole from that site's API; counts as fetched. Its evidence is `body_text` only |
+| `ClaimSource` | `self_posted_third_party_site` | Someone presenting themselves as the company posted it there. Third-party providers map to their claim source in `THIRD_PARTY_CLAIM_SOURCES` |
+| `EvidenceCheck` | `excerpt_in_fetched_post` | The excerpt was found in the post we read |
+
+An HN signal is `publisher_relation = third_party` and `participant_basis =
+named_subject` with the post's company name as `matched_alias`; the
+existing provenance CHECKs hold unchanged.
+
+Two history tables (`app/domain/signal_identity.py`,
+`app/db/signal_identity.py`):
+
+- `signal_mentions`: what one revision names - `kind` (`company`),
+  `mention_key` (sha256 of kind and the name lowercased with spacing
+  collapsed, 32 hex), `name` (at most 200), `links` (at most 10, each
+  `url`, `host` and an optional ATS `board_provider`/`board_token`). Unique
+  per `(revision_id, kind, mention_key)`; a composite FK pins the revision
+  to the mention's own source item. A replay returns the existing row.
+- `signal_identity_resolutions`: one decision per row - `status`
+  (`resolved` | `ambiguous` | `rejected`), `method`
+  (`item_link_site_name`), the candidate `domain`, `proof` (at most 6
+  steps of `item_link` | `site_url` | `site_name`), `resolver_version`,
+  `decided_at`. `resolved` needs a domain and at least one proof step (a
+  CHECK as well as the domain type). The newest decision per mention is
+  current; one per `(mention_id, decided_at)`, so a replay adds nothing and
+  the first write stands.
+
+Both refuse UPDATE, DELETE and TRUNCATE through the existing guards. Their
+FKs are RESTRICT and stay inside the signal tables. The same migration fixes
+`signal_history_guard()` for tables with no allowed changes: it looped over
+a NULL `TG_ARGV` and raised 22004 instead of 55000 (`signal_source_absences`
+had the same path; the update was refused either way).
+
+Not yet enforced, because nothing creates HN signals yet: that a
+`company_signals` row from `hn_hiring` exists only for a domain its post's
+current resolution resolved to. Slice 6 enforces it in the same transaction
+that writes the signal, and retires signals whose resolution is later
+rejected.
+
 ### Slices
 
 | # | Slice | State |
 |---|---|---|
 | 1 | Parser and offline measurement | built |
 | 2 | Reader: official API through `SafeFetcher`, exact host, budget, size cap | built |
-| 3 | Mentions and identity resolutions (migration), new `claim_source` values | planned |
+| 3 | Mentions and identity resolutions (migration), new `claim_source` values | built |
 | 4 | Matching: link -> homepage -> the site's own name must match the post | planned |
 | 5 | Intake cron, lease and flag (default `false`) | planned |
 | 6 | Persistence through `apply_signal_batch`; deletion retires the signal | planned |

@@ -44,7 +44,7 @@ async def test_public_schema_is_untouched(test_database_url):
                     "'signal_runs', 'signal_collection_states', 'signal_provider_attempts', "
                     "'signal_source_items', 'signal_source_revisions', 'company_signals', "
                     "'signal_evidence', 'signal_status_events', 'signal_source_absences', "
-                    "'signal_sources', "
+                    "'signal_sources', 'signal_mentions', 'signal_identity_resolutions', "
                     "'people_runs', 'people_collection_states', 'people_provider_attempts', "
                     "'people_pages', 'people_page_revisions', 'persons', 'person_affiliations', "
                     "'person_roles', 'contact_channels', 'people_evidence', "
@@ -337,6 +337,9 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "signal_source_revisions",
             "signal_sources",
             "signal_status_events",
+            # Hacker News hiring posts (370d96a80107).
+            "signal_identity_resolutions",
+            "signal_mentions",
             # PR #8 (people and contact evidence); see test_people_migration.py.
             "contact_channels",
             "people_collection_states",

@@ -99,26 +99,39 @@ ROLES_BY_TYPE: dict[SignalType, frozenset[ClaimRole]] = {
 class SignalProvider(StrEnum):
     FIRST_PARTY = "first_party"  # the company's own news/press/blog pages and feeds
     GDELT = "gdelt"  # experimental; disabled until validated
+    # Hacker News "Who is hiring?" posts (DESIGN.md section 19). Read from a
+    # feed for every company at once, never by a company's signal run.
+    HN_HIRING = "hn_hiring"
 
 
 EXPERIMENTAL_PROVIDERS: frozenset[SignalProvider] = frozenset({SignalProvider.GDELT})
+# Collected by a signal run for one company (SignalCollectionPolicy).
+COMPANY_RUN_PROVIDERS: frozenset[SignalProvider] = frozenset(
+    {SignalProvider.FIRST_PARTY, SignalProvider.GDELT}
+)
 
 
 class SourceKind(StrEnum):
     FEED_ITEM = "feed_item"  # an RSS/Atom entry
     WEB_PAGE = "web_page"  # an article or newsroom page we fetched
     NEWS_INDEX_RECORD = "news_index_record"  # a third-party index's record; article not fetched
+    # A post on a community site the company does not own, read whole from
+    # that site's official API.
+    COMMUNITY_POST = "community_post"
 
 
 PROVIDER_SOURCE_KINDS: dict[SignalProvider, frozenset[SourceKind]] = {
     SignalProvider.FIRST_PARTY: frozenset({SourceKind.FEED_ITEM, SourceKind.WEB_PAGE}),
     SignalProvider.GDELT: frozenset({SourceKind.NEWS_INDEX_RECORD}),
+    SignalProvider.HN_HIRING: frozenset({SourceKind.COMMUNITY_POST}),
 }
 
 # Kinds whose content this service fetched itself, so evidence can be
 # checked against it. Everything else is a provider's metadata about
 # content we never fetched.
-FETCHED_SOURCE_KINDS: frozenset[SourceKind] = frozenset({SourceKind.FEED_ITEM, SourceKind.WEB_PAGE})
+FETCHED_SOURCE_KINDS: frozenset[SourceKind] = frozenset(
+    {SourceKind.FEED_ITEM, SourceKind.WEB_PAGE, SourceKind.COMMUNITY_POST}
+)
 
 
 class PublishedAtSource(StrEnum):
@@ -153,10 +166,20 @@ class ParticipantBasis(StrEnum):
 
 
 class ClaimSource(StrEnum):
-    """Who makes the claim. Neither value means the claim is true."""
+    """Who makes the claim. No value means the claim is true."""
 
     COMPANY_STATEMENT = "company_statement"
     THIRD_PARTY_REPORT = "third_party_report"
+    # Someone presenting themselves as the company posted it on a site the
+    # company does not own. Not the company's own site, not a reporter.
+    SELF_POSTED_THIRD_PARTY_SITE = "self_posted_third_party_site"
+
+
+# Who makes the claim in an item that is not on the company's own site.
+THIRD_PARTY_CLAIM_SOURCES: dict[SignalProvider, ClaimSource] = {
+    SignalProvider.GDELT: ClaimSource.THIRD_PARTY_REPORT,
+    SignalProvider.HN_HIRING: ClaimSource.SELF_POSTED_THIRD_PARTY_SITE,
+}
 
 
 class EvidenceCheck(StrEnum):
@@ -172,6 +195,8 @@ class EvidenceCheck(StrEnum):
     # A third-party index's own record (its headline); the article was never
     # fetched, so nothing about it was checked.
     PROVIDER_METADATA_ONLY = "provider_metadata_only"
+    # Located in a community post this service read whole from the site's API.
+    EXCERPT_IN_FETCHED_POST = "excerpt_in_fetched_post"
 
 
 class IndependentVerification(StrEnum):
@@ -199,6 +224,7 @@ EVIDENCE_KINDS_BY_SOURCE: dict[SourceKind, frozenset[EvidenceKind]] = {
     ),
     SourceKind.FEED_ITEM: frozenset({EvidenceKind.TITLE, EvidenceKind.SUMMARY}),
     SourceKind.NEWS_INDEX_RECORD: frozenset({EvidenceKind.PROVIDER_TITLE}),
+    SourceKind.COMMUNITY_POST: frozenset({EvidenceKind.BODY_TEXT}),
 }
 
 
@@ -247,6 +273,8 @@ class SignalInvariant(StrEnum):
     EVIDENCE_REVISION_MISMATCH = "evidence_revision_mismatch"
     EVENT_DATE_NEEDS_PUBLICATION = "event_date_needs_publication"
     VERIFICATION_NOT_SUPPORTED = "verification_not_supported"
+    INCOMPLETE_BOARD_REFERENCE = "incomplete_board_reference"
+    RESOLUTION_NEEDS_PROOF = "resolution_needs_proof"
 
 
 class InvalidSignalError(ValueError):
@@ -361,8 +389,8 @@ def plausible_published_at(
 ) -> bool:
     """False for CMS-default dates and dates after the observation (beyond
     clock skew). An implausible date is dropped, never repaired."""
-    _require_aware(published_at, "published_at")
-    _require_aware(observed_at, "observed_at")
+    require_aware(published_at, "published_at")
+    require_aware(observed_at, "observed_at")
     return MIN_PLAUSIBLE_PUBLISHED_AT <= published_at <= observed_at + max_future_skew
 
 
@@ -375,7 +403,7 @@ class PublishedAt:
     source: PublishedAtSource
 
     def __post_init__(self) -> None:
-        _require_aware(self.value, "published_at")
+        require_aware(self.value, "published_at")
 
     @property
     def utc_date(self) -> date:
@@ -413,7 +441,7 @@ class EventDate:
             raise InvalidSignalError(
                 SignalInvariant.INVALID_EVENT_DATE, "a relative event date has day precision"
             )
-        _require_text(self.evidence, "event date evidence", MAX_EXCERPT_CHARS)
+        require_text(self.evidence, "event date evidence", MAX_EXCERPT_CHARS)
 
     @property
     def end(self) -> date:
@@ -453,11 +481,11 @@ class SourceItem:
                 SignalInvariant.SOURCE_KIND_NOT_ALLOWED,
                 f"{self.provider.value} does not produce {self.kind.value}",
             )
-        _require_text(self.url, "url", MAX_URL_CHARS)
-        _require_text(self.normalized_url, "normalized_url", MAX_URL_CHARS)
-        _require_text(self.publisher_host, "publisher_host", 253)
-        _require_text(self.title, "title", MAX_TITLE_CHARS)
-        _require_aware(self.observed_at, "observed_at")
+        require_text(self.url, "url", MAX_URL_CHARS)
+        require_text(self.normalized_url, "normalized_url", MAX_URL_CHARS)
+        require_text(self.publisher_host, "publisher_host", 253)
+        require_text(self.title, "title", MAX_TITLE_CHARS)
+        require_aware(self.observed_at, "observed_at")
         _require_revision_hash(self.revision_hash)
         if self.provider_seen_at is not None:
             if self.kind is not SourceKind.NEWS_INDEX_RECORD:
@@ -465,7 +493,7 @@ class SourceItem:
                     SignalInvariant.PROVIDER_SEEN_NOT_ALLOWED,
                     "only a news index record has a provider-seen time",
                 )
-            _require_aware(self.provider_seen_at, "provider_seen_at")
+            require_aware(self.provider_seen_at, "provider_seen_at")
 
     @property
     def source_key(self) -> str:
@@ -489,7 +517,7 @@ class IdentityAssessment:
     company_site: str | None = None
 
     def __post_init__(self) -> None:
-        _require_text(self.domain, "domain", 253)
+        require_text(self.domain, "domain", 253)
         if (
             self.participant_basis is ParticipantBasis.FIRST_PERSON_STATEMENT
             and self.publisher_relation is not PublisherRelation.FIRST_PARTY
@@ -526,8 +554,8 @@ class EvidenceExcerpt:
     revision_hash: str
 
     def __post_init__(self) -> None:
-        _require_text(self.text, "excerpt", MAX_EXCERPT_CHARS)
-        _require_text(self.matched_rule, "matched_rule", MAX_MATCHED_RULE_CHARS)
+        require_text(self.text, "excerpt", MAX_EXCERPT_CHARS)
+        require_text(self.matched_rule, "matched_rule", MAX_MATCHED_RULE_CHARS)
         _require_revision_hash(self.revision_hash)
 
     @property
@@ -587,7 +615,7 @@ class SignalCandidate:
     def claim_source(self) -> ClaimSource:
         if self.identity.publisher_relation is PublisherRelation.FIRST_PARTY:
             return ClaimSource.COMPANY_STATEMENT
-        return ClaimSource.THIRD_PARTY_REPORT
+        return THIRD_PARTY_CLAIM_SOURCES[self.source.provider]
 
     @property
     def evidence_check(self) -> EvidenceCheck:
@@ -634,14 +662,14 @@ class SignalCandidate:
             )
 
     def _check_text(self) -> None:
-        _require_text(self.title, "title", MAX_TITLE_CHARS)
-        _require_text(self.classifier_version, "classifier_version", 20)
+        require_text(self.title, "title", MAX_TITLE_CHARS)
+        require_text(self.classifier_version, "classifier_version", 20)
         if len(self.claim_subject) > MAX_CLAIM_SUBJECT_CHARS:
             raise InvalidSignalError(SignalInvariant.TEXT_TOO_LONG, "claim_subject is too long")
         if self.counterparty is not None:
-            _require_text(self.counterparty, "counterparty", MAX_COUNTERPARTY_CHARS)
+            require_text(self.counterparty, "counterparty", MAX_COUNTERPARTY_CHARS)
         if self.description is not None:
-            _require_text(self.description, "description", MAX_DESCRIPTION_CHARS)
+            require_text(self.description, "description", MAX_DESCRIPTION_CHARS)
 
     def _check_evidence(self) -> None:
         if not self.evidence:
@@ -689,18 +717,19 @@ _EVIDENCE_CHECK_BY_KIND: dict[SourceKind, EvidenceCheck] = {
     SourceKind.WEB_PAGE: EvidenceCheck.EXCERPT_IN_FETCHED_PAGE,
     SourceKind.FEED_ITEM: EvidenceCheck.EXCERPT_IN_FETCHED_FEED,
     SourceKind.NEWS_INDEX_RECORD: EvidenceCheck.PROVIDER_METADATA_ONLY,
+    SourceKind.COMMUNITY_POST: EvidenceCheck.EXCERPT_IN_FETCHED_POST,
 }
 
 
 # --- helpers -----------------------------------------------------------------
 
 
-def _require_aware(value: datetime, name: str) -> None:
+def require_aware(value: datetime, name: str) -> None:
     if value.tzinfo is None or value.utcoffset() is None:
         raise InvalidSignalError(SignalInvariant.NAIVE_DATETIME, f"{name} must be timezone-aware")
 
 
-def _require_text(value: str, name: str, max_chars: int) -> None:
+def require_text(value: str, name: str, max_chars: int) -> None:
     if not value or not value.strip():
         raise InvalidSignalError(SignalInvariant.EMPTY_TEXT, f"{name} is empty")
     if len(value) > max_chars:

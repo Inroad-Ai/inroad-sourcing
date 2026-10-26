@@ -23,6 +23,8 @@ from app.models.person_role import PersonRole
 from app.models.research_run import ResearchRun
 from app.models.signal_collection_state import SignalCollectionState
 from app.models.signal_evidence import SignalEvidence
+from app.models.signal_identity_resolution import SignalIdentityResolution
+from app.models.signal_mention import SignalMention
 from app.models.signal_provider_attempt import SignalProviderAttempt
 from app.models.signal_run import SignalRun
 from app.models.signal_source import SignalSource
@@ -59,6 +61,8 @@ __all__ = [
     "ResearchRun",
     "SignalCollectionState",
     "SignalEvidence",
+    "SignalIdentityResolution",
+    "SignalMention",
     "SignalProviderAttempt",
     "SignalRun",
     "SignalSource",

@@ -74,9 +74,12 @@ class SignalRunResult(BaseModel):
 
 
 class Provenance(BaseModel):
-    claim_source: Literal["company_statement", "third_party_report"]
+    claim_source: Literal["company_statement", "third_party_report", "self_posted_third_party_site"]
     evidence_check: Literal[
-        "excerpt_in_fetched_page", "excerpt_in_fetched_feed", "provider_metadata_only"
+        "excerpt_in_fetched_page",
+        "excerpt_in_fetched_feed",
+        "provider_metadata_only",
+        "excerpt_in_fetched_post",
     ]
     independent_verification: Literal["unverified"]
     publisher_relation: str

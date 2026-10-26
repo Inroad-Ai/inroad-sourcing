@@ -37,6 +37,7 @@ def sha(text: str) -> str:
 
 REVISION = sha("revision-1")
 RECORD_REVISION = sha("gdelt-record-1")
+POST_REVISION = sha("hn-post-1")
 
 
 def published(day: date, source: PublishedAtSource = PublishedAtSource.JSON_LD_DATE_PUBLISHED):
@@ -70,6 +71,21 @@ def index_record(**overrides: Any) -> SourceItem:
         "observed_at": OBSERVED,
         "revision_hash": RECORD_REVISION,
         "provider_seen_at": datetime(2026, 10, 15, 3, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return SourceItem(**values)
+
+
+def hn_post(**overrides: Any) -> SourceItem:
+    values: dict[str, Any] = {
+        "provider": SignalProvider.HN_HIRING,
+        "kind": SourceKind.COMMUNITY_POST,
+        "url": "https://news.ycombinator.com/item?id=2000",
+        "normalized_url": "https://news.ycombinator.com/item?id=2000",
+        "publisher_host": "news.ycombinator.com",
+        "title": "Acme | Senior Backend Engineer | Remote (EU)",
+        "observed_at": OBSERVED,
+        "revision_hash": POST_REVISION,
     }
     values.update(overrides)
     return SourceItem(**values)
@@ -133,6 +149,25 @@ def third_party_candidate(**overrides: Any) -> SignalCandidate:
                 kind=EvidenceKind.PROVIDER_TITLE,
                 matched_rule="funding.named_subject.raises",
                 revision_hash=RECORD_REVISION,
+            ),
+        ),
+    }
+    values.update(overrides)
+    return candidate(**values)
+
+
+def hn_candidate(**overrides: Any) -> SignalCandidate:
+    values: dict[str, Any] = {
+        "signal_type": SignalType.HIRING_ANNOUNCEMENT,
+        "identity": third_party_identity(),
+        "source": hn_post(),
+        "title": "Acme | Senior Backend Engineer | Remote (EU)",
+        "evidence": (
+            excerpt(
+                text="Acme | Senior Backend Engineer | Remote (EU)",
+                kind=EvidenceKind.BODY_TEXT,
+                matched_rule="hn.hiring_thread.header",
+                revision_hash=POST_REVISION,
             ),
         ),
     }
