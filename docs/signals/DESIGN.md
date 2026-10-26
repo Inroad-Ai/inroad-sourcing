@@ -5,7 +5,9 @@ provider, the GDELT provider with its Redis rate gate, and the
 orchestration, arq job and API (section 18).** Every signal flag defaults
 to `false`, so the API refuses new runs and the job collects nothing. No
 collection runs anywhere until each provider has been validated against
-real sources and the gates in section 15 are recorded.
+real sources and the gates in section 15 are recorded. Hacker News hiring
+posts, the first free third-party source, are being added in slices
+(section 19).
 
 This document is the contract for PR #7. Where code and this document
 disagree, one of them has a bug - fix whichever is wrong, don't let them
@@ -383,8 +385,9 @@ nothing calls it, and enabling it requires every gate in section 15.
 SEC EDGAR Form D (US-only; needs a deliberate domain -> CIK design, since
 filings carry issuer names and addresses but no website; requires a
 declared User-Agent with a contact address; 10 requests/s), Google News RSS
-(reportedly for non-commercial use), Hacker News (discussion, not events),
-paid vendors.
+(reportedly for non-commercial use), paid vendors. Hacker News was deferred
+here as discussion, not events; its monthly hiring threads are now in
+scope as their own source (section 19).
 
 ## 7. Deduplication
 
@@ -1331,3 +1334,103 @@ no observations, so it records the attempt only.
   purged), lifecycle, and `currency` computed at read time. Invalidated
   signals are excluded unless `include_invalidated=true`; their history is
   kept either way.
+
+## 19. Hacker News hiring posts (in progress)
+
+Status: **slice 1 built - the parser (`app/signals/hn.py`) and an offline
+measurement script (`scripts/measure_hn_parser.py`).** Nothing fetches
+Hacker News yet, nothing is stored, and no flag exists. Paid sources are out
+of scope; this is the first of the free third-party sources.
+
+### Why this source
+
+The monthly "Ask HN: Who is hiring?" thread is companies, usually a founder
+or an engineer, stating that they are hiring, in a mostly regular header
+(`Company | Role | Location | ...`). Measured on the July-September 2026
+threads: 227-258 top-level posts each, 84-91% with a `|` header, 86-87%
+with at least one link.
+
+Access is the official API (`hacker-news.firebaseio.com/v0`): no key, and
+its README says "There is currently no rate limit". No usage terms are
+published, so we keep to short excerpts and structured fields (section 8)
+and pace requests ourselves. Algolia's HN search is a third-party copy: it
+can lag, and a post missing from it is not proof of deletion. It is used
+only for offline measurement, never by the product.
+
+Free sources considered and not used: Reddit (its free Data API tier is
+non-commercial), LinkedIn and X (no free legitimate access to posts), Google
+News RSS (reportedly non-commercial). Press-wire feeds and Bluesky wait on a
+terms check. SEC EDGAR Form D is the next source and gets its own section.
+
+### Rules
+
+- **Only the hiring thread.** A thread counts only if `whoishiring` posted
+  it as a story titled exactly `Ask HN: Who is hiring? (<Month> <YYYY>)`.
+  "Who wants to be hired?" is people describing themselves; it is never
+  read.
+- **Only posts.** A post is a live top-level comment of that thread.
+  Replies, deleted and dead items are not posts.
+- **No author.** The poster's username is never kept; the parser's output
+  has no field for it.
+- **A post is the poster's claim.** It is not the company's own statement
+  and not a press report, so it will carry its own `claim_source`
+  (`self_posted_third_party_site`, a later slice). Nothing is "verified".
+- **No signal without a match.** A post names a company; it never proves
+  which domain that company owns. The parser does not guess. A signal is
+  created only once a mention is matched to a domain with recorded proof
+  (a later slice); a post that cannot be matched stays unmatched.
+- **Links are data.** The parser never fetches a link. Each link is kept
+  normalized, with its host, and with the ATS board it points at when
+  `app/ats/detector.py` recognizes one. Links back to HN are dropped.
+- **Malformed is not empty.** A body that is not a JSON object with an id
+  is `HnParseError`; the API's `null` means an unknown id.
+
+### Parser output (`HnPost`)
+
+`item_id`, `thread_id`, `posted_at` (the item's time), `status`
+(`parsed` | `no_header` | `no_company`), `header` (the first line as plain
+text, at most 300 characters - the future evidence excerpt), `company_name`
+(the first header field without URLs or trailing parenthetical notes such
+as "(YC W24)"), `header_fields` (the other fields as written), `links`.
+Role, location and remote are not classified: no consumer needs them yet,
+and the raw fields keep that possible later. When a header has no `|`, an
+em or en dash with spaces around it separates fields instead; a plain
+hyphen never does. A first field that reads as a role, a work mode, a
+location list (a comma) or a sentence about hiring is `no_company`, not a
+name.
+
+Measured on the September 2026 thread through the official API
+(`docs/signals/validation/evidence/hn-parser-2026-09.json`, counts only):
+248 live posts, 227 `parsed` (91.5%), 8 `no_company`, 13 `no_header`;
+86.7% of posts carry a link and 16.5% a recognized ATS board. Reviewing all
+227 names by hand found one wrong ("NYC", a location in the company slot).
+A plain-hyphen separator was tried and dropped: on this thread it added one
+right company and one wrong one. The parser is not the safety boundary for
+a wrong name - matching is: no company site is named "NYC".
+
+### Schedule (planned)
+
+Measured on the same three threads: 58-72% of posts arrive on day 1,
+75-89% by day 3, 89-94% by day 7 and all of them by day 14, after which the
+thread takes no new comments. So: every 3 hours on days 0-2, daily on days
+3-14, one final pass on day 14 that also re-checks every post for deletion,
+then stop. Later polls fetch only ids not seen before. About 500-700
+requests a month.
+
+### Currency (planned)
+
+A hiring post is current until the next month's thread closes (about 45
+days), not the 90-day `hiring_announcement` window; a company that posts
+again renews it.
+
+### Slices
+
+| # | Slice | State |
+|---|---|---|
+| 1 | Parser and offline measurement | built |
+| 2 | Fetcher: official API through `SafeFetcher`, exact host, budget, size cap | planned |
+| 3 | Mentions and identity resolutions (migration), new `claim_source` values | planned |
+| 4 | Matching: link -> homepage -> the site's own name must match the post | planned |
+| 5 | Intake cron, lease and flag (default `false`) | planned |
+| 6 | Persistence through `apply_signal_batch`; deletion retires the signal | planned |
+| 7 | Live validation on a small sample, reviewed by hand, recorded here | planned |

@@ -321,6 +321,22 @@ test enforces no network imports).
 - **Signal tables reference only each other.** No foreign key into
   `research_runs` or any other table, and no change to existing tables.
 
+## Hacker News hiring posts (in progress)
+
+Authorized scope: the monthly "Ask HN: Who is hiring?" thread as a free
+third-party source of hiring claims, built in slices.
+`docs/signals/DESIGN.md` section 19 is the contract. Built so far: the
+pure parser, `app/signals/hn.py`, and the offline
+`scripts/measure_hn_parser.py`. Nothing fetches HN yet.
+
+- Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
+  product code.
+- Only `whoishiring`'s "Who is hiring?" threads and their live top-level
+  comments. "Who wants to be hired?" is never read, and a poster's
+  username is never kept.
+- A post never becomes a signal without a domain match backed by recorded
+  proof. Don't guess a domain from a company name.
+
 ## Structured dossier, freshness reuse and company discovery (2026-10-24)
 
 See `inroad-docs/docs/architecture/sourcing-migration.md` for the full
@@ -428,7 +444,8 @@ stays in `inroad-api`, per user; no vendor adapter here, D1 in
 `docs/people/DESIGN.md`), **contact ranking or reachability** (that is
 `inroad-intelligence`'s), **browser automation** (Playwright/Selenium), **any fetch
 fallback beyond the Olostep gap-filling and discovery above**,
-**third-party news sources beyond PR #7's approved list**, a **companies
+**third-party news sources beyond PR #7's approved list and the Hacker
+News hiring threads**, a **companies
 table**, and **matching/ranking/outreach**.
 Don't get ahead of the task.
 
