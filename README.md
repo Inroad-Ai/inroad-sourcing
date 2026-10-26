@@ -27,7 +27,7 @@ way.
 
 Today a research run is: website discovery -> controlled crawl (PR #4) ->
 budgeted Olostep gap-filling (when enabled) -> LLM extraction with verified
-evidence (PR #5, Anthropic or Gemini) alongside ATS job ingestion (PR #6,
+evidence (PR #5, Anthropic, Gemini, Groq or ModelScope) alongside ATS job ingestion (PR #6,
 when enabled) -> one fenced completion; the result is read as dossier v2.
 Company discovery, people runs (PR #8) and signal runs (PR #7) are separate
 run types. See "API contract" below for the routes. The PR-by-PR history
@@ -132,7 +132,7 @@ admit one without a verified token. They are read at startup.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` | Extraction provider (`anthropic` or `gemini`; `GEMINI_MODEL` has no default) |
+| `LLM_PROVIDER` | `anthropic` | Extraction provider (`anthropic`, `gemini`, `groq`, or `modelscope`; `GEMINI_MODEL`/`GROQ_MODEL`/`MODELSCOPE_MODEL` have no default) |
 | `OLOSTEP_COLLECTION_ENABLED` | `false` | Olostep gap-filling during research (at most `OLOSTEP_MAX_CALLS_PER_RUN`, 4) |
 | `COMPANY_DISCOVERY_ENABLED` | `false` | `/v1/company-discovery`; the job re-checks it (8 Olostep calls per run, 20 runs/h per caller) |
 | `JOB_INGESTION_ENABLED` | `false` | ATS openings from Greenhouse/Lever/Ashby |
@@ -446,7 +446,7 @@ See `.env.example` for the full list with explanations. At minimum:
 | `DATABASE_URL` | Postgres connection string (asyncpg driver) | empty; required outside `development` |
 | `REDIS_URL` | Redis connection string for arq | `redis://localhost:6379` |
 | `ARQ_QUEUE_NAME` | This service's own arq queue | `arq:sourcing` |
-| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`, `OLOSTEP_API_KEY` | Provider keys (sourcing's own, never copied from `inroad-api`) | empty |
+| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` / `MODELSCOPE_API_KEY`, `OLOSTEP_API_KEY` | Provider keys (sourcing's own, never copied from `inroad-api`) | empty |
 | `SERVICE_AUTH_TRUSTED_ISSUERS` | A-03 verification keys | empty (every `/v1/*` route `503`) |
 
 Collector flags and allow-lists: see "Feature flags and defaults" above.
@@ -473,9 +473,9 @@ SOURCING_TEST_DB_NAME=inroad_sourcing_p4_test \
 (`inroad-docs/docs/architecture/sourcing-migration.md` section 12 lists the
 migration tests that are skipped in that shared-machine run.)
 
-`tests/conftest.py` blanks every provider key (Anthropic, Gemini, Olostep),
-turns Olostep collection and company discovery off and pins
-`LLM_PROVIDER=anthropic` whatever `.env` says, and refuses any DNS lookup of
+`tests/conftest.py` blanks every provider key (Anthropic, Gemini, Groq,
+ModelScope, Olostep), turns Olostep collection and company discovery off and
+pins `LLM_PROVIDER=anthropic` whatever `.env` says, and refuses any DNS lookup of
 a non-loopback name and any non-loopback connection - so a missing mock
 fails instead of reaching, and billing, a provider.
 
