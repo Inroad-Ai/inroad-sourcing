@@ -395,6 +395,30 @@ contract.
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
   Ranking is not done here: that is inroad-api's matching Stage B.
 
+## Structured LLM providers
+
+`app/domain/llm.py`'s `StructuredLLMProvider` is the only extraction seam;
+every extractor calls `generate_structured(system_prompt=, source_data=,
+schema=)` and never an SDK directly. Concrete providers live in `app/llm/`
+and are the only modules allowed to import an LLM SDK:
+
+- `anthropic_provider.py` (Anthropic), `gemini_provider.py` (Gemini).
+- `groq_provider.py`, `modelscope_provider.py`: both OpenAI-compatible,
+  built on the one `openai` SDK with a per-provider `base_url`, sharing
+  `chat_completion_provider.py` for retry, truncation, budget, validation
+  and error mapping. ModelScope sends `enable_thinking=false`.
+
+`LLM_PROVIDER` (`anthropic` | `gemini` | `groq` | `modelscope`) selects one
+in `app/jobs/research_company.py` (`_extraction_provider`,
+`EXTRACTION_PROVIDERS`); the default stays `anthropic`. Only the selected
+provider is built, so only its key is required. Keys are SecretStr and never
+logged; models (`GROQ_MODEL`, `MODELSCOPE_MODEL`, like `GEMINI_MODEL`) have
+no default. Every provider reserves the run's `LLMCallBudget` before each
+request, enforces `LLM_MAX_OUTPUT_TOKENS`/`LLM_MAX_INPUT_TOKENS`, puts
+untrusted `source_data` only in the user message, and uses tenacity as the
+one retry layer (SDK retries off). Adding a provider SDK is a dependency
+decision - see "Ambiguity".
+
 ## Security boundary
 
 `/v1/company-research`, `/v1/company-discovery`, `/v1/company-people` and

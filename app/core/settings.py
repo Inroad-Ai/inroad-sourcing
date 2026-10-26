@@ -38,12 +38,20 @@ class Settings(BaseSettings):
     # non-env-driven application-policy limits (max_documents, etc).
     # Which StructuredLLMProvider research extraction uses. Only the chosen
     # provider's key is needed.
-    llm_provider: Literal["anthropic", "gemini"] = "anthropic"
+    llm_provider: Literal["anthropic", "gemini", "groq", "modelscope"] = "anthropic"
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-4-5-20251001"
     gemini_api_key: str = ""
     # No default: set it to a model you have confirmed your key can use.
     gemini_model: str = ""
+    # Groq and ModelScope, both OpenAI-compatible (app/llm/groq_provider.py,
+    # app/llm/modelscope_provider.py). Keys are SecretStr, never logged; no
+    # model default, same as GEMINI_MODEL - name one your key can use.
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = ""
+    modelscope_api_key: SecretStr = SecretStr("")
+    modelscope_model: str = ""
+    modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
     # Thinking control, at most one of the two. Unset: the model's default.
     # Gemini 3.x models take a level (minimal/low/medium/high; not every
     # model has every level); 2.5 models take a token budget (0 = off where
