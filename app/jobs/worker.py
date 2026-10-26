@@ -27,11 +27,7 @@ from app.jobs.collect_company_signals import (
 from app.jobs.discover_companies import JOB_TIMEOUT_SECONDS as DISCOVERY_JOB_TIMEOUT_SECONDS
 from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEEP_MINUTES
 from app.jobs.discover_companies import discover_companies, recover_discovery_runs
-from app.jobs.hn_intake import CRON_MINUTE as HN_INTAKE_MINUTE
-from app.jobs.hn_intake import INTERVAL_HOURS as HN_INTAKE_INTERVAL_HOURS
-from app.jobs.hn_intake import JOB_ID as HN_INTAKE_JOB_ID
-from app.jobs.hn_intake import JOB_TIMEOUT_SECONDS as HN_INTAKE_TIMEOUT_SECONDS
-from app.jobs.hn_intake import intake_hn_hiring
+from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
 from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
@@ -92,16 +88,8 @@ class WorkerSettings:
             run_at_startup=False,
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
-        # The fixed job id keeps it to one run at a time across workers.
-        cron(
-            intake_hn_hiring,
-            hour=set(range(0, 24, HN_INTAKE_INTERVAL_HOURS)),
-            minute=HN_INTAKE_MINUTE,
-            run_at_startup=False,
-            unique=True,
-            job_id=HN_INTAKE_JOB_ID,
-            timeout=HN_INTAKE_TIMEOUT_SECONDS,
-        ),
+        # Its fixed job id keeps it to one run at a time across workers.
+        hn_intake_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

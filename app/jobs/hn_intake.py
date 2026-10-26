@@ -12,6 +12,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from arq import cron
+from arq.cron import CronJob
+
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.domain.signal_policy import DEFAULT_HN_POLICY
@@ -42,6 +45,20 @@ async def intake_hn_hiring(ctx: dict[str, Any]) -> None:
         await build_intake().run()
     except Exception as exc:  # noqa: BLE001 - logged without its message; the next run retries
         logger.error("signals.hn.intake_failed", extra={"extra_fields": exception_fields(exc)})
+
+
+def cron_job() -> CronJob:
+    """The schedule, shared by the production and local workers so neither
+    can drift from the other - above all the fixed job id."""
+    return cron(
+        intake_hn_hiring,
+        hour=set(range(0, 24, INTERVAL_HOURS)),
+        minute=CRON_MINUTE,
+        run_at_startup=False,
+        unique=True,
+        job_id=JOB_ID,
+        timeout=JOB_TIMEOUT_SECONDS,
+    )
 
 
 def build_intake() -> HnIntake:

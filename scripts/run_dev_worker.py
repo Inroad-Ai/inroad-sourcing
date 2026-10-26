@@ -5,7 +5,9 @@
   of the local profiles' own database, Redis DB and queue, so it can never
   consume another environment's jobs;
 - runs company research, company signals and company people, each with its
-  recovery sweep (acting only on that profile's own database);
+  recovery sweep (acting only on that profile's own database), and the
+  Hacker News hiring intake on the production schedule (it does nothing
+  unless HN_INTAKE_ENABLED);
 - uses stub extraction unless --extraction gemini (bounded by
   --max-llm-calls per run, every retry included) or --extraction fixture
   (no model: one "[fixture]" fact per page, quoting the page verbatim, so
@@ -49,6 +51,7 @@ from app.domain.research_outcomes import RESEARCH_JOB_NAME  # noqa: E402
 from app.jobs import collect_company_people as people_job  # noqa: E402
 from app.jobs import collect_company_signals as signals_job  # noqa: E402
 from app.jobs import discover_companies as discovery_job  # noqa: E402
+from app.jobs import hn_intake as hn_intake_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
 
@@ -77,6 +80,9 @@ ALLOWED_FLAGS = frozenset(
         "people_provider_first_party_enabled",
         "people_read_enabled",
         "company_discovery_enabled",
+        # Validated end to end (docs/signals/DESIGN.md section 19): reads the
+        # public HN API and company homepages, robots.txt first.
+        "hn_intake_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -249,6 +255,7 @@ def build_worker(
                 minute=set(range(0, 60, people_job.SWEEP_INTERVAL_MINUTES)),
                 run_at_startup=False,
             ),
+            hn_intake_job.cron_job(),
         ],
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),
@@ -316,6 +323,7 @@ async def main(argv: list[str] | None = None) -> int:
         for name, on in (
             ("signals", settings.signal_collection_enabled),
             ("people", settings.people_collection_enabled),
+            ("hn", settings.hn_intake_enabled),
         )
         if on
     ]

@@ -59,3 +59,18 @@ def test_the_worker_runs_it_every_three_hours_one_at_a_time():
     assert cron.timeout_s == job.JOB_TIMEOUT_SECONDS
     # The run must end long before the next one is due.
     assert job.JOB_TIMEOUT_SECONDS < job.INTERVAL_HOURS * 3600 / 4
+
+
+def test_the_local_worker_schedules_the_same_cron():
+    from scripts.run_dev_worker import build_worker
+
+    worker = build_worker(mock_olostep=True)
+    (local,) = [c for c in worker.cron_jobs if c.coroutine is job.intake_hn_hiring]
+    production = job.cron_job()
+    assert (local.hour, local.minute, local.job_id, local.unique, local.timeout_s) == (
+        production.hour,
+        production.minute,
+        production.job_id,
+        production.unique,
+        production.timeout_s,
+    )
