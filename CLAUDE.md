@@ -7,9 +7,10 @@ change.
 
 Inroad's sourcing service: everything that fetches the outside world. One of
 the repos under the `Inroad-Ai` GitHub org (`inroad-api`, `inroad-web`,
-`inroad-sourcing`, `inroad-intelligence` (reserved, nothing built yet), plus
-`inroad-docs` for architecture and planning docs). It is called only by
-`inroad-api`, never by the browser. The current-state architecture (services,
+`inroad-sourcing`, `inroad-intelligence` (matching: the opportunity feed),
+plus `inroad-docs` for architecture and planning docs). It is called by
+`inroad-api`, and by `inroad-intelligence` for the signal feed
+(`GET /v1/company-signals/feed`) only, never by the browser. The current-state architecture (services,
 data flow, who owns what) is `inroad-docs`'s
 `docs/architecture/system-architecture.md`; read it, and
 `docs/six-month-plan.md` §13 for the service split rationale, before making a
@@ -435,6 +436,14 @@ and its scope (`research:collect`, `research:read` - also used by
 a verified token, and never verify against a key a token points at.
 Signal collection stays disabled behind its flags and DESIGN.md section 15's
 gates even though the routes now authenticate.
+
+`GET /v1/company-signals/feed` is the one route a second service reads:
+active signals across every company, oldest first by `(created_at, id)`,
+with a cursor or a `since` time, for `inroad-intelligence`'s opportunity
+matching (`inroad-docs` `docs/architecture/opportunity-feed.md` 3.1). Same
+`signals:read` scope; `SIGNAL_READ_CALLERS` must list `inroad-intelligence`
+and `SERVICE_AUTH_TRUSTED_ISSUERS` its public key. Public fields only, as
+everywhere here.
 
 ## Database rules
 

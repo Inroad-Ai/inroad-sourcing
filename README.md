@@ -12,8 +12,8 @@ Everything that fetches the outside world. One of the repos under the
   crawling, Olostep gap-filling, LLM extraction with evidence, ATS job
   boards, public people named on company pages, news and signals, freshness.
   Holds no user data.
-- `inroad-intelligence` — reserved (scoring and learning later); nothing
-  built yet
+- `inroad-intelligence` — matching (the opportunity feed); reads this
+  service's signal feed
 - `inroad-docs` — architecture and planning documentation
 
 The current-state architecture (diagrams, data flow, ownership, flags) is
@@ -122,6 +122,7 @@ is a `404`. `POST`s are idempotent per (caller, `request_id`) and return
 | `POST /v1/company-signals` | `signals:collect` | `{domain, request_id}`; `503` while signal collection or every provider is disabled |
 | `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run and per-provider summary |
 | `GET /v1/company-signals?domain=` | `signals:read` | Signals, newest first, with coverage |
+| `GET /v1/company-signals/feed?cursor=\|since=&limit=` | `signals:read` | Active signals across every company, oldest first by `(created_at, id)`, for `inroad-intelligence`; resume from `next_cursor` |
 
 `GET /health` and `GET /ready` need no token.
 
@@ -327,6 +328,7 @@ POST /v1/company-signals -> signal_runs row -> arq collect_company_signals
     -> run verdict + per-provider summary
 GET  /v1/company-signals/runs/{id}     the run and its summary
 GET  /v1/company-signals?domain=...    signals, newest first, with coverage
+GET  /v1/company-signals/feed          every company's active signals, oldest first (intelligence)
 ```
 
 - **Nothing is "verified".** Each signal says who claims it

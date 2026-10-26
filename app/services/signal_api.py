@@ -44,7 +44,12 @@ from app.core.settings import settings
 from app.db import hn_threads as hn_threads_db
 from app.db import signal_reads as reads_db
 from app.db import signal_run as run_db
-from app.domain.signal_freshness import CurrencyInput, assess_currency, currency_bounds
+from app.domain.signal_freshness import (
+    CurrencyAssessment,
+    CurrencyInput,
+    assess_currency,
+    currency_bounds,
+)
 from app.domain.signal_lifecycle import SignalLifecycleStatus
 from app.domain.signals import (
     DatePrecision,
@@ -63,12 +68,15 @@ from app.schemas.company_signals import (
     CurrencyView,
     EventDateView,
     EvidenceView,
+    FeedEventDate,
     LifecycleView,
     Provenance,
     ProviderCoverage,
     PublishedAtView,
     RunError,
     SignalDates,
+    SignalFeedItem,
+    SignalFeedResponse,
     SignalListResponse,
     SignalRunResult,
     SignalRunSummary,
@@ -81,6 +89,7 @@ from app.utils.domain import is_valid_domain, normalize_domain
 logger = logging.getLogger(__name__)
 
 MAX_PAGE_SIZE = 100
+MAX_FEED_PAGE_SIZE = 200
 _RUN_NOT_FOUND = AppError("signal_run_not_found", "Signal run not found", status_code=404)
 _QUOTA_UNAVAILABLE = AppError(
     "quota_unavailable", "Request quotas cannot be checked right now.", status_code=503
@@ -300,14 +309,73 @@ async def _coverage(db: AsyncSession, domain: str) -> list[ProviderCoverage]:
     return coverage
 
 
-def _signal_view(row, evidence_rows, now: datetime) -> SignalView:  # type: ignore[no-untyped-def]
-    event_date = _event_date(row)
-    published = (
-        PublishedAt(row.published_at, PublishedAtSource(row.published_at_source))
-        if row.published_at is not None
-        else None
+async def signal_feed(
+    db: AsyncSession, *, limit: int, cursor: str | None, since: datetime | None = None
+) -> SignalFeedResponse:
+    """Active signals across every company, oldest first, for a consumer
+    that keeps its own position (inroad-docs opportunity-feed.md 3.1):
+    after `cursor`, or written at or after `since` - which lets a consumer
+    re-read a window it may have missed - but not both."""
+    if not 1 <= limit <= MAX_FEED_PAGE_SIZE:
+        raise AppError("invalid_limit", f"limit must be 1..{MAX_FEED_PAGE_SIZE}", status_code=422)
+    after = _feed_position(cursor, since)
+    now = datetime.now(UTC)
+    rows = await reads_db.list_feed(db, after=after, limit=limit)
+    evidence = await reads_db.current_evidence(
+        db, signals=[(row.id, row.current_revision_id) for row in rows]
     )
-    currency = assess_currency(
+    items = [_feed_item(row, evidence.get(row.id, []), now) for row in rows]
+    next_cursor = _encode_cursor(rows[-1].created_at, rows[-1].id) if rows else cursor
+    return SignalFeedResponse(generated_at=now, items=items, next_cursor=next_cursor)
+
+
+def _feed_position(cursor: str | None, since: datetime | None) -> tuple[datetime, UUID] | None:
+    if cursor and since is not None:
+        raise AppError("invalid_position", "Pass cursor or since, not both", status_code=422)
+    if cursor:
+        return _decode_cursor(cursor)
+    if since is None:
+        return None
+    if since.tzinfo is None:
+        raise AppError("invalid_since", "since must carry a time zone", status_code=422)
+    # The nil UUID sorts first, so (since, nil) admits every row written at `since`.
+    return since.astimezone(UTC), UUID(int=0)
+
+
+def _feed_item(row, evidence_rows, now: datetime) -> SignalFeedItem:  # type: ignore[no-untyped-def]
+    event_date = _event_date(row)
+    published = _published(row)
+    excerpt = next((item.excerpt for item in evidence_rows if item.excerpt), None)
+    return SignalFeedItem(
+        signal_id=row.id,
+        domain=row.domain,
+        signal_type=row.signal_type,
+        provider=row.provider,
+        claim_source=row.claim_source,
+        title=row.title,
+        url=row.normalized_url,
+        excerpt=excerpt,
+        event_date=FeedEventDate(
+            start=event_date.start,
+            precision=event_date.precision.value,
+            basis=event_date.basis.value,
+        )
+        if event_date
+        else None,
+        published_at=published.value if published else None,
+        is_current=_currency(row, event_date, published, now).is_current,
+        created_at=row.created_at,
+    )
+
+
+def _published(row) -> PublishedAt | None:  # type: ignore[no-untyped-def]
+    if row.published_at is None:
+        return None
+    return PublishedAt(row.published_at, PublishedAtSource(row.published_at_source))
+
+
+def _currency(row, event_date, published, now: datetime) -> CurrencyAssessment:  # type: ignore[no-untyped-def]
+    return assess_currency(
         CurrencyInput(
             signal_type=SignalType(row.signal_type),
             lifecycle_status=SignalLifecycleStatus(row.lifecycle_status),
@@ -317,6 +385,12 @@ def _signal_view(row, evidence_rows, now: datetime) -> SignalView:  # type: igno
         ),
         now=now,
     )
+
+
+def _signal_view(row, evidence_rows, now: datetime) -> SignalView:  # type: ignore[no-untyped-def]
+    event_date = _event_date(row)
+    published = _published(row)
+    currency = _currency(row, event_date, published, now)
     return SignalView(
         id=row.id,
         signal_type=row.signal_type,
@@ -396,8 +470,8 @@ def _event_date(row) -> EventDate | None:  # type: ignore[no-untyped-def]
         return None
 
 
-def _encode_cursor(first_observed_at: datetime, signal_id: UUID) -> str:
-    raw = json.dumps([first_observed_at.isoformat(), str(signal_id)]).encode()
+def _encode_cursor(at: datetime, signal_id: UUID) -> str:
+    raw = json.dumps([at.isoformat(), str(signal_id)]).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
