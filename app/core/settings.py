@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # registry and no recent research discovery. Off: it does not honour
     # robots Disallow (docs/signals/DESIGN.md 15.3 gate 7).
     signal_discovery_fallback_enabled: bool = False
+    # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
+    # Off: the cron then does nothing, and re-checks this on every run.
+    hn_intake_enabled: bool = False
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

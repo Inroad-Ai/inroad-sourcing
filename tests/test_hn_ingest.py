@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -16,51 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.budget import FeedBudget
 from app.domain.signal_identity import (
-    Mention,
-    ProofKind,
-    ProofStep,
-    Resolution,
-    ResolutionMethod,
     ResolutionStatus,
 )
 from app.domain.signals import SignalFailureCode
 from app.services.hn_ingest import HnPostRecorder
-from app.services.identity_matcher import MatchResult, MatchStopped
+from app.services.identity_matcher import MatchStopped
 from app.signals.hn import HnPost, parse_item, parse_post
 from app.signals.hn_claims import post_url
+from tests.hn_helpers import StubMatcher, savepoint_sessions
 
 pytestmark = pytest.mark.asyncio
 
 THREAD_ID = 1000
 POSTED = 1790000000
 HEADER = "Acme | Senior Backend Engineer | Remote (EU)"
-
-
-class StubMatcher:
-    """Answers with the given decisions in turn and counts what it was asked."""
-
-    def __init__(self, *answers: ResolutionStatus | Exception) -> None:
-        self.answers = list(answers)
-        self.asked: list[Mention] = []
-
-    async def match(self, mention: Mention, budget: FeedBudget) -> MatchResult:
-        self.asked.append(mention)
-        answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return MatchResult(resolution=decision(answer), reason=answer.value)
-
-
-def decision(status: ResolutionStatus) -> Resolution:
-    resolved = status is ResolutionStatus.RESOLVED
-    return Resolution(
-        status=status,
-        method=ResolutionMethod.ITEM_LINK_SITE_NAME,
-        decided_at=datetime.now(UTC),
-        resolver_version="site-name-v1",
-        domain="acme.com",
-        proof=(ProofStep(ProofKind.SITE_NAME, "Acme"),) if resolved else (),
-    )
 
 
 def post(item_id: int, text: str = f"{HEADER}<p>We build robots.") -> HnPost:
@@ -77,14 +45,7 @@ def new_id() -> int:
 
 
 def recorder(db: AsyncSession, matcher: StubMatcher) -> HnPostRecorder:
-    connection = db.bind
-
-    def sessions() -> AsyncSession:
-        return AsyncSession(
-            bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
-        )
-
-    return HnPostRecorder(matcher=matcher, sessions=sessions)
+    return HnPostRecorder(matcher=matcher, sessions=savepoint_sessions(db))
 
 
 def budget() -> FeedBudget:

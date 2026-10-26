@@ -5,110 +5,28 @@ synthetic."""
 
 from __future__ import annotations
 
-import asyncio
 import json
-import re
 from dataclasses import replace
 from typing import Any
 
-import httpx
 import pytest
 
 from app.domain.budget import BudgetScope, FeedBudget, SignalBudgetExceededError
 from app.domain.signal_policy import DEFAULT_HN_POLICY, HnIntakePolicy
 from app.domain.signals import SignalFailureCode
 from app.services.hn_client import HnClient, HnFetchError, HnThread
-from app.signals.hn import (
-    HIRING_THREAD_AUTHOR,
-    HN_API_HOST,
-    MAX_ITEM_BYTES,
-    hiring_thread_month,
-    parse_item,
+from app.signals.hn import HN_API_HOST, MAX_ITEM_BYTES, hiring_thread_month, parse_item
+from tests.hn_helpers import (
+    FREELANCER,
+    HIRING,
+    USER_PATH,
+    WANTS,
+    FakeHnApi,
+    answer,
+    comment,
+    story,
+    threads,
 )
-from tests.mock_transport import streaming_response
-
-JSON = {"content-type": "application/json; charset=utf-8"}
-HIRING = 100
-WANTS = 101
-FREELANCER = 102
-USER_PATH = f"/v0/user/{HIRING_THREAD_AUTHOR}.json"
-_ITEM_PATH = re.compile(r"^/v0/item/(\d+)\.json$")
-
-
-def story(item_id: int, title: str, **fields: Any) -> dict[str, Any]:
-    return {"id": item_id, "type": "story", "by": HIRING_THREAD_AUTHOR, "title": title, **fields}
-
-
-def comment(item_id: int, text: str = "Acme | Engineer | Remote", **fields: Any) -> dict[str, Any]:
-    return {
-        "id": item_id,
-        "type": "comment",
-        "parent": HIRING,
-        "time": 1790000000,
-        "text": text,
-        **fields,
-    }
-
-
-def threads() -> dict[int, Any]:
-    return {
-        WANTS: story(WANTS, "Ask HN: Who wants to be hired? (October 2026)"),
-        HIRING: story(HIRING, "Ask HN: Who is hiring? (October 2026)", kids=[1, 2, 3]),
-        FREELANCER: story(FREELANCER, "Ask HN: Freelancer? Seeking freelancer? (October 2026)"),
-    }
-
-
-class FakeHnApi(httpx.AsyncBaseTransport):
-    """Answers like the official API: JSON for users and items, `null` for
-    an unknown item. `overrides` replaces the answer for one path."""
-
-    def __init__(
-        self,
-        items: dict[int, Any] | None = None,
-        *,
-        submitted: list[int] | None = None,
-        overrides: dict[str, httpx.Response] | None = None,
-    ) -> None:
-        self.items = items if items is not None else threads()
-        self.submitted = submitted if submitted is not None else [WANTS, HIRING, FREELANCER]
-        self.overrides = overrides or {}
-        self.requests: list[httpx.URL] = []
-        self.in_flight = 0
-        self.max_in_flight = 0
-
-    def requested_item_ids(self) -> list[int]:
-        return [int(m[1]) for url in self.requests if (m := _ITEM_PATH.match(url.path))]
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request.url)
-        self.in_flight += 1
-        self.max_in_flight = max(self.max_in_flight, self.in_flight)
-        try:
-            await asyncio.sleep(0)  # let concurrent requests overlap
-            return self._answer(request.url.path)
-        finally:
-            self.in_flight -= 1
-
-    def _answer(self, path: str) -> httpx.Response:
-        if path in self.overrides:
-            override = self.overrides[path]
-            return streaming_response(
-                override.status_code, content=override.content, headers=override.headers
-            )
-        if path == USER_PATH:
-            return _json({"id": HIRING_THREAD_AUTHOR, "submitted": self.submitted})
-        match = _ITEM_PATH.match(path)
-        if match is None:
-            return streaming_response(404, content=b"null", headers=JSON)
-        return _json(self.items.get(int(match[1])))
-
-
-def _json(payload: Any) -> httpx.Response:
-    return streaming_response(200, content=json.dumps(payload).encode(), headers=JSON)
-
-
-def answer(status: int, content: bytes = b"null", headers: dict[str, str] | None = None):
-    return httpx.Response(status, content=content, headers=headers or JSON)
 
 
 def client(api: FakeHnApi, **policy: Any) -> HnClient:

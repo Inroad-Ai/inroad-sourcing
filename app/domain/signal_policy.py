@@ -267,6 +267,20 @@ class HnIntakePolicy:
     # the next poll.
     max_posts_per_run: int = 350
     concurrency: int = 4
+    # The schedule, from when the thread was posted: most posts arrive in the
+    # first days (58-72% on day 1), the rest trickle in, and the thread takes
+    # no new comments after 14 days.
+    early_period: timedelta = timedelta(days=3)
+    early_interval: timedelta = timedelta(hours=3)
+    late_interval: timedelta = timedelta(days=1)
+    close_after: timedelta = timedelta(days=14)
+    # A poll counts from when the last one started; this much early is still
+    # on time, so a slow run does not push the next one a whole interval.
+    poll_tolerance: timedelta = timedelta(minutes=15)
+    # Matching a first poll's posts: about two requests per post.
+    match_max_requests: int = 1000
+    match_deadline_seconds: float = 480.0
+    record_concurrency: int = 4
     fetch: SignalFetchPolicy = field(
         default_factory=lambda: SignalFetchPolicy(
             # The API answers directly; a redirect would be a change worth
@@ -278,10 +292,21 @@ class HnIntakePolicy:
     )
 
     def __post_init__(self) -> None:
-        for name in ("max_requests", "max_thread_candidates", "max_posts_per_run", "concurrency"):
+        for name in (
+            "max_requests",
+            "max_thread_candidates",
+            "max_posts_per_run",
+            "concurrency",
+            "match_max_requests",
+            "record_concurrency",
+        ):
             _require_positive(name, getattr(self, name))
-        if self.deadline_seconds <= 0:
-            raise ValueError("deadline_seconds must be positive")
+        if self.deadline_seconds <= 0 or self.match_deadline_seconds <= 0:
+            raise ValueError("deadlines must be positive")
+        if not timedelta(0) < self.early_period < self.close_after:
+            raise ValueError("the early period must end before the thread closes")
+        if not timedelta(0) <= self.poll_tolerance < self.early_interval <= self.late_interval:
+            raise ValueError("intervals must grow and outlast the tolerance")
         if self.max_posts_per_run + self.max_thread_candidates + 2 > self.max_requests:
             raise ValueError("max_requests must cover a full run")
 

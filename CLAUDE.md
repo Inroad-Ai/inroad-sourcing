@@ -336,7 +336,12 @@ history tables (`app/db/signal_identity.py`), and the matcher
 (`app/services/identity_matcher.py`, rules in
 `app/signals/identity_match.py`, live `scripts/probe_hn_matching.py`), and
 the recorder (`app/services/hn_ingest.py`, conversions in
-`app/signals/hn_claims.py`). Nothing runs on a schedule yet.
+`app/signals/hn_claims.py`), and the intake cron (`app/jobs/hn_intake.py`,
+`app/services/hn_intake.py`, progress in `hn_hiring_threads`).
+`HN_INTAKE_ENABLED` defaults to `false` and the job re-checks it on every
+run; keep it off until the end-to-end validation (DESIGN.md section 19,
+slice 8) is recorded. The cron's fixed `job_id` is what keeps it to one run
+at a time: never remove it.
 
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.

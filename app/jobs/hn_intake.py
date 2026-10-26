@@ -1,0 +1,48 @@
+"""arq cron job for the Hacker News hiring intake (DESIGN.md section 19).
+Every 3 hours; does nothing unless HN_INTAKE_ENABLED is set, checked on
+every run, so turning the flag off stops the next run without a deploy.
+
+One run at a time: the cron has a fixed job id, so arq will not enqueue it
+while a previous run is queued or running, and the job's timeout is far
+shorter than the interval. Everything a run writes is safe to repeat, so a
+run started by hand alongside it only repeats work."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from app.core.logging import exception_fields
+from app.core.settings import settings
+from app.domain.signal_policy import DEFAULT_HN_POLICY
+from app.services.hn_client import HnClient
+from app.services.hn_ingest import HnPostRecorder
+from app.services.hn_intake import HnIntake
+from app.services.identity_matcher import SiteNameMatcher
+
+logger = logging.getLogger(__name__)
+
+JOB_ID = "hn-hiring-intake"
+INTERVAL_HOURS = 3
+# Past the hour so a run lands soon after the thread appears (15:00 UTC on
+# the first weekday of the month), and off the minutes other crons use.
+CRON_MINUTE = 17
+# Reading (its own deadline) plus matching (its own deadline) plus the
+# database work around them.
+JOB_TIMEOUT_SECONDS = int(
+    DEFAULT_HN_POLICY.deadline_seconds + DEFAULT_HN_POLICY.match_deadline_seconds + 120
+)
+
+
+async def intake_hn_hiring(ctx: dict[str, Any]) -> None:
+    if not settings.hn_intake_enabled:
+        logger.info("signals.hn.intake_disabled")
+        return
+    try:
+        await build_intake().run()
+    except Exception as exc:  # noqa: BLE001 - logged without its message; the next run retries
+        logger.error("signals.hn.intake_failed", extra={"extra_fields": exception_fields(exc)})
+
+
+def build_intake() -> HnIntake:
+    return HnIntake(client=HnClient(), recorder=HnPostRecorder(matcher=SiteNameMatcher()))

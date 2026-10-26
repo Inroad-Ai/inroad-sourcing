@@ -1337,14 +1337,16 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-5 built - the parser (`app/signals/hn.py`, offline
+Status: **slices 1-6 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
 live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
 and identity resolutions (migration `370d96a80107`), the matcher
-(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`)
-and the recorder (`app/services/hn_ingest.py`, migration
-`5ec3c245aa50`).** Nothing calls the recorder on a schedule yet, and no
-flag exists. Paid sources are out of scope; this is the first
+(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`),
+the recorder (`app/services/hn_ingest.py`, migration `5ec3c245aa50`) and
+the intake job (`app/jobs/hn_intake.py`, `app/services/hn_intake.py`,
+migration `0f1927bd7c61`).** The job is off: `HN_INTAKE_ENABLED` defaults
+to `false`, and it has not run end to end against the real thread yet
+(slice 8). Paid sources are out of scope; this is the first
 of the free third-party sources.
 
 ### Why this source
@@ -1437,14 +1439,62 @@ the same counts as the offline measurement; the latest thread (October
 2026) was found in 2 requests and read in 321 requests and 30 s, 235 of
 266 live posts parsed.
 
-### Schedule (planned)
+### Schedule
 
 Measured on the same three threads: 58-72% of posts arrive on day 1,
 75-89% by day 3, 89-94% by day 7 and all of them by day 14, after which the
 thread takes no new comments. So: every 3 hours on days 0-2, daily on days
 3-14, one final pass on day 14 that also re-checks every post for deletion,
 then stop. Later polls fetch only ids not seen before. About 500-700
-requests a month.
+requests a month to HN, plus about two per new post to company sites.
+
+As built (`app/domain/hn_schedule.py`, limits in `HnIntakePolicy`):
+`next_poll` answers from the thread's stored `posted_at` and the database
+clock. A thread never polled is polled at once; after that a poll is due
+3 hours (days 0-2) or a day (days 3-14) after the last one *started*, less
+15 minutes, so a slow run does not push the next one a whole interval. From
+day 14 the answer is the final pass until it succeeds; a closed thread is
+never polled again.
+
+### Intake job (`intake_hn_hiring`)
+
+An arq cron at minute 17 of every third hour (00:17, 03:17, ... UTC; the
+thread appears about 15:00 UTC on the first weekday of the month). It does
+nothing unless `HN_INTAKE_ENABLED` is true, checked on every run. One run
+at a time: the cron has a fixed job id, so arq will not enqueue it while one
+is queued or running, and its timeout (15 minutes) is far below the
+interval. Every write is safe to repeat, so a run started by hand alongside
+it only repeats work.
+
+One run (`HnIntake.run`):
+
+1. The open thread is the newest row of `hn_hiring_threads` with no
+   `final_pass_at`. With none, the latest "Who is hiring?" thread is looked
+   up (2 requests) and adopted when new; one already closed is left alone.
+2. `next_poll` decides; nothing due means the run ends there, with no
+   request at all.
+3. `start_poll` records the poll's kind and start before any work.
+4. The thread is re-read for its post ids. A poll of new posts reads the
+   ids not in `seen_item_ids`; the final pass reads every id and retries
+   ambiguous decisions. Posts are recorded four at a time
+   (`HnPostRecorder`), matching under its own budget (1000 requests, 480 s).
+5. `finish_poll` stores the outcome and adds to `seen_item_ids` only the ids
+   fully handled: posts recorded, plus deleted and malformed items. A post
+   that failed or was not reached is read again next time. The final pass
+   closes the thread only if it succeeded.
+
+The first failure that would repeat - budget, deadline, rate limit, 5xx,
+network, the database - stops new work and makes the poll `partial` with
+that code. A missing thread, or a failed lookup, is `failed`. Nothing is
+lost, only deferred. `hn_hiring_threads` is progress, not history: it is
+updated in place, with CHECKs on the poll kind, outcome and failure code.
+
+Tested against Postgres with the fake API and a scripted matcher
+(`tests/test_hn_intake.py`): adoption, a run before the next poll is due
+making no request, a later poll reading only the new post, the final pass
+re-reading everything, retrying only the ambiguous decision and closing
+the thread, budget exhaustion leaving the rest for the next run, a final
+pass that does not finish leaving the thread open, and failures.
 
 ### Currency (planned)
 
@@ -1599,6 +1649,6 @@ publication dates it) and lands with the read path.
 | 3 | Mentions and identity resolutions (migration), new `claim_source` values | built |
 | 4 | Matching: link -> homepage -> the site's own name must match the post | built |
 | 5 | Recording: posts, mentions, decisions and signals (`HnPostRecorder`) | built |
-| 6 | Intake job: schedule, feed state and lease, flag (default `false`), new posts only, final pass retries ambiguous decisions | planned |
+| 6 | Intake job: schedule, thread progress, flag (default `false`), new posts only, final pass retries ambiguous decisions | built |
 | 7 | Retiring signals: deleted posts, later decisions that no longer resolve | planned |
 | 8 | Live validation end to end on a disposable database, reviewed by hand | planned |
