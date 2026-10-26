@@ -174,6 +174,14 @@ results, scope policy, classification/priority).
   fetched from this service in this PR - don't "helpfully" start crawling
   a discovered `careers.company.com` link without a deliberate decision
   to extend scope.
+- **Language consistency is deterministic, no LLM:** research output stays
+  in English. `SafeFetcher` sends `Accept-Language: en-US,en;q=0.9`,
+  `app/discovery/locale_filter.py` drops locale-prefixed translations
+  (`/de/about`) on English-default sites so they don't eat crawl slots,
+  `app/extraction/planner.py` prefers English documents (falling back to
+  all when a site has none), and prompts require English fact text while
+  keeping evidence quotes verbatim. A non-English-default site is left
+  untouched so fully non-English companies still produce results.
 
 ## ATS job ingestion (PR #6)
 
