@@ -58,6 +58,8 @@ from app.domain.website_discovery import DiscoveryFatalError
 from app.jobs.job_scan_sink import PersistingJobScanSink
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.gemini_provider import GeminiProvider
+from app.llm.groq_provider import GroqProvider
+from app.llm.modelscope_provider import ModelScopeProvider
 from app.net.containment import HostContainedTransport
 from app.net.olostep import OlostepClient
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
@@ -97,7 +99,7 @@ def _job_sink(claim: ResearchRunClaim) -> PersistingJobScanSink | None:
     return PersistingJobScanSink(session_factory=_sessions, claim=claim)
 
 
-EXTRACTION_PROVIDERS = frozenset({"anthropic", "gemini"})
+EXTRACTION_PROVIDERS = frozenset({"anthropic", "gemini", "groq", "modelscope"})
 
 
 def _extraction_provider(
@@ -107,6 +109,20 @@ def _extraction_provider(
     classes are looked up at call time, so tests can patch them here."""
     if name == "gemini":
         return GeminiProvider(
+            max_output_tokens=limits.llm_max_output_tokens,
+            max_input_tokens=limits.llm_max_input_tokens,
+            max_attempts=limits.extraction.max_attempts,
+            call_budget=budget,
+        )
+    if name == "groq":
+        return GroqProvider(
+            max_output_tokens=limits.llm_max_output_tokens,
+            max_input_tokens=limits.llm_max_input_tokens,
+            max_attempts=limits.extraction.max_attempts,
+            call_budget=budget,
+        )
+    if name == "modelscope":
+        return ModelScopeProvider(
             max_output_tokens=limits.llm_max_output_tokens,
             max_input_tokens=limits.llm_max_input_tokens,
             max_attempts=limits.extraction.max_attempts,
