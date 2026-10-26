@@ -143,6 +143,9 @@ class PublishedAtSource(StrEnum):
     META_ARTICLE_PUBLISHED_TIME = "meta_article_published_time"
     FEED_PUBLISHED = "feed_published"
     TIME_ELEMENT = "time_element"
+    # The time the source's own API gives as when the item was posted (a
+    # community post's submission time), not a time anyone else observed.
+    PROVIDER_ITEM_TIME = "provider_item_time"
 
 
 # --- claim provenance --------------------------------------------------------

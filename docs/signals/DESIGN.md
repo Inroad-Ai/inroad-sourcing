@@ -1337,13 +1337,14 @@ no observations, so it records the attempt only.
 
 ## 19. Hacker News hiring posts (in progress)
 
-Status: **slices 1-4 built - the parser (`app/signals/hn.py`, offline
+Status: **slices 1-5 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
 live `scripts/probe_hn_intake.py`), the vocabulary and tables for mentions
-and identity resolutions (migration `370d96a80107`), and the matcher
-(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`).**
-Nothing runs on a schedule yet, nothing writes the new tables outside
-tests, and no flag exists. Paid sources are out of scope; this is the first
+and identity resolutions (migration `370d96a80107`), the matcher
+(`app/services/identity_matcher.py`, live `scripts/probe_hn_matching.py`)
+and the recorder (`app/services/hn_ingest.py`, migration
+`5ec3c245aa50`).** Nothing calls the recorder on a schedule yet, and no
+flag exists. Paid sources are out of scope; this is the first
 of the free third-party sources.
 
 ### Why this source
@@ -1491,11 +1492,11 @@ FKs are RESTRICT and stay inside the signal tables. The same migration fixes
 a NULL `TG_ARGV` and raised 22004 instead of 55000 (`signal_source_absences`
 had the same path; the update was refused either way).
 
-Not yet enforced, because nothing creates HN signals yet: that a
-`company_signals` row from `hn_hiring` exists only for a domain its post's
-current resolution resolved to. Slice 6 enforces it in the same transaction
-that writes the signal, and retires signals whose resolution is later
-rejected.
+An `hn_hiring` signal exists only for a domain its post's resolution
+resolved to: the only code that builds one, `hn_claims.hiring_claim`,
+refuses any other decision, and the recorder writes the decision and the
+signal in one transaction. Retiring a signal whose post is deleted, or
+whose later decision no longer resolves, is slice 7.
 
 ### Matching a mention to a domain (`item_link_site_name`)
 
@@ -1548,6 +1549,47 @@ checked by hand against the post and the site: none was wrong. The first
 pass, site names only and exact, resolved 83; the 52 added by leading-word
 and title matching were each checked the same way.
 
+### Recording a post (`HnPostRecorder`)
+
+`app/signals/hn_claims.py` turns a parsed post into the signal model, pure:
+
+- **Source item.** `hn_hiring` / `community_post`, URL
+  `https://news.ycombinator.com/item?id=<id>` (also the normalized URL, so
+  the source key is stable), titled by the header, revision hash = sha256
+  of the post's text (an edit is a new revision), `published_at` = the
+  item's `time` with source `provider_item_time` (migration
+  `5ec3c245aa50`: the site's own API says when it was posted). A post whose
+  first line has no text is not stored.
+- **Mention.** The header's company and the post's links (ATS boards
+  marked).
+- **Claim**, for a resolved decision only: `hiring_announcement` about the
+  resolved domain, `third_party` / `named_subject` with the post's company
+  as `matched_alias`, `company_site` = the domain, evidence = the header as
+  `body_text` (rule `hn.hiring_thread.post_header`), no event date.
+
+`HnPostRecorder.record(post, budget, retry_ambiguous=False)`:
+
+1. One transaction (with the PR #6 lock and statement timeouts): the
+   database clock, the source item and revision (`observe_source`, shared
+   with company runs, with no provider attempt), the mention, and the
+   mention's current decision. Committed.
+2. No transaction: if there is no decision yet - or the caller asks and
+   the current one is `ambiguous` - the matcher decides. `MatchStopped`
+   propagates and leaves the post stored and undecided.
+3. One transaction: a new decision is stored, and for a resolved one the
+   claim (`observe_claim`, shared with company runs, with no attempt and no
+   run). Committed.
+
+Reading a post again re-observes its revision and its signal (windows
+widen, nothing is duplicated) without asking the matcher. Tested against
+Postgres with a stand-in matcher (`tests/test_hn_ingest.py`); the matcher
+itself was measured live in slice 4.
+
+Currency: with no event date, the read side computes `recency_unconfirmed`
+for these signals, so none is `current` yet. The window in "Currency
+(planned)" above needs a deliberate rule (the post is the statement, so its
+publication dates it) and lands with the read path.
+
 ### Slices
 
 | # | Slice | State |
@@ -1556,6 +1598,7 @@ and title matching were each checked the same way.
 | 2 | Reader: official API through `SafeFetcher`, exact host, budget, size cap | built |
 | 3 | Mentions and identity resolutions (migration), new `claim_source` values | built |
 | 4 | Matching: link -> homepage -> the site's own name must match the post | built |
-| 5 | Intake cron, lease and flag (default `false`) | planned |
-| 6 | Persistence through `apply_signal_batch`; deletion retires the signal | planned |
-| 7 | Live validation on a small sample, reviewed by hand, recorded here | planned |
+| 5 | Recording: posts, mentions, decisions and signals (`HnPostRecorder`) | built |
+| 6 | Intake job: schedule, feed state and lease, flag (default `false`), new posts only, final pass retries ambiguous decisions | planned |
+| 7 | Retiring signals: deleted posts, later decisions that no longer resolve | planned |
+| 8 | Live validation end to end on a disposable database, reviewed by hand | planned |

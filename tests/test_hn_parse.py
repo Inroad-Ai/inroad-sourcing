@@ -21,7 +21,6 @@ from app.signals.hn import (
     PostParseStatus,
     hiring_thread_month,
     item_url,
-    mention_of,
     parse_item,
     parse_post,
     parse_submissions,
@@ -349,25 +348,3 @@ def test_api_urls_are_built_from_ids_on_the_api_host():
     assert user_url(HIRING_THREAD_AUTHOR) == (
         "https://hacker-news.firebaseio.com/v0/user/whoishiring.json"
     )
-
-
-# --- mentions -------------------------------------------------------------------------
-
-
-def test_a_parsed_post_mentions_its_company_with_every_link():
-    result = parsed(
-        'Acme | Engineer<p><a href="https://acme.com/">site</a> '
-        '<a href="https://jobs.lever.co/acme-robotics/1">apply</a>'
-    )
-    mention = mention_of(result)
-    assert mention is not None
-    assert mention.name == "Acme"
-    assert [(link.url, link.board_provider, link.board_token) for link in mention.links] == [
-        ("https://acme.com/", None, None),
-        ("https://jobs.lever.co/acme-robotics/1", "lever", "acme-robotics"),
-    ]
-
-
-@pytest.mark.parametrize("text", ["Rust developer at Acme", "Lead SWE | Toronto"])
-def test_a_post_without_a_company_mentions_nothing(text):
-    assert mention_of(parsed(text)) is None

@@ -334,8 +334,9 @@ pure parser (`app/signals/hn.py`), the reader
 vocabulary plus the `signal_mentions` / `signal_identity_resolutions`
 history tables (`app/db/signal_identity.py`), and the matcher
 (`app/services/identity_matcher.py`, rules in
-`app/signals/identity_match.py`, live `scripts/probe_hn_matching.py`).
-Nothing runs on a schedule yet.
+`app/signals/identity_match.py`, live `scripts/probe_hn_matching.py`), and
+the recorder (`app/services/hn_ingest.py`, conversions in
+`app/signals/hn_claims.py`). Nothing runs on a schedule yet.
 
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.
@@ -348,6 +349,10 @@ Nothing runs on a schedule yet.
   declared name, or only failing that an exact homepage-title segment.
   Never body text, never a name alone, and robots.txt is read first.
   Loosening a rule needs a live re-measurement checked by hand.
+- HN signals are built only by `hn_claims.hiring_claim` from a resolved
+  decision, and written through `signal_ingest.observe_source` /
+  `observe_claim` - the same writes company runs use - never a parallel
+  insert path. Never hold a transaction across the matcher's requests.
 - `hn_hiring` is not a company-run provider: never add it to
   `SignalCollectionPolicy` or the per-company signal run.
 - Mentions and resolutions are history like the other signal tables: insert

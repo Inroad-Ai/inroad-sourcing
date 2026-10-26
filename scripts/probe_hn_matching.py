@@ -29,7 +29,7 @@ from app.domain.budget import FeedBudget  # noqa: E402
 from app.domain.signal_identity import Mention, ProofKind  # noqa: E402
 from app.services.hn_client import HnClient  # noqa: E402
 from app.services.identity_matcher import MatchResult, SiteNameMatcher  # noqa: E402
-from app.signals.hn import mention_of  # noqa: E402
+from app.signals.hn_claims import mention_of  # noqa: E402
 
 CONCURRENCY = 4
 
