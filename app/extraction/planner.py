@@ -11,6 +11,7 @@ follow for their own stages."""
 
 from __future__ import annotations
 
+import re
 import uuid
 from functools import partial
 from typing import TypeVar
@@ -106,12 +107,34 @@ def _round_robin(queues: list[list[T]], limit: int) -> list[T]:
     return taken
 
 
+def _language_subtag(language: str | None) -> str | None:
+    if not language:
+        return None
+    return re.split(r"[-_]", language.strip().lower(), maxsplit=1)[0]
+
+
+def _is_english(doc: CleanDocument) -> bool:
+    # Unknown language (no <html lang>) counts as English: never drop a
+    # document only because the page omitted its language.
+    subtag = _language_subtag(doc.language)
+    return subtag is None or subtag == "en"
+
+
+def _prefer_english(documents: list[CleanDocument]) -> list[CleanDocument]:
+    """Keep only English (or language-unknown) documents, so facts come from
+    English pages. Fully non-English sites have no English document, so fall
+    back to all documents rather than return nothing."""
+    english = [doc for doc in documents if _is_english(doc)]
+    return english if english else list(documents)
+
+
 def select_documents(
     documents: list[CleanDocument], *, policy: ExtractionPolicy
 ) -> list[CleanDocument]:
     """Deterministic, metadata-only selection under max_documents: each
     extractor's best remaining source in turn, so one category of page can't
     take every slot. No duplicate normalized_url."""
+    documents = _prefer_english(documents)
     by_extractor = _sources_by_extractor(documents, policy)
     selected: list[CleanDocument] = []
     seen: set[str] = set()
