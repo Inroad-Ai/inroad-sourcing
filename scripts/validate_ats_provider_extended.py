@@ -311,6 +311,15 @@ def fetch_summary(captures: list[Capture]) -> dict[str, Any]:
     }
 
 
+_LISTING_KEY = {
+    JobProvider.GREENHOUSE: "jobs",
+    JobProvider.ASHBY: "jobs",
+    JobProvider.WORKABLE: "jobs",
+    JobProvider.SMARTRECRUITERS: "content",
+    JobProvider.RECRUITEE: "offers",
+}
+
+
 def listing_state(provider: JobProvider, capture: Capture) -> str:
     """What the capture actually is - never inferred from an entry count."""
     if capture.error is not None:
@@ -318,11 +327,12 @@ def listing_state(provider: JobProvider, capture: Capture) -> str:
     if capture.status != 200:
         return "http_error"
     payload = capture.payload
-    # Lever answers with a bare array; Greenhouse and Ashby with {"jobs": [...]}.
+    # Lever answers with a bare array; the others wrap the list under a
+    # provider-specific key.
     if provider is JobProvider.LEVER:
         entries = payload if isinstance(payload, list) else None
     else:
-        entries = payload.get("jobs") if isinstance(payload, dict) else None
+        entries = payload.get(_LISTING_KEY[provider]) if isinstance(payload, dict) else None
         entries = entries if isinstance(entries, list) else None
     if entries is None:
         return "malformed"
@@ -691,10 +701,166 @@ async def probe_ashby(
     return facts
 
 
+def _recruitee_date(value: Any) -> Any:
+    """Recruitee sends "YYYY-MM-DD HH:MM:SS UTC"; normalize before parsing."""
+    if isinstance(value, str) and value.endswith(" UTC"):
+        return normalize.parse_iso_datetime(value[: -len(" UTC")].replace(" ", "T") + "Z")
+    return normalize.parse_iso_datetime(value)
+
+
+async def probe_smartrecruiters(
+    prober: Prober, adapter: JobBoardAdapter, ref: BoardRef, args: Any
+) -> dict[str, Any]:
+    page_size = DEFAULT_JOB_BOARD_POLICY.page_size
+    listing = await prober.get(adapter, ref, adapter.listing_url(ref, skip=0, limit=page_size))
+    if (failed := unusable_listing(ref.provider, listing)) is not None:
+        return failed
+    swapped = BoardRef(ref.provider, ref.token.swapcase(), ref.region)
+    cased = (
+        await prober.get(adapter, swapped, adapter.listing_url(swapped, skip=0, limit=page_size))
+        if args.case_check and swapped.token != ref.token
+        else None
+    )
+    payload = listing.payload
+    entries = payload.get("content") if isinstance(payload, dict) else None
+    entries = entries if isinstance(entries, list) else []
+    total = payload.get("totalFound") if isinstance(payload, dict) else None
+    ids = [e.get("id") for e in entries]
+    companies = [(e.get("company") or {}).get("identifier") for e in entries]
+    constructed = [
+        f"https://jobs.smartrecruiters.com/{c}/{normalize.coerce_external_id(i)}"
+        for c, i in zip(companies, ids, strict=False)
+        if isinstance(c, str) and normalize.coerce_external_id(i)
+    ]
+    facts: dict[str, Any] = {
+        "listing_state": listing_state(ref.provider, listing),
+        "listing_shape": sorted(payload.keys())
+        if isinstance(payload, dict)
+        else type(payload).__name__,
+        "entries": len(entries),
+        # total_field_verified: on a >100 job board totalFound must exceed the
+        # first page; only then does equality with a full walk prove the count.
+        "total_found": total,
+        "total_found_exceeds_first_page": isinstance(total, int) and total > len(entries),
+        "ids": id_facts(ids),
+        "company_identifier_present": sum(1 for c in companies if isinstance(c, str) and c),
+        "constructed_job_urls": url_facts(constructed, ids, {"jobs.smartrecruiters.com"}),
+        "released_date": date_facts(
+            [e.get("releasedDate") for e in entries], normalize.parse_iso_datetime
+        ),
+        "typeOfEmployment_values": value_counts(
+            [(e.get("typeOfEmployment") or {}).get("label") for e in entries]
+        ),
+        "fields_present_on_every_entry": {
+            f: all(f in e for e in entries)
+            for f in ("id", "name", "releasedDate", "location", "department", "company")
+        },
+        "token_case": {
+            "swapped_token": swapped.token if cased else None,
+            "status": cased.status if cased else None,
+        },
+    }
+    facts["_captures"] = [listing]
+    return facts
+
+
+async def probe_workable(
+    prober: Prober, adapter: JobBoardAdapter, ref: BoardRef, args: Any
+) -> dict[str, Any]:
+    listing = await prober.get(adapter, ref, adapter.listing_url(ref))
+    if (failed := unusable_listing(ref.provider, listing)) is not None:
+        return failed
+    payload = listing.payload
+    entries = payload.get("jobs") if isinstance(payload, dict) else None
+    entries = entries if isinstance(entries, list) else []
+    ids = [e.get("shortcode") for e in entries]
+    facts: dict[str, Any] = {
+        "listing_state": listing_state(ref.provider, listing),
+        "listing_shape": sorted(payload.keys())
+        if isinstance(payload, dict)
+        else type(payload).__name__,
+        "entries": len(entries),
+        "ids": id_facts(ids),
+        "job_urls": url_facts([e.get("url") for e in entries], ids, {"apply.workable.com"}),
+        "shortlink_urls": url_facts(
+            [e.get("shortlink") for e in entries], ids, {"apply.workable.com"}
+        ),
+        "published_on": date_facts(
+            [e.get("published_on") for e in entries], normalize.parse_iso_datetime
+        ),
+        "employment_type_values": value_counts([e.get("employment_type") for e in entries]),
+        "telecommuting_values": value_counts([e.get("telecommuting") for e in entries]),
+        "fields_present_on_every_entry": {
+            f: all(f in e for e in entries)
+            for f in (
+                "title",
+                "shortcode",
+                "url",
+                "published_on",
+                "employment_type",
+                "department",
+                "description",
+                "locations",
+            )
+        },
+        "description_raw": markup_facts([e.get("description") for e in entries]),
+    }
+    facts["_captures"] = [listing]
+    return facts
+
+
+async def probe_recruitee(
+    prober: Prober, adapter: JobBoardAdapter, ref: BoardRef, args: Any
+) -> dict[str, Any]:
+    listing = await prober.get(adapter, ref, adapter.listing_url(ref))
+    if (failed := unusable_listing(ref.provider, listing)) is not None:
+        return failed
+    payload = listing.payload
+    entries = payload.get("offers") if isinstance(payload, dict) else None
+    entries = entries if isinstance(entries, list) else []
+    ids = [e.get("id") for e in entries]
+    facts: dict[str, Any] = {
+        "listing_state": listing_state(ref.provider, listing),
+        "listing_shape": sorted(payload.keys())
+        if isinstance(payload, dict)
+        else type(payload).__name__,
+        "entries": len(entries),
+        "ids": id_facts(ids),
+        "careers_urls": url_facts(
+            [e.get("careers_url") for e in entries], ids, {f"{ref.token}.recruitee.com"}
+        ),
+        "published_at": date_facts([e.get("published_at") for e in entries], _recruitee_date),
+        "employment_type_code_values": value_counts(
+            [e.get("employment_type_code") for e in entries]
+        ),
+        "remote_values": value_counts([e.get("remote") for e in entries]),
+        "hybrid_values": value_counts([e.get("hybrid") for e in entries]),
+        "fields_present_on_every_entry": {
+            f: all(f in e for e in entries)
+            for f in (
+                "id",
+                "title",
+                "careers_url",
+                "published_at",
+                "employment_type_code",
+                "department",
+                "description",
+                "location",
+            )
+        },
+        "description_raw": markup_facts([e.get("description") for e in entries]),
+    }
+    facts["_captures"] = [listing]
+    return facts
+
+
 PROBES = {
     JobProvider.GREENHOUSE: probe_greenhouse,
     JobProvider.LEVER: probe_lever,
     JobProvider.ASHBY: probe_ashby,
+    JobProvider.SMARTRECRUITERS: probe_smartrecruiters,
+    JobProvider.WORKABLE: probe_workable,
+    JobProvider.RECRUITEE: probe_recruitee,
 }
 
 
