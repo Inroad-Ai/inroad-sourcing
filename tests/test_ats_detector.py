@@ -73,3 +73,53 @@ def test_valid_tokens(token):
 )
 def test_invalid_tokens(token):
     assert not is_valid_token(token)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://jobs.smartrecruiters.com/acme/744000157427223",
+            BoardRef(JobProvider.SMARTRECRUITERS, "acme", GLOBAL_REGION),
+        ),
+        (
+            "https://careers.smartrecruiters.com/Acme-Co",
+            BoardRef(JobProvider.SMARTRECRUITERS, "Acme-Co", GLOBAL_REGION),
+        ),
+        (
+            "https://apply.workable.com/acme/",
+            BoardRef(JobProvider.WORKABLE, "acme", GLOBAL_REGION),
+        ),
+        (
+            "https://acme.workable.com/",
+            BoardRef(JobProvider.WORKABLE, "acme", GLOBAL_REGION),
+        ),
+        (
+            "https://acme.recruitee.com/",
+            BoardRef(JobProvider.RECRUITEE, "acme", GLOBAL_REGION),
+        ),
+        (
+            "https://acme.recruitee.com/o/engineer-123",
+            BoardRef(JobProvider.RECRUITEE, "acme", GLOBAL_REGION),
+        ),
+    ],
+)
+def test_detects_new_providers(url, expected):
+    assert detect_board(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://recruitee.com/",  # the bare apex is not a company subdomain
+        "https://www.recruitee.com/",  # reserved subdomain
+        "https://apply.recruitee.com/",  # reserved subdomain
+        "https://a.b.recruitee.com/",  # more than one label
+        "https://acme.recruitee.com.evil.com/",  # look-alike suffix
+        "https://www.workable.com/",  # reserved subdomain
+        "https://apply.workable.com/j/XXXX",  # job-only link: "j" is reserved
+        "https://acme.smartrecruiters.com/",  # SmartRecruiters is not subdomain-based
+    ],
+)
+def test_rejects_new_provider_lookalikes(url):
+    assert detect_board(url) is None

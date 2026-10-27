@@ -27,10 +27,19 @@ from tests.ats_helpers import (
     ACME_ASHBY,
     ACME_GREENHOUSE,
     ACME_LEVER,
+    ACME_RECRUITEE,
+    ACME_SMARTRECRUITERS,
+    ACME_WORKABLE,
     ashby_job,
     greenhouse_job,
     greenhouse_payload,
     lever_posting,
+    recruitee_offer,
+    recruitee_payload,
+    smartrecruiters_payload,
+    smartrecruiters_posting,
+    workable_account,
+    workable_job,
 )
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -52,6 +61,9 @@ REFS = {
     JobProvider.GREENHOUSE: ACME_GREENHOUSE,
     JobProvider.LEVER: ACME_LEVER,
     JobProvider.ASHBY: ACME_ASHBY,
+    JobProvider.SMARTRECRUITERS: ACME_SMARTRECRUITERS,
+    JobProvider.WORKABLE: ACME_WORKABLE,
+    JobProvider.RECRUITEE: ACME_RECRUITEE,
 }
 JOBS = 3
 
@@ -61,6 +73,14 @@ def payload_for(provider: JobProvider, count: int = JOBS):
         return greenhouse_payload([greenhouse_job(i) for i in range(1, count + 1)])
     if provider is JobProvider.LEVER:
         return [lever_posting(f"p{i}") for i in range(1, count + 1)]
+    if provider is JobProvider.SMARTRECRUITERS:
+        return smartrecruiters_payload(
+            [smartrecruiters_posting(str(i)) for i in range(1, count + 1)]
+        )
+    if provider is JobProvider.WORKABLE:
+        return workable_account([workable_job(f"CODE{i}") for i in range(1, count + 1)])
+    if provider is JobProvider.RECRUITEE:
+        return recruitee_payload([recruitee_offer(i) for i in range(1, count + 1)])
     ids = [f"{i:08d}-1111-1111-1111-111111111111" for i in range(1, count + 1)]
     return {"jobs": [ashby_job(i) for i in ids]}
 
@@ -92,10 +112,13 @@ def body_for(provider: JobProvider, scenario: str) -> tuple[object, bytes]:
     if body == "OK":
         body = json.dumps(payload_for(provider)).encode()
     elif body == "EMPTY":
-        empty = {"jobs": [], "meta": {"total": 0}} if provider is JobProvider.GREENHOUSE else None
-        empty = (
-            empty if empty is not None else ([] if provider is JobProvider.LEVER else {"jobs": []})
-        )
+        empty_bodies = {
+            JobProvider.GREENHOUSE: {"jobs": [], "meta": {"total": 0}},
+            JobProvider.LEVER: [],
+            JobProvider.SMARTRECRUITERS: {"content": [], "totalFound": 0},
+            JobProvider.RECRUITEE: {"offers": []},
+        }
+        empty = empty_bodies.get(provider, {"jobs": []})  # Ashby and Workable use "jobs"
         body = json.dumps(empty).encode()
     return status, body if isinstance(body, bytes) else b""
 
