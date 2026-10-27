@@ -36,4 +36,7 @@ CAPABILITIES: dict[JobProvider, ProviderCapabilities] = {
     JobProvider.GREENHOUSE: ProviderCapabilities(),
     JobProvider.LEVER: ProviderCapabilities(),
     JobProvider.ASHBY: ProviderCapabilities(),
+    JobProvider.SMARTRECRUITERS: ProviderCapabilities(),
+    JobProvider.WORKABLE: ProviderCapabilities(),
+    JobProvider.RECRUITEE: ProviderCapabilities(),
 }

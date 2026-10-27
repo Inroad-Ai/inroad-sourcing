@@ -28,6 +28,9 @@ class JobProvider(StrEnum):
     GREENHOUSE = "greenhouse"
     LEVER = "lever"
     ASHBY = "ashby"
+    SMARTRECRUITERS = "smartrecruiters"
+    WORKABLE = "workable"
+    RECRUITEE = "recruitee"
 
 
 class BoardDiscoverySource(StrEnum):
