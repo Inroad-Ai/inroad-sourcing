@@ -7,6 +7,7 @@ services/signal_api.py."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -19,9 +20,14 @@ from app.core.database import get_db
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller, ServiceScope, require_service_caller
 from app.core.settings import settings
-from app.schemas.company_signals import SignalListResponse, SignalRunRequest, SignalRunResult
+from app.schemas.company_signals import (
+    SignalFeedResponse,
+    SignalListResponse,
+    SignalRunRequest,
+    SignalRunResult,
+)
 from app.services import signal_api
-from app.services.signal_api import MAX_PAGE_SIZE, SignalQuotaBucket
+from app.services.signal_api import MAX_FEED_PAGE_SIZE, MAX_PAGE_SIZE, SignalQuotaBucket
 
 router = APIRouter(prefix="/v1/company-signals", tags=["company-signals"])
 
@@ -123,3 +129,17 @@ async def list_company_signals(
         include_invalidated=include_invalidated,
         current_only=current_only,
     )
+
+
+@router.get("/feed", response_model=SignalFeedResponse)
+async def signal_feed(
+    limit: int = Query(100, ge=1, le=MAX_FEED_PAGE_SIZE),
+    cursor: str | None = Query(None, max_length=512),
+    since: datetime | None = Query(None),
+    caller: ServiceCaller = Depends(read_access),
+    db: AsyncSession = Depends(get_db),
+) -> SignalFeedResponse:
+    """Active signals across every company, oldest written first, after
+    `cursor` or from `since` on. Public facts only; each says whether it is
+    current now."""
+    return await signal_api.signal_feed(db, limit=limit, cursor=cursor, since=since)

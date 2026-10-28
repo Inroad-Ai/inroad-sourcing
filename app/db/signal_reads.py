@@ -91,6 +91,23 @@ async def list_signals(
     return list((await db.execute(query)).all())
 
 
+async def list_feed(
+    db: AsyncSession, *, after: tuple[datetime, UUID] | None, limit: int
+) -> list[Any]:
+    """Active signals across every domain, oldest written first by
+    (created_at, id), served by company_signals_feed_idx."""
+    query = (
+        select(*_SIGNAL_COLUMNS, Signal.domain, Signal.created_at)
+        .join(Item, Item.id == Signal.source_item_id)
+        .join(Revision, Revision.id == Signal.current_revision_id)
+        .where(Signal.lifecycle_status == SignalLifecycleStatus.ACTIVE.value)
+    )
+    if after is not None:
+        query = query.where(tuple_(Signal.created_at, Signal.id) > tuple_(*after))
+    query = query.order_by(Signal.created_at, Signal.id).limit(limit)
+    return list((await db.execute(query)).all())
+
+
 def _is_current(bounds: CurrencyBounds) -> list[Any]:
     published = cast(func.timezone("UTC", Revision.published_at), Date)
     plausible = and_(Revision.published_at.is_not(None), published <= bounds.latest_allowed)

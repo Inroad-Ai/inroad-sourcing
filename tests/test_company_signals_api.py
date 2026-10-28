@@ -790,3 +790,109 @@ async def test_coverage_reports_the_hn_feed_as_a_feed(client, db_session):
     assert feed["last_attempt_outcome"] == "succeeded" and feed["last_failure_code"] is None
     assert feed["last_attempt_at"] is not None and feed["last_usable_at"] is not None
     assert feed["last_complete_at"] is None  # no thread closed yet
+
+
+# --- the cross-company feed ------------------------------------------------------------
+
+
+async def _feed_pages(client, *, limit: int, cursor: str | None = None, headers=None):
+    """Every feed item from `cursor` on, page by page, and the cursor to resume from."""
+    items: list[dict] = []
+    while True:
+        params = {"limit": limit, **({"cursor": cursor} if cursor else {})}
+        body = (await client.get("/v1/company-signals/feed", params=params, headers=headers)).json()
+        items += body["items"]
+        if not body["items"]:
+            return items, body["next_cursor"]
+        cursor = body["next_cursor"]
+
+
+async def test_the_feed_lists_active_signals_across_companies(client, db_session):
+    first, second = fresh_domain(), fresh_domain()
+    await _seed_first_party(
+        db_session, first, "news/a", at=ago(5), event_date=_day(3), title="Acme raises $40M"
+    )
+    await _seed_hn(db_session, second, _months_back(0))
+    await _seed_first_party(db_session, first, "news/old", at=ago(4), title="Acme opens Lisbon")
+    invalidated = (
+        await client.get("/v1/company-signals", params={"domain": first, "limit": 10})
+    ).json()["signals"]
+    gone = next(s for s in invalidated if s["title"] == "Acme opens Lisbon")
+    await lifecycle_db.invalidate_signal(db_session, signal_id=uuid.UUID(gone["id"]))
+
+    items, _ = await _feed_pages(client, limit=2)
+    # One test transaction gives every row the same created_at; the id
+    # breaks the tie, so the order between them is not asserted.
+    ours = {item["domain"]: item for item in items if item["domain"] in (first, second)}
+
+    assert {(d, item["title"]) for d, item in ours.items()} == {
+        (first, "Acme raises $40M"),
+        (second, "Acme | Engineer | Remote"),
+    }
+    funding, hn = ours[first], ours[second]
+    assert (funding["signal_type"], funding["provider"], funding["is_current"]) == (
+        "funding",
+        "first_party",
+        True,
+    )
+    assert funding["excerpt"] and funding["url"].startswith(f"https://{first}/")
+    assert (hn["provider"], hn["claim_source"]) == ("hn_hiring", "self_posted_third_party_site")
+    assert hn["event_date"]["basis"] == "thread_month" and hn["is_current"] is True
+    assert hn["url"].startswith("https://news.ycombinator.com/item?id=")
+    assert len({item["signal_id"] for item in items}) == len(items)  # no item twice
+
+
+async def test_the_feed_resumes_exactly_from_its_cursor(client, db_session):
+    domain = fresh_domain()
+    _, start = await _feed_pages(client, limit=200)
+    await _seed_first_party(db_session, domain, "news/one", at=ago(3), title="One")
+    await _seed_first_party(db_session, domain, "news/two", at=ago(2), title="Two")
+
+    items, end = await _feed_pages(client, limit=1, cursor=start)
+    assert sorted(item["title"] for item in items) == ["One", "Two"]  # each once, one per page
+
+    empty = (
+        await client.get("/v1/company-signals/feed", params={"cursor": end, "limit": 5})
+    ).json()
+    assert (empty["items"], empty["next_cursor"]) == ([], end)
+
+
+async def test_the_feed_is_read_by_a_trusted_service_with_the_read_scope(client):
+    intelligence = bearer(OTHER, "signals:read")
+    ok = await client.get("/v1/company-signals/feed", headers=intelligence)
+    assert ok.status_code == 200
+    no_scope = await client.get(
+        "/v1/company-signals/feed", headers=bearer(OTHER, "signals:collect")
+    )
+    assert no_scope.json()["error"]["code"] == "insufficient_scope"
+
+
+async def test_the_feed_rereads_from_a_time(client, db_session):
+    domain = fresh_domain()
+    await _seed_first_party(db_session, domain, "news/one", at=ago(3), title="One")
+    since = datetime.now(UTC) - timedelta(minutes=5)
+    first = await client.get("/v1/company-signals/feed", params={"since": since.isoformat()})
+    again = await client.get("/v1/company-signals/feed", params={"since": since.isoformat()})
+    titles = [i["title"] for i in first.json()["items"] if i["domain"] == domain]
+    assert titles == ["One"]
+    assert first.json()["items"] == again.json()["items"]  # a window read twice is the same
+    later = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    assert (await client.get("/v1/company-signals/feed", params={"since": later})).json()[
+        "items"
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": 0},
+        {"limit": 201},
+        {"cursor": "%%%"},
+        {"cursor": _cursor(["x", "y"])},
+        {"since": "2026-10-01T00:00:00"},
+        {"since": "2026-10-01T00:00:00Z", "cursor": _cursor(["2026-10-01T00:00:00Z", "x"])},
+    ],
+)
+async def test_bad_feed_parameters_are_rejected(client, params):
+    response = await client.get("/v1/company-signals/feed", params=params)
+    assert response.status_code == 422
