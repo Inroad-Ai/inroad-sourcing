@@ -251,12 +251,17 @@ languages. This is deterministic, no LLM language detection:
   negotiate language return English when they can.
 - `app/discovery/locale_filter.py` drops locale-prefixed duplicates
   (`/de/about`, `/fr/about`) on sites whose homepage declares English, so
-  those translations do not compete for crawl slots. A site that declares
-  a non-English homepage language is left untouched, so fully non-English
-  companies still produce results.
-- Extraction prefers English documents (`app/extraction/planner.py`); if a
-  site has no English documents it falls back to all of them rather than
-  returning nothing.
+  those translations do not compete for crawl slots. A language-code
+  segment counts as a translation only once the site shows it uses locale
+  prefixes (an `/en/` page, or a prefixed page mirroring an unprefixed one
+  like `/de/about` next to `/about`), so English sections like
+  `/hr/benefits` are kept. A site that declares a non-English homepage
+  language is left untouched, so fully non-English companies still produce
+  results.
+- On an English site (by the homepage's language; no homepage counts as
+  English), extraction keeps only English documents
+  (`app/extraction/planner.py`), falling back to all of them if there are
+  none. A non-English site keeps every document.
 - Extraction prompts require fact text in English while keeping each
   evidence quote verbatim in its original language (the quote check needs
   verbatim text).

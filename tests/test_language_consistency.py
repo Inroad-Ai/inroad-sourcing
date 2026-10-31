@@ -115,6 +115,41 @@ async def test_english_prefixed_pages_are_kept_and_other_locales_dropped():
     assert result.stats.non_english_pages_dropped == 1
 
 
+async def test_language_code_sections_are_kept_when_site_has_no_locale_prefixes():
+    # /hr and /it are also ISO 639-1 codes, but here they are English
+    # sections, and nothing else on the site is locale-prefixed.
+    html = b"""
+    <html lang="en"><head><title>Acme</title></head>
+    <body>
+    <a href="/about">About</a>
+    <a href="/hr/benefits">Benefits</a>
+    <a href="/my/account">Account</a>
+    </body></html>
+    """
+    result = await _discover(_static_site(html, "acme.com"), "acme.com")
+
+    paths = {urlsplit(p.normalized_url).path for p in result.pages}
+    assert {"/hr/benefits", "/my/account"} <= paths
+    assert result.stats.non_english_pages_dropped == 0
+
+
+async def test_one_mirrored_page_proves_the_site_uses_locale_prefixes():
+    html = b"""
+    <html lang="en"><head><title>Acme</title></head>
+    <body>
+    <a href="/about">About</a>
+    <a href="/de/about">Uber uns</a>
+    <a href="/de/impressum">Impressum</a>
+    </body></html>
+    """
+    result = await _discover(_static_site(html, "acme.com"), "acme.com")
+
+    paths = {urlsplit(p.normalized_url).path for p in result.pages}
+    assert "/de/about" not in paths
+    assert "/de/impressum" not in paths
+    assert result.stats.non_english_pages_dropped == 2
+
+
 async def test_fully_non_english_site_keeps_all_pages():
     html = b"""
     <html lang="de"><head><title>DeSite</title></head>
@@ -209,6 +244,28 @@ def test_planner_fully_non_english_site_still_yields_documents():
         "https://a.de/ueber-uns",
         "https://a.de/produkte",
     }
+
+
+def test_planner_keeps_every_document_on_a_non_english_site_with_one_english_page():
+    docs = [
+        _doc("https://a.de/", page_type=PageType.HOME, language="de"),
+        _doc("https://a.de/ueber-uns", page_type=PageType.ABOUT, language="de"),
+        _doc("https://a.de/produkte", page_type=PageType.PRODUCTS, language="de"),
+        _doc("https://a.de/en/about", page_type=PageType.ABOUT, language="en"),
+    ]
+    selected = {d.normalized_url for d in select_documents(docs, policy=DEFAULT_EXTRACTION_POLICY)}
+    assert {"https://a.de/", "https://a.de/produkte"} <= selected
+    assert len(selected) > 1
+
+
+def test_planner_filters_on_an_english_homepage_site():
+    docs = [
+        _doc("https://a.com/", page_type=PageType.HOME, language="en"),
+        _doc("https://a.com/about", page_type=PageType.ABOUT, language="en"),
+        _doc("https://a.com/de/about", page_type=PageType.ABOUT, language="de"),
+    ]
+    selected = {d.normalized_url for d in select_documents(docs, policy=DEFAULT_EXTRACTION_POLICY)}
+    assert "https://a.com/de/about" not in selected
 
 
 # --- Prompt language rule ------------------------------------------------

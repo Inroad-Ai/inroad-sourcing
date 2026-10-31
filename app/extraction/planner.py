@@ -120,10 +120,19 @@ def _is_english(doc: CleanDocument) -> bool:
     return subtag is None or subtag == "en"
 
 
+def _site_is_english(documents: list[CleanDocument]) -> bool:
+    """The homepage's language decides, as in discovery's locale filter; no
+    homepage counts as English, like a missing <html lang> there."""
+    home = next((doc for doc in documents if doc.page_type is PageType.HOME), None)
+    return home is None or _is_english(home)
+
+
 def _prefer_english(documents: list[CleanDocument]) -> list[CleanDocument]:
-    """Keep only English (or language-unknown) documents, so facts come from
-    English pages. Fully non-English sites have no English document, so fall
-    back to all documents rather than return nothing."""
+    """On an English site keep only English (or language-unknown) documents,
+    so facts come from English pages. A non-English site keeps everything:
+    one /en/ page must not become its only source."""
+    if not _site_is_english(documents):
+        return list(documents)
     english = [doc for doc in documents if _is_english(doc)]
     return english if english else list(documents)
 

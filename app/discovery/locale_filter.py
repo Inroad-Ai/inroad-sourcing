@@ -63,19 +63,41 @@ def site_defaults_to_english(homepage_lang: str | None) -> bool:
     return homepage_lang is None or _language_subtag(homepage_lang) == "en"
 
 
+def _without_locale(path: str) -> str:
+    rest = path.lstrip("/").split("/", 1)
+    return "/" + (rest[1] if len(rest) > 1 else "")
+
+
 def english_only(
     pages: list[DiscoveredPage], *, site_default_english: bool
 ) -> tuple[list[DiscoveredPage], int]:
     """Returns (kept pages, dropped count). Only filters English-default
-    sites; a non-English site keeps every page so it still yields documents."""
+    sites; a non-English site keeps every page so it still yields documents.
+
+    A language-code segment alone is not proof of a translation: /hr/benefits
+    or /it/services are ordinary English sections. Locale pages are dropped
+    only when the site shows it uses locale prefixes: an /en/ page, or a
+    prefixed page mirroring an unprefixed one (/de/about next to /about)."""
     if not site_default_english:
+        return list(pages), 0
+    paths = [urlsplit(page.normalized_url).path for page in pages]
+    unprefixed = {_trim(path) for path in paths if leading_locale(path) is None}
+    site_uses_prefixes = any(
+        (locale := leading_locale(path)) is not None
+        and (_language_subtag(locale) == "en" or _trim(_without_locale(path)) in unprefixed)
+        for path in paths
+    )
+    if not site_uses_prefixes:
         return list(pages), 0
     kept: list[DiscoveredPage] = []
     dropped = 0
-    for page in pages:
-        locale = leading_locale(urlsplit(page.normalized_url).path)
-        if is_english_locale(locale):
+    for page, path in zip(pages, paths, strict=True):
+        if is_english_locale(leading_locale(path)):
             kept.append(page)
         else:
             dropped += 1
     return kept, dropped
+
+
+def _trim(path: str) -> str:
+    return path.rstrip("/") or "/"
