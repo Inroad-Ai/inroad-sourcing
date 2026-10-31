@@ -48,6 +48,13 @@ _API_BOARDS = (
     (JobProvider.LEVER, re.compile(r"api\.lever\.co/v0/postings/([\w.-]+)", re.I)),
     (JobProvider.ASHBY, re.compile(r"api\.ashbyhq\.com/posting-api/job-board/([\w.-]+)", re.I)),
 )
+# Board URLs inside a page's script data ("https:\/\/jobs.ashbyhq.com\/Linear\/...")
+# rather than in an href: careers pages built on Next.js and similar render them so.
+_BOARD_URL_IN_TEXT = re.compile(
+    r"https?:(?:\\?/){2}(?:jobs\.ashbyhq\.com|jobs(?:\.eu)?\.lever\.co"
+    r"|(?:job-)?boards\.greenhouse\.io)(?:\\?/[\w.-]+)",
+    re.I,
+)
 _MAX_HTML = 3_000_000
 
 
@@ -98,7 +105,15 @@ def site_board_refs(page_html: str, base_url: str) -> set[BoardRef]:
     text = page_html[:_MAX_HTML]
     refs: set[BoardRef] = set()
     for raw in page_urls(text):
-        ref = detect_board(urljoin(base_url, raw))
+        try:
+            ref = detect_board(urljoin(base_url, raw))
+        except ValueError:
+            # A malformed href ("http://[oops") is one bad link, not a bad page.
+            continue
+        if ref is not None:
+            refs.add(ref)
+    for match in _BOARD_URL_IN_TEXT.finditer(text):
+        ref = detect_board(match.group(0).replace("\\/", "/"))
         if ref is not None:
             refs.add(ref)
     for token in _LEVER_EMBED.findall(text):
