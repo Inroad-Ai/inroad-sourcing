@@ -18,10 +18,14 @@ from app.domain.company_discovery import (
     Resolution,
 )
 from app.domain.job_board import EmploymentType, NormalizedJob, WorkplaceType
+from app.utils.countries import country_code
 
 # Postings not seen on their board for longer are left to the next refresh.
 FRESH_FOR = timedelta(hours=24)
-MAX_INDEX_CANDIDATES = 30
+# At most half of discovery's proof slots: the index must not crowd out what
+# the searches find (2026-10-31: 30 index rows took every slot for a Dubai
+# profile and hid the one Dubai match).
+MAX_INDEX_CANDIDATES = 12
 _WORD = re.compile(r"[a-z0-9+#]+")
 
 
@@ -34,6 +38,7 @@ async def index_candidates(
         seen_since=now - FRESH_FOR,
         prefer_remote=request.remote,
         prefer_location=request.locations[0] if request.locations else None,
+        prefer_country=country_code(request.locations[-1]) if request.locations else None,
         limit=MAX_INDEX_CANDIDATES,
     )
     return [_candidate(row) for row in rows]

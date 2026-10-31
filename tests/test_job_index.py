@@ -118,3 +118,19 @@ async def test_refresh_does_nothing_while_disabled(monkeypatch):
 def test_refresh_runs_one_at_a_time():
     job = refresh_job_index.cron_job()
     assert job.unique and job.job_id == refresh_job_index.JOB_ID
+
+
+async def test_postings_in_the_requested_country_come_first(db_session):
+    far = await _board(db_session, "far-ix", ["far-ix.com"])
+    near = await _board(db_session, "near-ix", ["near-ix.com"])
+    await _posting(db_session, far, "1", "Data Analyst", country="US")
+    await _posting(
+        db_session, near, "1", "Data Analyst", country="AE", seen=NOW - timedelta(hours=2)
+    )
+    found = await index_candidates(
+        db_session,
+        DiscoveryRequest(roles=("Data Analyst",), locations=("Dubai", "United Arab Emirates")),
+        now=NOW,
+    )
+    ours = [c.domain for c in found if c.domain and c.domain.endswith("-ix.com")]
+    assert ours[:2] == ["near-ix.com", "far-ix.com"]

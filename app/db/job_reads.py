@@ -148,12 +148,13 @@ async def index_postings(
     seen_since: datetime,
     prefer_remote: bool,
     prefer_location: str | None,
+    prefer_country: str | None,
     limit: int,
 ) -> list[IndexPostingRow]:
     """Open postings seen since `seen_since` whose title contains every term
-    of at least one role, on boards tied to exactly one domain. Remote ones
-    first when the request is remote, then those naming the location, then
-    the most recently seen."""
+    of at least one role, on boards tied to exactly one domain. Those in the
+    requested country first, then remote ones when the request is remote,
+    then those naming the location, then the most recently seen."""
     role_matches = [
         and_(*(JobPosting.title.ilike(f"%{_like(term)}%") for term in terms))
         for terms in title_terms
@@ -169,6 +170,7 @@ async def index_postings(
     )
     location_text = func.array_to_string(JobPosting.locations, " ")
     rank = [
+        case((JobPosting.country == prefer_country, 0), else_=1) if prefer_country else None,
         case((JobPosting.workplace_type == "remote", 0), else_=1) if prefer_remote else None,
         case((location_text.ilike(f"%{_like(prefer_location)}%"), 0), else_=1)
         if prefer_location
