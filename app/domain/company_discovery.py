@@ -72,6 +72,8 @@ class RejectReason(StrEnum):
     BOARD_UNREADABLE = "board_unreadable"
     # The company's board lists nothing for the requested roles.
     NO_MATCHING_POSTING = "no_matching_posting"
+    # Not proven within the per-candidate time budget.
+    PROOF_TIMEOUT = "proof_timeout"
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ class DiscoveryRequest:
     # with a place and no preference is treated as onsite.
     onsite: bool = False
     relocation: bool = False
+    # Region names a relocation search asks for ("Canada", "Europe").
+    relocation_places: tuple[str, ...] = ()
     max_candidates: int = 10
     # Domains the caller already has: skipped, never resolved again.
     exclude_domains: tuple[str, ...] = ()
@@ -109,6 +113,9 @@ class DiscoveryPolicy:
     # calls per profile, most still unproven, 2026-10-31): the free proofs
     # run first, and only this many names are searched per run.
     max_name_searches: int = 3
+    # Per candidate, from finding its board to proving its domain: past it
+    # the candidate is dropped rather than holding the match back.
+    proof_timeout_seconds: float = 12.0
 
 
 DEFAULT_DISCOVERY_POLICY = DiscoveryPolicy()

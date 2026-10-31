@@ -44,6 +44,7 @@ class CompanyDiscoveryRequest(BaseModel):
     remote: bool = False
     onsite: bool = False
     relocation: bool = False
+    relocation_places: list[str] = Field(default_factory=list, max_length=4)
     max_candidates: int = Field(default=10, ge=1, le=15)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
@@ -60,7 +61,7 @@ class CompanyDiscoveryRequest(BaseModel):
     def _keywords(cls, value: list[str]) -> list[str]:
         return _criteria(value, 40)
 
-    @field_validator("locations")
+    @field_validator("locations", "relocation_places")
     @classmethod
     def _locations(cls, value: list[str]) -> list[str]:
         return _criteria(value, 60)

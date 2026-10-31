@@ -88,6 +88,7 @@ def _request(payload: dict[str, Any]) -> DiscoveryRequest:
         remote=bool(payload.get("remote", False)),
         onsite=bool(payload.get("onsite", False)),
         relocation=bool(payload.get("relocation", False)),
+        relocation_places=tuple(payload.get("relocation_places", [])),
         max_candidates=int(payload.get("max_candidates", 10)),
         exclude_domains=tuple(payload.get("exclude_domains", [])),
     )

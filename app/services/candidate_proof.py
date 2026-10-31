@@ -130,6 +130,11 @@ class PageReader:
 
 
 class CandidateProof:
+    """Each candidate runs its own find-board, read-board and prove steps,
+    concurrently with the others and under its own deadline, so one slow
+    site cannot hold every other candidate back (a stage-by-stage barrier
+    did: 2026-10-31, 11 s waiting on one name-only candidate)."""
+
     def __init__(
         self,
         *,
@@ -140,6 +145,7 @@ class CandidateProof:
         record: RecordScan | None = None,
         timings: StageTimings | None = None,
         max_concurrent: int = 6,
+        candidate_timeout: float = 12.0,
     ) -> None:
         self._scanner = scanner
         self._pages = pages
@@ -148,22 +154,74 @@ class CandidateProof:
         self._record = record
         self._timings = timings or StageTimings()
         self._limit = asyncio.Semaphore(max_concurrent)
+        self._timeout = candidate_timeout
+        self._scans: dict[BoardRef, asyncio.Task[BoardScan | None]] = {}
+        self._writes: list[asyncio.Task[None]] = []
 
     async def prove(
         self, candidates: Sequence[Candidate], roles: tuple[str, ...]
     ) -> list[Candidate | RejectReason]:
         """Same order as `candidates`. Index candidates that already carry a
-        posting and a proof pass through untouched."""
-        with self._timings.stage("proof.find_boards"):
-            located = await self._gather(self._locate_board(c) for c in candidates)
-        refs = [_ref(c) for c in located if isinstance(c, Candidate) and c.posting is None]
-        with self._timings.stage("proof.scan_boards", boards=len(set(refs))):
-            scans = await self._scanner.scan_boards(refs)
-        with self._timings.stage("proof.prove"):
-            return await self._gather(
-                self._prove_one(c, scans, roles) if isinstance(c, Candidate) else _done(c)
-                for c in located
-            )
+        posting and a proof pass through untouched. Index writes run alongside
+        and are awaited before returning, so the caller's claim still holds."""
+        with self._timings.stage("proof", candidates=len(candidates)) as timing:
+            outcomes = await self._gather(self._timed(c, roles) for c in candidates)
+            if self._writes:
+                await asyncio.gather(*self._writes)
+            timing["boards"] = len(self._scans)
+        return outcomes
+
+    async def _timed(
+        self, candidate: Candidate, roles: tuple[str, ...]
+    ) -> Candidate | RejectReason:
+        try:
+            return await asyncio.wait_for(self._one(candidate, roles), timeout=self._timeout)
+        except TimeoutError:
+            return RejectReason.PROOF_TIMEOUT
+
+    async def _one(self, candidate: Candidate, roles: tuple[str, ...]) -> Candidate | RejectReason:
+        if candidate.posting is not None and candidate.resolution is not None:
+            return candidate
+        located = await self._locate_board(candidate)
+        if isinstance(located, RejectReason):
+            return located
+        ref = _ref(located)
+        # The board's page is only needed when nothing proves the domain yet:
+        # fetched while the listing is read, not after.
+        page_url = board_identity.board_page_url(ref) if located.resolution is None else None
+        page_task = asyncio.ensure_future(self._pages.board_page(page_url)) if page_url else None
+        scan = await self._scan(ref)
+        if scan is None or scan.outcome is ScanOutcome.FAILED:
+            _cancel(page_task)
+            return RejectReason.BOARD_UNREADABLE
+        posting = _choose_posting(located, scan, roles)
+        if isinstance(posting, RejectReason):
+            _cancel(page_task)
+            return posting
+        proven = (
+            located
+            if located.resolution
+            else await self._prove_domain(located, ref, scan, posting, page_task)
+        )
+        if isinstance(proven, RejectReason):
+            return proven
+        proven = replace(
+            proven,
+            posting=posting,
+            alternatives=_alternatives(scan, roles, posting),
+            role_titles=_titles(proven, posting),
+        )
+        self._writes.append(asyncio.ensure_future(self._persist(proven, ref, scan)))
+        return proven
+
+    async def _scan(self, ref: BoardRef) -> BoardScan | None:
+        """One scan per board per run, shared by every candidate on it."""
+        if ref not in self._scans:
+            self._scans[ref] = asyncio.ensure_future(self._scan_one(ref))
+        return await asyncio.shield(self._scans[ref])
+
+    async def _scan_one(self, ref: BoardRef) -> BoardScan | None:
+        return (await self._scanner.scan_boards([ref])).get(ref)
 
     async def _locate_board(self, candidate: Candidate) -> Candidate | RejectReason:
         if candidate.ats_provider and candidate.ats_token:
@@ -194,43 +252,21 @@ class CandidateProof:
                     )
         return RejectReason.UNPROVEN
 
-    async def _prove_one(
-        self, candidate: Candidate, scans: dict[BoardRef, BoardScan], roles: tuple[str, ...]
-    ) -> Candidate | RejectReason:
-        if candidate.posting is not None and candidate.resolution is not None:
-            return candidate
-        ref = _ref(candidate)
-        scan = scans.get(ref)
-        if scan is None or scan.outcome is ScanOutcome.FAILED:
-            return RejectReason.BOARD_UNREADABLE
-        posting = _choose_posting(candidate, scan, roles)
-        if isinstance(posting, RejectReason):
-            return posting
-        proven = (
-            candidate
-            if candidate.resolution
-            else await self._prove_domain(candidate, ref, scan, posting)
-        )
-        if isinstance(proven, RejectReason):
-            return proven
-        proven = replace(
-            proven,
-            posting=posting,
-            alternatives=_alternatives(scan, roles, posting),
-            role_titles=_titles(proven, posting),
-        )
-        await self._persist(proven, ref, scan)
-        return proven
-
     async def _prove_domain(
-        self, candidate: Candidate, ref: BoardRef, scan: BoardScan, posting: NormalizedJob
+        self,
+        candidate: Candidate,
+        ref: BoardRef,
+        scan: BoardScan,
+        posting: NormalizedJob,
+        page_task: asyncio.Future[str | None] | None,
     ) -> Candidate | RejectReason:
         known = await self._known_board(ref.provider.value, ref.token)
         if known:
+            _cancel(page_task)
             return replace(candidate, domain=known, resolution=Resolution.KNOWN_BOARD)
 
         page_url = board_identity.board_page_url(ref)
-        page = await self._pages.board_page(page_url) if page_url else None
+        page = await page_task if page_task else None
         declared = board_identity.declared_site(ref.provider, page) if page else None
         if declared:
             return replace(
@@ -349,5 +385,6 @@ def _careers_link(page: str, base_url: str, hosts: frozenset[str]) -> str | None
     return None
 
 
-async def _done(value: RejectReason) -> RejectReason:
-    return value
+def _cancel(task: asyncio.Future[str | None] | None) -> None:
+    if task is not None:
+        task.cancel()

@@ -317,7 +317,7 @@ async def test_each_candidate_is_proven_by_the_cheapest_evidence():
     assert result.rejected == {"unidentified_employer": 1}
 
     stages = [t["stage"] for t in result.timings]
-    for stage in ("search", "queries", "proof.find_boards", "proof.scan_boards", "proof.prove"):
+    for stage in ("search", "queries", "proof"):
         assert stage in stages
     assert all(t["ms"] >= 0 and t["at_ms"] >= 0 for t in result.timings)
 
@@ -572,9 +572,7 @@ async def test_job_completes_and_grows_the_job_index(sessions, monkeypatch):
     assert candidate["posting"]["title"] == "Backend Engineer"
     assert candidate["posting"]["visa_sponsorship"] == "not_stated"
     assert run.result["usage"]["calls"] == 1
-    assert {"index", "search", "queries", "proof.scan_boards"} <= {
-        t["stage"] for t in run.result["timings"]
-    }
+    assert {"index", "search", "queries", "proof"} <= {t["stage"] for t in run.result["timings"]}
     assert company_discovery_api.to_result(run).candidates[0].posting.title == "Backend Engineer"
     # The proven board's scan went into the job index.
     titles = (
@@ -750,3 +748,44 @@ async def test_searches_run_concurrently_within_the_policy_limit():
     await service.run(DiscoveryRequest(roles=tuple(f"Role {i}" for i in range(6))))
     assert search.peak == 3
     assert len(search.queries) == 6
+
+
+class SlowSitePages(FakePages):
+    async def site_pages(self, domain):
+        if domain == "slow.com":
+            await asyncio.sleep(5)
+        return await super().site_pages(domain)
+
+
+async def test_a_slow_candidate_times_out_without_holding_the_others():
+    hits = [
+        SearchHit(
+            "https://www.linkedin.com/jobs/view/1", "Slow hiring Backend Engineer | LinkedIn"
+        ),
+        SearchHit("https://boards.greenhouse.io/acme/jobs/1", "Backend Engineer at Acme"),
+    ]
+    service, _ = _service(
+        {'"Backend Engineer"': hits, '"Slow"': [SearchHit("https://slow.com/")]},
+        known={("greenhouse", "acme"): "acme.com"},
+        boards=FakeBoards(_BOARDS),
+        pages=SlowSitePages(),
+        policy=DiscoveryPolicy(proof_timeout_seconds=0.2),
+    )
+    started = asyncio.get_running_loop().time()
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    assert asyncio.get_running_loop().time() - started < 2
+    assert [c.domain for c in result.candidates] == ["acme.com"]
+    assert result.rejected["proof_timeout"] == 1
+
+
+async def test_a_relocation_query_names_the_chosen_regions():
+    request = DiscoveryRequest(
+        roles=("DevOps Engineer",),
+        keywords=("Kubernetes",),
+        relocation=True,
+        relocation_places=("Canada", "UK"),
+    )
+    [query] = build_queries(request, limit=4)
+    assert query.startswith(
+        '"DevOps Engineer" Kubernetes ("visa sponsorship" OR relocation) (Canada OR UK) (site:'
+    )

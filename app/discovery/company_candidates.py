@@ -188,7 +188,7 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     queries = []
     for index, role in enumerate(request.roles[:limit]):
         mode = modes[index % len(modes)]
-        place, skill_count = _place(mode, city, country)
+        place, skill_count = _place(mode, city, country, request.relocation_places)
         skills = " ".join(_rotate(request.keywords, start=index, count=skill_count))
         parts = [f'"{role}"', skills, place, _ATS_QUERY]
         queries.append(" ".join(part for part in parts if part).strip())
@@ -207,7 +207,9 @@ def _modes(request: DiscoveryRequest) -> list[str | None]:
     return modes or [None]
 
 
-def _place(mode: str | None, city: str | None, country: str | None) -> tuple[str, int]:
+def _place(
+    mode: str | None, city: str | None, country: str | None, relocation_places: tuple[str, ...]
+) -> tuple[str, int]:
     """(place clause, how many skills go with it)."""
     if mode == "remote":
         home = country or city
@@ -215,7 +217,10 @@ def _place(mode: str | None, city: str | None, country: str | None) -> tuple[str
     if mode == "onsite" and city:
         return (f"({city} OR {country})" if country and country != city else city), 0
     if mode == "relocation":
-        return '("visa sponsorship" OR relocation)', 1
+        offer = '("visa sponsorship" OR relocation)'
+        if relocation_places:
+            return f"{offer} ({' OR '.join(relocation_places)})", 1
+        return offer, 1
     return "", 2
 
 

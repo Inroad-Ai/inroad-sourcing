@@ -104,6 +104,7 @@ class CompanyDiscoveryService:
             name_domains=self._name_domains,
             record=record,
             timings=self.timings,
+            candidate_timeout=policy.proof_timeout_seconds,
         )
 
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
