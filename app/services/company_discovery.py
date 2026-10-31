@@ -10,6 +10,7 @@ fetches a result page."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -41,6 +42,7 @@ from app.domain.olostep import (
     OlostepError,
     SearchHit,
 )
+from app.utils.timing import StageTimings
 
 logger = logging.getLogger(__name__)
 
@@ -79,41 +81,49 @@ class CompanyDiscoveryService:
         self.usage = DiscoveryUsage(max_calls=budget.max_calls)
         self._rejected: dict[str, int] = {}
         self._warnings: list[str] = []
+        self.timings = StageTimings()
+        self._in_flight = asyncio.Semaphore(policy.max_concurrent_searches)
 
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
         queries = build_queries(request, limit=self._policy.max_query_searches)
         found: dict[str, Candidate] = {}
         hits_seen = 0
-        for index, query in enumerate(queries):
-            hits = await self._cached_search(query, kind="query")
-            if hits is None:
-                break  # budget spent
-            for hit in hits[: self._policy.max_hits_per_query]:
-                hits_seen += 1
-                parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
-                if isinstance(parsed, RejectReason):
-                    self._reject(parsed)
-                    continue
-                _merge(found, _key(parsed), parsed)
+        with self.timings.stage("queries", count=len(queries)):
+            results = await asyncio.gather(
+                *(self._cached_search(query, kind="query") for query in queries)
+            )
+            for index, hits in enumerate(results):
+                if hits is None:
+                    continue  # budget spent before this query ran
+                for hit in hits[: self._policy.max_hits_per_query]:
+                    hits_seen += 1
+                    parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
+                    if isinstance(parsed, RejectReason):
+                        self._reject(parsed)
+                        continue
+                    _merge(found, _key(parsed), parsed)
 
         excluded = {d.lower() for d in request.exclude_domains}
         resolved: dict[str, Candidate] = {}
         # Most-evidenced first, so a short budget is spent where it counts.
         ordered = sorted(found.values(), key=lambda c: -len(c.evidence))
-        for candidate in ordered:
-            if len(resolved) >= request.max_candidates:
-                break
-            outcome = await self._resolve(candidate)
-            if isinstance(outcome, RejectReason):
-                self._reject(outcome)
-                continue
-            if outcome in excluded:
-                self._reject(RejectReason.EXCLUDED)
-                continue
-            if outcome in resolved:
-                _absorb(resolved[outcome], candidate)
-                continue
-            resolved[outcome] = candidate
+        with self.timings.stage("resolve", count=len(ordered)):
+            # In waves of as many as are still needed: concurrent, without
+            # resolving (and paying for) more names than the cap can use.
+            pending = ordered
+            while pending and len(resolved) < request.max_candidates:
+                wave_size = request.max_candidates - len(resolved)
+                wave, pending = pending[:wave_size], pending[wave_size:]
+                outcomes = await asyncio.gather(*(self._resolve(c) for c in wave))
+                for candidate, outcome in zip(wave, outcomes, strict=True):
+                    if isinstance(outcome, RejectReason):
+                        self._reject(outcome)
+                    elif outcome in excluded:
+                        self._reject(RejectReason.EXCLUDED)
+                    elif outcome in resolved:
+                        _absorb(resolved[outcome], candidate)
+                    elif len(resolved) < request.max_candidates:
+                        resolved[outcome] = candidate
 
         self.usage.calls = self._budget.calls
         return DiscoveryResult(
@@ -123,6 +133,7 @@ class CompanyDiscoveryService:
             rejected=dict(self._rejected),
             usage=self.usage,
             warnings=self._warnings,
+            timings=self.timings.stages,
         )
 
     async def _resolve(self, candidate: Candidate) -> str | RejectReason:
@@ -149,23 +160,31 @@ class CompanyDiscoveryService:
 
     async def _cached_search(self, query: str, *, kind: str) -> list[SearchHit] | None:
         """None: the budget is spent. A failed search is an empty one."""
+        with self.timings.stage("search", kind=kind) as timing:
+            hits, timing["outcome"] = await self._search_once(query, kind=kind)
+            return hits
+
+    async def _search_once(self, query: str, *, kind: str) -> tuple[list[SearchHit] | None, str]:
         key = f"sourcing:discovery:{kind}:{hashlib.sha256(query.encode()).hexdigest()}"
         if self._cache is not None:
             cached = await self._cache_get(key)
             if cached is not None:
                 self.usage.cache_hits += 1
-                return cached
+                return cached, "cache_hit"
         try:
-            hits = await self._search.search(query)
+            async with self._in_flight:
+                hits = await self._search.search(query)
         except OlostepBudgetExceeded:
-            self._warnings.append("search budget spent before discovery finished")
-            return None
+            warning = "search budget spent before discovery finished"
+            if warning not in self._warnings:
+                self._warnings.append(warning)
+            return None, "budget_spent"
         except OlostepAuthError:
             raise DiscoveryProviderUnavailable from None
         except OlostepError as exc:
             self.usage.failures += 1
             logger.warning("discovery.search_failed", extra={"extra_fields": {"error": str(exc)}})
-            return []
+            return [], "failed"
         if kind == "query":
             self.usage.query_searches += 1
         else:
@@ -181,7 +200,7 @@ class CompanyDiscoveryService:
                 await self._cache.set(key, json.dumps(payload), ttl)
             except Exception:  # noqa: BLE001 - a cache write failure only costs reuse
                 logger.warning("discovery.cache_write_failed")
-        return hits
+        return hits, "live"
 
     async def _cache_get(self, key: str) -> list[SearchHit] | None:
         try:
@@ -232,6 +251,7 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
         "rejected": result.rejected,
         "usage": result.usage.to_dict(),
         "warnings": result.warnings,
+        "timings": result.timings,
         "candidates": [
             {
                 "domain": c.domain,

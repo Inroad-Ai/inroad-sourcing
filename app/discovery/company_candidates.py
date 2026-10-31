@@ -37,7 +37,10 @@ _ATS_HOSTS = {
     "jobs.lever.co": "lever",
     "jobs.ashbyhq.com": "ashby",
 }
-_ATS_QUERY = "(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com)"
+_ATS_QUERY = (
+    "(site:boards.greenhouse.io OR site:job-boards.greenhouse.io"
+    " OR site:jobs.lever.co OR site:jobs.ashbyhq.com)"
+)
 
 # Registrable domains that are never a hiring company's own site in this
 # context: job boards, social networks, aggregators, ATS and search hosts.
@@ -168,18 +171,30 @@ _MAX_FIELD = 120
 def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     """One ATS-restricted query per role: board postings name the employer
     in their URL, so they resolve without guessing. Deterministic, so equal
-    requests share the search cache."""
+    requests share the search cache.
+
+    Each query takes the next skills in turn, so four queries cover up to
+    eight skills instead of repeating the first two. A place-only query (a
+    city, not remote) carries one skill: city plus two skills on three ATS
+    hosts found nothing in the 2026-10-31 baseline."""
     place = (
         "remote" if request.remote and not request.locations else " ".join(request.locations[:1])
     )
     if request.remote and request.locations:
         place = f"({request.locations[0]} OR remote)"
-    skills = " ".join(request.keywords[:2])
+    per_query = 1 if request.locations and not request.remote else 2
     queries = []
-    for role in request.roles[:limit]:
+    for index, role in enumerate(request.roles[:limit]):
+        skills = " ".join(_rotate(request.keywords, start=index * per_query, count=per_query))
         parts = [f'"{role}"', skills, place, _ATS_QUERY]
         queries.append(" ".join(part for part in parts if part).strip())
     return queries
+
+
+def _rotate(items: tuple[str, ...], *, start: int, count: int) -> list[str]:
+    if not items:
+        return []
+    return [items[(start + offset) % len(items)] for offset in range(min(count, len(items)))]
 
 
 def candidate_from_hit(
@@ -203,7 +218,9 @@ def candidate_from_hit(
         if not segments:
             return RejectReason.UNIDENTIFIED_EMPLOYER
         token = segments[0]
-        role, company = _ats_title(title, provider)
+        if _is_aggregator(token):
+            return RejectReason.AGGREGATOR
+        role, company = _ats_title(title, provider, roles)
         if role is not None and not _relevant(role, roles):
             return RejectReason.IRRELEVANT
         return Candidate(
@@ -278,7 +295,9 @@ def resolution_query(name: str) -> str:
     return f'"{name}" official website'
 
 
-def _ats_title(title: str | None, provider: str) -> tuple[str | None, str | None]:
+def _ats_title(
+    title: str | None, provider: str, roles: tuple[str, ...]
+) -> tuple[str | None, str | None]:
     if not title:
         return None, None
     match = _ROLE_AT.match(title)
@@ -287,8 +306,45 @@ def _ats_title(title: str | None, provider: str) -> tuple[str | None, str | None
     if provider == "lever":
         match = _LEVER.match(title)
         if match:
-            return _clean(match["role"]), _clean(match["company"])
+            role, company = _clean(match["role"]), _clean(match["company"])
+            # Lever's own page reads "Company - Role"; search engines often
+            # show "Role - Company". Whichever side names a target role is it.
+            if company and role and _relevant(company, roles) and not _relevant(role, roles):
+                return company, role
+            return role, company
     return _clean(title.split("|")[0]), None
+
+
+# Job sites that run their own board on an ATS (jobs.lever.co/jobgether): the
+# postings are other companies' roles. Job sites only: Reddit or GitHub on an
+# ATS are hiring for themselves.
+_AGGREGATOR_TOKENS = frozenset(
+    {
+        "jobgether",
+        "himalayas",
+        "remoteok",
+        "weworkremotely",
+        "flexjobs",
+        "bebee",
+        "jooble",
+        "adzuna",
+        "jobrapido",
+        "talentcom",
+        "ziprecruiter",
+        "simplyhired",
+        "careerbuilder",
+        "workshub",
+        "remoteco",
+        "dice",
+        "otta",
+        "builtin",
+        "wellfound",
+    }
+)
+
+
+def _is_aggregator(token: str) -> bool:
+    return re.sub(r"[^a-z0-9]", "", token.lower()) in _AGGREGATOR_TOKENS
 
 
 def _job_board_title(title: str | None) -> tuple[str | None, str | None]:

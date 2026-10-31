@@ -4,6 +4,7 @@ fencing, and the HTTP contract. No network: Olostep is a fake throughout."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -206,6 +207,16 @@ async def test_service_resolves_dedupes_and_reports():
     # 1 query search + 2 name searches (acme resolved without a search).
     assert result.usage.calls == 3 and result.usage.resolution_searches == 2
 
+    stages = [(t["stage"], t.get("kind"), t.get("outcome")) for t in result.timings]
+    assert stages == [
+        ("search", "query", "live"),
+        ("queries", None, None),
+        ("search", "resolve", "live"),
+        ("search", "resolve", "live"),
+        ("resolve", None, None),
+    ]
+    assert all(t["ms"] >= 0 and t["at_ms"] >= 0 for t in result.timings)
+
 
 async def test_excluded_domains_and_the_candidate_cap():
     service, _ = _service({'"Backend Engineer"': _HITS}, known={("greenhouse", "acme"): "acme.com"})
@@ -224,6 +235,7 @@ async def test_budget_stops_searching_without_failing():
     assert result.candidates == []
     assert result.rejected["budget"] >= 1
     assert "budget spent" in result.warnings[0]
+    assert "budget_spent" in {t.get("outcome") for t in result.timings}
 
 
 async def test_cache_hits_spend_no_budget():
@@ -236,6 +248,7 @@ async def test_cache_hits_spend_no_budget():
     result = await second.run(DiscoveryRequest(roles=ROLES))
     assert search.queries == []
     assert result.usage.calls == 0 and result.usage.cache_hits >= 1
+    assert {t["outcome"] for t in result.timings if t["stage"] == "search"} == {"cache_hit"}
     assert "acme.com" in {c.domain for c in result.candidates}
 
 
@@ -314,6 +327,9 @@ async def test_job_completes_with_known_board_resolution(sessions, monkeypatch):
     assert run.result["candidates"][0]["domain"] == "acme.com"
     assert run.result["candidates"][0]["resolution"] == "known_board"
     assert run.result["usage"]["calls"] == 1
+    assert {t["stage"] for t in run.result["timings"]} == {"search", "queries", "resolve"}
+    assert company_discovery_api.to_result(run).timings == run.result["timings"]
+    assert company_discovery_api.to_result(run).started_at == run.started_at
     # A second delivery of the same job finds nothing to claim.
     await job.discover_companies({}, str(run.id))
     await sessions.refresh(run)
@@ -374,6 +390,7 @@ async def test_api_contract(pool, db_session, monkeypatch):  # noqa: F811
     assert created.status_code == 202 and created.json()["status"] == "pending"
     assert again.json()["id"] == created.json()["id"]
     assert mine.status_code == 200
+    assert mine.json()["started_at"] is None and mine.json()["timings"] == []
     assert (theirs.status_code, code(theirs)) == (404, "discovery_run_not_found")
     assert anonymous.status_code == 401
     assert identifying.status_code == 422
@@ -404,3 +421,89 @@ async def test_api_is_off_by_default(pool, db_session, monkeypatch):  # noqa: F8
             headers=as_(API),
         )
     assert (response.status_code, code(response)) == (503, "discovery_disabled")
+
+
+# --- phase 1 (matching v2) ---------------------------------------------------------
+
+
+async def test_each_query_takes_the_next_skills():
+    request = DiscoveryRequest(
+        roles=("Software Engineer", "Backend Engineer", "Frontend Engineer"),
+        keywords=("C++", "JavaScript", "TypeScript", "Python", "React"),
+        remote=True,
+    )
+    queries = build_queries(request, limit=4)
+    assert queries[0].startswith('"Software Engineer" C++ JavaScript remote')
+    assert queries[1].startswith('"Backend Engineer" TypeScript Python remote')
+    assert queries[2].startswith('"Frontend Engineer" React C++ remote')
+
+
+async def test_a_city_only_query_carries_one_skill_and_every_ats_host():
+    request = DiscoveryRequest(
+        roles=("Backend Engineer", "Python Developer"),
+        keywords=("Python", "Django", "FastAPI"),
+        locations=("Lahore",),
+    )
+    queries = build_queries(request, limit=4)
+    assert queries[0].startswith('"Backend Engineer" Python Lahore (')
+    assert queries[1].startswith('"Python Developer" Django Lahore (')
+    assert "site:job-boards.greenhouse.io" in queries[0]
+
+
+async def test_lever_titles_shown_role_first_are_read_the_right_way_round():
+    hit = SearchHit("https://jobs.lever.co/truv/1", "FrontEnd Engineer - Truv by Checkr")
+    candidate = candidate_from_hit(hit, query_index=0, roles=("Frontend Engineer",))
+    assert candidate.company_name == "Truv by Checkr"
+    assert candidate.role_titles == ["FrontEnd Engineer"]
+
+
+async def test_job_sites_boards_on_an_ats_are_not_employers():
+    hit = SearchHit("https://jobs.lever.co/jobgether/1", "Jobgether - Backend Engineer")
+    assert candidate_from_hit(hit, query_index=0, roles=ROLES) is RejectReason.AGGREGATOR
+    own = SearchHit("https://boards.greenhouse.io/reddit/jobs/1", "Backend Engineer at Reddit")
+    assert candidate_from_hit(own, query_index=0, roles=ROLES).company_name == "Reddit"
+
+
+class SlowSearch(FakeSearch):
+    def __init__(self, budget, answers):
+        super().__init__(budget, answers)
+        self.in_flight = 0
+        self.peak = 0
+
+    async def search(self, query):
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        await asyncio.sleep(0.01)
+        self.in_flight -= 1
+        return await super().search(query)
+
+
+async def test_searches_run_concurrently_within_the_policy_limit():
+    budget = OlostepCallBudget(20)
+    search = SlowSearch(budget, {})
+
+    async def known_board(provider, token):
+        return None
+
+    service = CompanyDiscoveryService(
+        search=search,
+        budget=budget,
+        known_board=known_board,
+        policy=DiscoveryPolicy(max_query_searches=6, max_concurrent_searches=3),
+    )
+    await service.run(DiscoveryRequest(roles=tuple(f"Role {i}" for i in range(6))))
+    assert search.peak == 3
+    assert len(search.queries) == 6
+
+
+async def test_names_are_resolved_only_as_far_as_the_cap_needs():
+    hits = [
+        SearchHit(f"https://jobs.lever.co/rocket{i}/1", f"Rocket{i} - Backend Engineer")
+        for i in range(6)
+    ]
+    answers = {'"Backend Engineer"': hits}
+    answers.update({f'"Rocket{i}"': [SearchHit(f"https://rocket{i}.com")] for i in range(6)})
+    service, search = _service(answers, calls=20)
+    result = await service.run(DiscoveryRequest(roles=ROLES, max_candidates=2))
+    assert len(result.candidates) == 2
+    assert result.usage.resolution_searches == 2

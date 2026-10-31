@@ -47,6 +47,7 @@ class RejectReason(StrEnum):
     NAME_DOMAIN_MISMATCH = "name_domain_mismatch"
     EXCLUDED = "excluded"
     BUDGET = "budget"
+    AGGREGATOR = "aggregator"
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,8 @@ class DiscoveryPolicy:
     # Searches spent on queries; the rest of the budget resolves names.
     max_query_searches: int = 4
     max_hits_per_query: int = 10
+    # Olostep requests in flight at once for one run (queries, then names).
+    max_concurrent_searches: int = 4
     search_cache_ttl_seconds: int = 6 * 3600
     resolution_cache_ttl_seconds: int = 7 * 24 * 3600
     deadline_seconds: float = 90.0
@@ -134,6 +137,8 @@ class DiscoveryResult:
     rejected: dict[str, int]
     usage: DiscoveryUsage
     warnings: list[str] = field(default_factory=list)
+    # utils.timing.StageTimings entries: {stage, at_ms, ms, ...attributes}.
+    timings: list[dict] = field(default_factory=list)
     schema_version: int = DISCOVERY_SCHEMA_VERSION
 
 

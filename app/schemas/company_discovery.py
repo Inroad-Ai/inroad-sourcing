@@ -89,6 +89,7 @@ class CompanyDiscoveryResult(BaseModel):
     request_id: str
     status: ResearchRunStatus
     created_at: datetime
+    started_at: datetime | None = None
     completed_at: datetime | None = None
     error: ResearchRunError | None = None
     candidates: list[DiscoveredCompany] = Field(default_factory=list)
@@ -97,3 +98,5 @@ class CompanyDiscoveryResult(BaseModel):
     rejected: dict[str, int] = Field(default_factory=dict)
     usage: dict | None = None
     warnings: list[str] = Field(default_factory=list)
+    # Per-stage wall time: [{stage, at_ms, ms, ...}], in completion order.
+    timings: list[dict] = Field(default_factory=list)
