@@ -100,7 +100,7 @@ _BY_NAME = (
     | _ALIASES
     | _CITIES
 )
-_SPLIT = re.compile(r"[,/|()\-–]")
+_SPLIT = re.compile(r"[,/|()\-–&;]")
 
 
 def country_name(code: str) -> str | None:

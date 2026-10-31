@@ -98,6 +98,8 @@ def test_countries_from_codes_names_and_locations():
     assert country_code("Atlanta, Georgia") is None  # a US state, not the country
     assert country_code("Hyderabad") is None  # India or Pakistan: not guessed
     assert country_code("Amsterdam") == "NL"  # a hub city that names one country
+    assert country_code("Remote - Islamabad & Lahore") == "PK"
+    assert country_code("Canada - Remote; Canada - Vancouver") == "CA"
 
 
 def test_a_job_takes_the_board_country_else_the_location_one():
