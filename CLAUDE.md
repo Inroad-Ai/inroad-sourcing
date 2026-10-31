@@ -7,9 +7,10 @@ change.
 
 Inroad's sourcing service: everything that fetches the outside world. One of
 the repos under the `Inroad-Ai` GitHub org (`inroad-api`, `inroad-web`,
-`inroad-sourcing`, `inroad-intelligence` (reserved, nothing built yet), plus
-`inroad-docs` for architecture and planning docs). It is called only by
-`inroad-api`, never by the browser. The current-state architecture (services,
+`inroad-sourcing`, `inroad-intelligence` (matching: the opportunity feed),
+plus `inroad-docs` for architecture and planning docs). It is called by
+`inroad-api`, and by `inroad-intelligence` for the signal feed
+(`GET /v1/company-signals/feed`) only, never by the browser. The current-state architecture (services,
 data flow, who owns what) is `inroad-docs`'s
 `docs/architecture/system-architecture.md`; read it, and
 `docs/six-month-plan.md` §13 for the service split rationale, before making a
@@ -174,6 +175,17 @@ results, scope policy, classification/priority).
   fetched from this service in this PR - don't "helpfully" start crawling
   a discovered `careers.company.com` link without a deliberate decision
   to extend scope.
+- **Language consistency is deterministic, no LLM:** research output stays
+  in English. `SafeFetcher` sends `Accept-Language: en-US,en;q=0.9`,
+  `app/discovery/locale_filter.py` drops locale-prefixed translations
+  (`/de/about`) on English-default sites so they don't eat crawl slots
+  (only once an `/en/` page or a mirrored path like `/de/about` next to
+  `/about` proves the site uses prefixes: `/hr/benefits` alone is an
+  English page), `app/extraction/planner.py`
+  prefers English documents on English sites (falling back to all when a
+  site has none), and prompts require English fact text while
+  keeping evidence quotes verbatim. A non-English-default site is left
+  untouched so fully non-English companies still produce results.
 
 ## ATS job ingestion (PR #6)
 
@@ -435,6 +447,14 @@ and its scope (`research:collect`, `research:read` - also used by
 a verified token, and never verify against a key a token points at.
 Signal collection stays disabled behind its flags and DESIGN.md section 15's
 gates even though the routes now authenticate.
+
+`GET /v1/company-signals/feed` is the one route a second service reads:
+active signals across every company, oldest first by `(created_at, id)`,
+with a cursor or a `since` time, for `inroad-intelligence`'s opportunity
+matching (`inroad-docs` `docs/architecture/opportunity-feed.md` 3.1). Same
+`signals:read` scope; `SIGNAL_READ_CALLERS` must list `inroad-intelligence`
+and `SERVICE_AUTH_TRUSTED_ISSUERS` its public key. Public fields only, as
+everywhere here.
 
 ## Database rules
 

@@ -173,7 +173,7 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
         "remote" if request.remote and not request.locations else " ".join(request.locations[:1])
     )
     if request.remote and request.locations:
-        place = f"{request.locations[0]} OR remote"
+        place = f"({request.locations[0]} OR remote)"
     skills = " ".join(request.keywords[:2])
     queries = []
     for role in request.roles[:limit]:

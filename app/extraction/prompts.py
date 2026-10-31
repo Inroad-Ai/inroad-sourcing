@@ -34,6 +34,14 @@ _EVIDENCE_RULE = (
     "If you cannot find a supporting quote, do not return that fact."
 )
 
+_LANGUAGE_RULE = (
+    "Write every fact value (for example `text`, `name`, `description`) in "
+    "English. If DOCUMENT CONTENT states it in another language, translate "
+    "the value into English. Each `evidence` quote must stay exactly as it "
+    "appears in DOCUMENT CONTENT, verbatim in its original language - never "
+    "translate a quote."
+)
+
 _EMPTY_OUTPUT_RULE = (
     "If nothing in this category is explicitly supported by DOCUMENT "
     "CONTENT, return an empty list. An empty list is a correct, expected "
@@ -47,6 +55,7 @@ def _build(task_description: str, schema_description: str) -> str:
         f"{_UNTRUSTED_CONTENT_RULE}\n\n"
         f"{_NO_INFERENCE_RULE}\n\n"
         f"{_EVIDENCE_RULE}\n\n"
+        f"{_LANGUAGE_RULE}\n\n"
         f"{_EMPTY_OUTPUT_RULE}\n\n"
         f"{schema_description}"
     )

@@ -247,4 +247,7 @@ class CompanySignal(Base):
             text("first_observed_at DESC"),
             text("id DESC"),
         ),
+        # The cross-company feed's keyset, oldest written first
+        # (GET /v1/company-signals/feed).
+        Index("company_signals_feed_idx", "created_at", "id"),
     )

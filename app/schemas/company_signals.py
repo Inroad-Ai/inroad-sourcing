@@ -177,3 +177,35 @@ class SignalListResponse(BaseModel):
     signals: list[SignalView]
     limit: int
     next_cursor: str | None = None
+
+
+class FeedEventDate(BaseModel):
+    start: date
+    precision: str
+    basis: str
+
+
+class SignalFeedItem(BaseModel):
+    """One active signal in the cross-company feed: public facts only."""
+
+    signal_id: UUID
+    domain: str
+    signal_type: str
+    provider: str
+    claim_source: str
+    title: str
+    url: str
+    excerpt: str | None = None
+    event_date: FeedEventDate | None = None
+    published_at: datetime | None = None
+    # Assessed at read time; a consumer decides what to do with the rest.
+    is_current: bool
+    created_at: datetime
+
+
+class SignalFeedResponse(BaseModel):
+    generated_at: datetime
+    items: list[SignalFeedItem]
+    # The last item's position, or the request's own cursor when the page is
+    # empty, so a consumer resumes exactly; null only before anything exists.
+    next_cursor: str | None = None

@@ -12,8 +12,8 @@ Everything that fetches the outside world. One of the repos under the
   crawling, Olostep gap-filling, LLM extraction with evidence, ATS job
   boards, public people named on company pages, news and signals, freshness.
   Holds no user data.
-- `inroad-intelligence` — reserved (scoring and learning later); nothing
-  built yet
+- `inroad-intelligence` — matching (the opportunity feed); reads this
+  service's signal feed
 - `inroad-docs` — architecture and planning documentation
 
 The current-state architecture (diagrams, data flow, ownership, flags) is
@@ -122,6 +122,7 @@ is a `404`. `POST`s are idempotent per (caller, `request_id`) and return
 | `POST /v1/company-signals` | `signals:collect` | `{domain, request_id}`; `503` while signal collection or every provider is disabled |
 | `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run and per-provider summary |
 | `GET /v1/company-signals?domain=` | `signals:read` | Signals, newest first, with coverage |
+| `GET /v1/company-signals/feed?cursor=\|since=&limit=` | `signals:read` | Active signals across every company, oldest first by `(created_at, id)`, for `inroad-intelligence`; resume from `next_cursor` |
 
 `GET /health` and `GET /ready` need no token.
 
@@ -242,6 +243,30 @@ the one priority table every page type maps to. Final selection
 sitemap with hundreds of blog posts can't crowd out the one careers page -
 selection is deterministic, not random.
 
+### Language consistency
+
+Research output is kept in English so a single company's facts do not mix
+languages. This is deterministic, no LLM language detection:
+
+- `SafeFetcher` sends `Accept-Language: en-US,en;q=0.9`, so servers that
+  negotiate language return English when they can.
+- `app/discovery/locale_filter.py` drops locale-prefixed duplicates
+  (`/de/about`, `/fr/about`) on sites whose homepage declares English, so
+  those translations do not compete for crawl slots. A language-code
+  segment counts as a translation only once the site shows it uses locale
+  prefixes (an `/en/` page, or a prefixed page mirroring an unprefixed one
+  like `/de/about` next to `/about`), so English sections like
+  `/hr/benefits` are kept. A site that declares a non-English homepage
+  language is left untouched, so fully non-English companies still produce
+  results.
+- On an English site (by the homepage's language; no homepage counts as
+  English), extraction keeps only English documents
+  (`app/extraction/planner.py`), falling back to all of them if there are
+  none. A non-English site keeps every document.
+- Extraction prompts require fact text in English while keeping each
+  evidence quote verbatim in its original language (the quote check needs
+  verbatim text).
+
 ## Job ingestion (PR #6)
 
 Real job openings from the **Greenhouse**, **Lever** and **Ashby** boards a
@@ -327,6 +352,7 @@ POST /v1/company-signals -> signal_runs row -> arq collect_company_signals
     -> run verdict + per-provider summary
 GET  /v1/company-signals/runs/{id}     the run and its summary
 GET  /v1/company-signals?domain=...    signals, newest first, with coverage
+GET  /v1/company-signals/feed          every company's active signals, oldest first (intelligence)
 ```
 
 - **Nothing is "verified".** Each signal says who claims it
