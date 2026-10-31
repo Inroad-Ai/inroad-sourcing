@@ -189,8 +189,9 @@ results, scope policy, classification/priority).
 
 ## ATS job ingestion (PR #6)
 
-Deterministic ingestion of real job openings from the Greenhouse, Lever and
-Ashby boards a company's own site links to. No LLM, no browser, no matching.
+Deterministic ingestion of real job openings from the Greenhouse, Lever,
+Ashby, SmartRecruiters, Workable and Recruitee boards a company's own site
+links to. No LLM, no browser, no matching.
 Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
 
 - **Layering:** crawl (`app/services/website_crawl.py`) reads board links off
@@ -505,7 +506,7 @@ template with placeholder values.
 
 Website discovery (PR #3), controlled crawling (PR #4), structured LLM
 extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
-and Ashby (PR #6) exist. Company-signal collection, including first-party
+and Ashby (PR #6, plus SmartRecruiters, Workable and Recruitee) exist. Company-signal collection, including first-party
 news ingestion (PR #7), is built and disabled - see
 "Company signals" above for its scope. First-party people collection (PR #8,
 `/v1/company-people`, `docs/people/DESIGN.md`) exists and is off by default:
