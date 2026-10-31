@@ -40,6 +40,12 @@ class BoardDiscoverySource(StrEnum):
 
     CAREERS_PAGE_LINK = "careers_page_link"
     SITE_LINK = "site_link"
+    # The board's own page names the company's site (Ashby's public website,
+    # Lever's header logo link): the ATS account owner's own claim.
+    BOARD_SITE_LINK = "board_site_link"
+    # A posting on the board links the site, whose name matches the board's
+    # company. The weakest: postings also link partners and products.
+    POSTING_LINK = "posting_link"
 
     @property
     def rank(self) -> int:
@@ -47,8 +53,10 @@ class BoardDiscoverySource(StrEnum):
 
 
 _SOURCE_RANK = {
-    BoardDiscoverySource.CAREERS_PAGE_LINK: 2,
-    BoardDiscoverySource.SITE_LINK: 1,
+    BoardDiscoverySource.CAREERS_PAGE_LINK: 4,
+    BoardDiscoverySource.BOARD_SITE_LINK: 3,
+    BoardDiscoverySource.SITE_LINK: 2,
+    BoardDiscoverySource.POSTING_LINK: 1,
 }
 
 
@@ -128,6 +136,12 @@ class NormalizedJob:
     # stored description must be kept (see app.db.job_ingest). Not part of
     # content_hash and never persisted.
     description_skipped: bool = False
+    # ISO 3166-1 alpha-2: the provider's own country field, else the country
+    # a location names. None when nothing names one.
+    country: str | None = None
+    # Absolute links in the description HTML. Inert data, never fetched;
+    # domain proof reads their hosts. Not hashed, not persisted.
+    links: tuple[str, ...] = ()
 
 
 class ScanOutcome(StrEnum):

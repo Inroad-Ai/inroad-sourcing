@@ -93,11 +93,32 @@ class JobIngestionService:
         )
         return result
 
+    async def scan_boards(self, refs: Sequence[BoardRef]) -> dict[BoardRef, BoardScan]:
+        """Scans without persisting, under one budget and deadline. For a
+        caller that must read the postings before it can say which domain the
+        board belongs to (company discovery); it delivers with `deliver`."""
+        unique = list(dict.fromkeys(refs))
+        if not unique:
+            return {}
+        fetcher = SafeFetcher(self._policy, transport=self._transport)
+        ctx = ScanContext(fetcher=fetcher, budget=JobBoardBudget(self._policy), policy=self._policy)
+        semaphore = asyncio.Semaphore(self._policy.max_concurrent_boards)
+
+        async def scan(ref: BoardRef) -> BoardScan:
+            async with semaphore:
+                return await self._scan(ref, ctx)
+
+        try:
+            scans = await asyncio.gather(*(scan(ref) for ref in unique))
+        finally:
+            await fetcher.aclose()
+        return dict(zip(unique, scans, strict=True))
+
     async def _process_board(
         self, board: DiscoveredBoard, ctx: ScanContext, sink: JobScanSink
     ) -> BoardReport:
-        scan = await self._scan(board, ctx)
-        applied = await _deliver(sink, board, scan)
+        scan = await self._scan(board.ref, ctx)
+        applied = await deliver(sink, board, scan)
         logger.info(
             "job_ingest.board_scanned",
             extra={
@@ -114,25 +135,25 @@ class JobIngestionService:
         )
         return _report(board, scan, applied)
 
-    async def _scan(self, board: DiscoveredBoard, ctx: ScanContext) -> BoardScan:
+    async def _scan(self, ref: BoardRef, ctx: ScanContext) -> BoardScan:
         observed_at = datetime.now(UTC)
-        adapter = self._adapters.get(board.ref.provider)
+        adapter = self._adapters.get(ref.provider)
         if adapter is None:
-            return BoardScan.failed(board.ref, observed_at, ScanReason.UNEXPECTED_ERROR)
+            return BoardScan.failed(ref, observed_at, ScanReason.UNEXPECTED_ERROR)
         try:
             return await asyncio.wait_for(
-                adapter.scan(board.ref, ctx, observed_at), timeout=ctx.budget.remaining_time()
+                adapter.scan(ref, ctx, observed_at), timeout=ctx.budget.remaining_time()
             )
         except TimeoutError:
-            return BoardScan.failed(board.ref, observed_at, ScanReason.BUDGET_EXHAUSTED)
+            return BoardScan.failed(ref, observed_at, ScanReason.BUDGET_EXHAUSTED)
         except Exception:
             # An adapter bug must cost one board, not the run. Detail goes
             # to the log; the persisted reason stays generic.
             logger.exception(
                 "job_ingest.scan_error",
-                extra={"extra_fields": {"provider": board.ref.provider.value}},
+                extra={"extra_fields": {"provider": ref.provider.value}},
             )
-            return BoardScan.failed(board.ref, observed_at, ScanReason.UNEXPECTED_ERROR)
+            return BoardScan.failed(ref, observed_at, ScanReason.UNEXPECTED_ERROR)
 
 
 def select_boards(
@@ -152,7 +173,7 @@ def select_boards(
     return ordered[:limit], max(0, len(ordered) - limit)
 
 
-async def _deliver(sink: JobScanSink, board: DiscoveredBoard, scan: BoardScan) -> ApplyReport:
+async def deliver(sink: JobScanSink, board: DiscoveredBoard, scan: BoardScan) -> ApplyReport:
     try:
         return await sink.accept(board, scan)
     except Exception as exc:

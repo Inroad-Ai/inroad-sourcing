@@ -83,10 +83,17 @@ class AshbyAdapter(JobBoardAdapter):
             posted_at=parse_iso_datetime(entry.get("publishedAt")),
             description=entry.get("descriptionHtml") or entry.get("descriptionPlain"),
             text_budget=text_budget,
+            country=_address_country(entry.get("address")),
+            link_html=[entry.get("descriptionHtml")],
         )
         if job is None:
             raise MalformedEntry
         return job
+
+
+def _address_country(address: Any) -> Any:
+    postal = address.get("postalAddress") if isinstance(address, dict) else None
+    return postal.get("addressCountry") if isinstance(postal, dict) else None
 
 
 def _uuid_from_url(url: Any) -> str | None:

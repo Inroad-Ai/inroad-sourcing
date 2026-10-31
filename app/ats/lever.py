@@ -91,10 +91,22 @@ class LeverAdapter(JobBoardAdapter):
             posted_at=parse_epoch_millis(entry.get("createdAt")),
             description=entry.get("descriptionPlain") or entry.get("description"),
             text_budget=text_budget,
+            country=entry.get("country"),
+            link_html=_link_html(entry),
         )
         if job is None:
             raise MalformedEntry
         return job
+
+
+def _link_html(entry: dict[str, Any]) -> list[Any]:
+    lists = entry.get("lists")
+    items = (
+        [item.get("content") for item in lists if isinstance(item, dict)]
+        if isinstance(lists, list)
+        else []
+    )
+    return [entry.get("description"), entry.get("additional"), *items]
 
 
 def _host(ref: BoardRef) -> str:
