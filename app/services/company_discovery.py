@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from app.discovery.company_candidates import (
+    build_open_web_queries,
     build_queries,
     candidate_from_hit,
     name_domains_from_hits,
@@ -53,6 +54,7 @@ from app.services.candidate_proof import (
     RecordScan,
     UkSponsorLookup,
 )
+from app.services.open_web_discovery import OpenWebReader
 from app.utils.timing import StageTimings
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,7 @@ class CompanyDiscoveryService:
         index: IndexLookup | None = None,
         hn_headers: HnHeaders | None = None,
         uk_sponsor: UkSponsorLookup | None = None,
+        open_web: OpenWebReader | None = None,
         cache: DiscoveryCache | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
@@ -100,7 +103,8 @@ class CompanyDiscoveryService:
         self._warnings: list[str] = []
         self.timings = StageTimings()
         self._in_flight = asyncio.Semaphore(policy.max_concurrent_searches)
-        self._names_searched = 0
+        self._names_searched: dict[bool, int] = {False: 0, True: 0}
+        self._open_web = open_web
         self._proof = CandidateProof(
             scanner=scanner,
             pages=pages,
@@ -111,6 +115,7 @@ class CompanyDiscoveryService:
             candidate_timeout=policy.proof_timeout_seconds,
             hn_headers=hn_headers,
             uk_sponsor=uk_sponsor,
+            careers=self._careers_openings if open_web else None,
         )
 
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
@@ -125,6 +130,13 @@ class CompanyDiscoveryService:
                     _merge(found, _key(candidate), candidate)
 
         queries = build_queries(request, limit=self._policy.max_query_searches)
+        open_web_queries = (
+            build_open_web_queries(request, limit=self._policy.max_open_web_queries)
+            if self._open_web
+            else []
+        )
+        # Read alongside the ATS queries: a model call is slower than a search.
+        open_web_task = asyncio.ensure_future(self._open_web_candidates(open_web_queries, request))
         hits_seen = 0
         with self.timings.stage("queries", count=len(queries)):
             results = await asyncio.gather(
@@ -140,6 +152,9 @@ class CompanyDiscoveryService:
                         self._reject(parsed)
                         continue
                     _merge(found, _key(parsed), parsed)
+
+        for candidate in await open_web_task:
+            _merge(found, _key(candidate), candidate)
 
         # Index postings first (already proven), then the most-evidenced.
         ordered = sorted(
@@ -164,7 +179,7 @@ class CompanyDiscoveryService:
         self.usage.calls = self._budget.calls
         return DiscoveryResult(
             candidates=list(proven.values()),
-            queries=queries,
+            queries=queries + open_web_queries,
             hits_seen=hits_seen,
             rejected=dict(self._rejected),
             usage=self.usage,
@@ -172,10 +187,48 @@ class CompanyDiscoveryService:
             timings=self.timings.stages,
         )
 
-    async def _name_domains(self, name: str) -> list[str]:
-        if not name or self._names_searched >= self._policy.max_name_searches:
+    async def _open_web_candidates(
+        self, queries: list[str], request: DiscoveryRequest
+    ) -> list[Candidate]:
+        if not queries or self._open_web is None:
             return []
-        self._names_searched += 1
+        reader = self._open_web
+        with self.timings.stage("open_web", count=len(queries)) as timing:
+            hit_lists = await asyncio.gather(
+                *(self._cached_search(query, kind="open_web") for query in queries)
+            )
+            extracted = await asyncio.gather(
+                *(
+                    reader.companies_from_hits(
+                        (hits or [])[: self._policy.max_hits_per_query],
+                        roles=request.roles,
+                        query_index=len(request.roles) + index,
+                    )
+                    for index, hits in enumerate(hit_lists)
+                )
+            )
+            candidates = [c for batch in extracted for c in batch]
+            timing["companies"] = len(candidates)
+        return candidates
+
+    async def _careers_openings(
+        self, text: str, url: str, roles: tuple[str, ...]
+    ) -> list[NormalizedJob]:
+        if self._open_web is None:
+            return []
+        return await self._open_web.postings_from_careers_page(text, page_url=url, roles=roles)
+
+    async def _name_domains(self, candidate: Candidate) -> list[str]:
+        """Open-web candidates have no board to prove them by, only their
+        name: they get their own allowance so board candidates cannot spend it."""
+        name = candidate.company_name or ""
+        open_web = candidate.source is CandidateSource.OPEN_WEB
+        cap = (
+            self._policy.max_open_web_name_searches if open_web else self._policy.max_name_searches
+        )
+        if not name or self._names_searched[open_web] >= cap:
+            return []
+        self._names_searched[open_web] += 1
         hits = await self._cached_search(resolution_query(name), kind="resolve")
         return name_domains_from_hits(name, hits or [])
 
@@ -206,7 +259,7 @@ class CompanyDiscoveryService:
             self.usage.failures += 1
             logger.warning("discovery.search_failed", extra={"extra_fields": {"error": str(exc)}})
             return [], "failed"
-        if kind == "query":
+        if kind in ("query", "open_web"):
             self.usage.query_searches += 1
         else:
             self.usage.resolution_searches += 1

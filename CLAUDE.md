@@ -420,6 +420,13 @@ contract.
   unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
   For relocation requests, proof also reads company-level visa and
   relocation statements (other postings, HN hiring headers, careers page).
+  Open-web discovery (`app/services/open_web_discovery.py`, off unless
+  `COMPANY_DISCOVERY_OPEN_WEB_ENABLED`, Gemini only, `DiscoveryPolicy.
+  max_llm_calls` per run): for onsite requests, a search with no ATS filter
+  is read by the model for the employers hiring, and a company with no ATS
+  board is proven by its own careers page listing the opening
+  (`careers_page_posting`). Nothing the model says is used without a quote
+  found verbatim in what it was given.
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
   Ranking and fit to a person are not done here: that is inroad-api's
   matching Stage B.

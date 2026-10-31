@@ -36,6 +36,9 @@ class CandidateSource(StrEnum):
     SEARCH_TITLE = "search_title"
     # An open posting already in this service's own job index.
     INDEX = "index"
+    # An employer a model read off open-web search results (any job site
+    # or careers page), quoted from the result itself.
+    OPEN_WEB = "open_web"
 
 
 class Resolution(StrEnum):
@@ -53,6 +56,8 @@ class Resolution(StrEnum):
     SITE_LINK = "site_link"
     # A posting on the board links the domain, whose name matches.
     POSTING_LINK = "posting_link"
+    # No ATS board: the domain's own careers page lists the opening.
+    CAREERS_PAGE_POSTING = "careers_page_posting"
 
 
 class RejectReason(StrEnum):
@@ -116,9 +121,15 @@ class DiscoveryPolicy:
     # calls per profile, most still unproven, 2026-10-31): the free proofs
     # run first, and only this many names are searched per run.
     max_name_searches: int = 3
+    max_open_web_name_searches: int = 4
     # Per candidate, from finding its board to proving its domain: past it
     # the candidate is dropped rather than holding the match back.
     proof_timeout_seconds: float = 12.0
+    # Open-web search (no ATS site filter) for onsite requests, read by a
+    # model, and the model calls one run may spend on it and on careers
+    # pages. Used only when the job is given a model (flag-gated).
+    max_open_web_queries: int = 2
+    max_llm_calls: int = 6
 
 
 DEFAULT_DISCOVERY_POLICY = DiscoveryPolicy()
@@ -178,6 +189,7 @@ class DiscoveryUsage:
     resolution_searches: int = 0
     cache_hits: int = 0
     failures: int = 0
+    llm_calls: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -188,6 +200,7 @@ class DiscoveryUsage:
             "resolution_searches": self.resolution_searches,
             "cache_hits": self.cache_hits,
             "failures": self.failures,
+            "llm_calls": self.llm_calls,
         }
 
 

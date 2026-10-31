@@ -500,6 +500,17 @@ async def test_name_searches_are_capped_per_run():
     assert result.rejected["unproven"] == 5
 
 
+async def test_open_web_candidates_have_their_own_name_search_allowance():
+    service, _ = _service({}, calls=20, policy=DiscoveryPolicy(max_name_searches=0))
+    from app.domain.company_discovery import Candidate
+
+    board_found = Candidate(source=CandidateSource.SEARCH_TITLE, company_name="Acme")
+    web_found = Candidate(source=CandidateSource.OPEN_WEB, company_name="Arbisoft")
+    assert await service._name_domains(board_found) == []
+    await service._name_domains(web_found)
+    assert service.usage.resolution_searches == 1
+
+
 # --- job ------------------------------------------------------------------------------
 
 

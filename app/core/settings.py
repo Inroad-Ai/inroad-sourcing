@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     # a daily download, used only as a "licensed to sponsor" label. Off: the
     # cron then does nothing, and re-checks this on every run.
     uk_sponsor_register_enabled: bool = False
+    # Company discovery's open-web search for onsite requests, read by the
+    # configured model (LLM_PROVIDER, gemini only for now) under a per-run
+    # call budget. Off: discovery searches ATS boards only.
+    company_discovery_open_web_enabled: bool = False
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

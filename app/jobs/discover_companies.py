@@ -36,7 +36,9 @@ from app.domain.job_board import (
     DiscoveredBoard,
     JobBoardPolicy,
 )
+from app.domain.llm import LLMCallBudget
 from app.domain.olostep import OlostepCallBudget
+from app.llm.gemini_provider import GeminiProvider
 from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
 from app.services.candidate_proof import PageReader, RecordScan
@@ -47,6 +49,7 @@ from app.services.company_discovery import (
 )
 from app.services.job_index import index_candidates
 from app.services.job_ingestion import JobIngestionService
+from app.services.open_web_discovery import OpenWebReader
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +120,22 @@ async def _uk_sponsor(name_keys: list[str]) -> bool:
         return await uk_sponsors_db.is_licensed(db, name_keys=name_keys)
 
 
+def _open_web_reader(budget: LLMCallBudget) -> OpenWebReader | None:
+    """Looked up at call time like _client. Only Gemini is wired for now;
+    any other provider leaves open-web search off."""
+    if not settings.company_discovery_open_web_enabled:
+        return None
+    if settings.llm_provider != "gemini" or not settings.gemini_api_key:
+        return None
+    return OpenWebReader(
+        GeminiProvider(
+            max_output_tokens=settings.llm_max_output_tokens,
+            max_input_tokens=settings.llm_max_input_tokens,
+            call_budget=budget,
+        )
+    )
+
+
 def _scanner() -> JobIngestionService:
     """Looked up at call time, like _client, so the local worker can swap in
     a fixture."""
@@ -162,6 +181,7 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         return
 
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
+    llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
     client = _client(budget)
     page_fetcher = _page_fetcher()
     redis = ctx.get("redis")
@@ -175,11 +195,13 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         index=_index,
         hn_headers=_hn_headers,
         uk_sponsor=_uk_sponsor,
+        open_web=_open_web_reader(llm_budget),
         cache=RedisOlostepCache(redis) if redis is not None else None,
     )
     try:
         async with asyncio.timeout(DEFAULT_DISCOVERY_POLICY.deadline_seconds):
             result = await service.run(_request(claim.request))
+        result.usage.llm_calls = llm_budget.calls
     except DiscoveryProviderUnavailable:
         await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE)
         return

@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.settings import settings  # noqa: E402
 from app.discovery.company_candidates import _ATS_QUERY, candidate_from_hit  # noqa: E402
-from app.domain.company_discovery import RejectReason  # noqa: E402
+from app.domain.company_discovery import Candidate, RejectReason  # noqa: E402
 from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY  # noqa: E402
 from app.domain.olostep import OlostepCallBudget  # noqa: E402
 from app.net.fetcher import SafeFetcher  # noqa: E402
@@ -66,7 +66,7 @@ VARIANTS = [
 ]  # fmt: skip
 
 
-async def no_name_search(name: str) -> list[str]:
+async def no_name_search(candidate: Candidate) -> list[str]:
     return []
 
 

@@ -62,7 +62,10 @@ KnownBoardLookup = Callable[[str, str], Awaitable[str | None]]
 HnHeaders = Callable[[str], Awaitable[list[tuple[str, str]]]]
 # register name keys -> on the UK register of licensed sponsors
 UkSponsorLookup = Callable[[list[str]], Awaitable[bool]]
-NameDomains = Callable[[str], Awaitable[list[str]]]
+# (careers page text, page url, roles) -> the openings it lists for them
+CareersReader = Callable[[str, str, tuple[str, ...]], Awaitable[list[NormalizedJob]]]
+# A candidate's name -> domains to check (a capped, paid name search)
+NameDomains = Callable[[Candidate], Awaitable[list[str]]]
 RecordScan = Callable[[str, DiscoveredBoard, BoardScan], Awaitable[None]]
 
 _HTML = ("text/html", "application/xhtml+xml")
@@ -160,6 +163,7 @@ class CandidateProof:
         candidate_timeout: float = 12.0,
         hn_headers: HnHeaders | None = None,
         uk_sponsor: UkSponsorLookup | None = None,
+        careers: CareersReader | None = None,
     ) -> None:
         self._scanner = scanner
         self._pages = pages
@@ -171,6 +175,7 @@ class CandidateProof:
         self._timeout = candidate_timeout
         self._hn_headers = hn_headers
         self._uk_sponsor = uk_sponsor
+        self._careers = careers
         self._scans: dict[BoardRef, asyncio.Task[BoardScan | None]] = {}
         self._writes: list[asyncio.Task[None]] = []
 
@@ -202,9 +207,11 @@ class CandidateProof:
     ) -> Candidate | RejectReason:
         if candidate.posting is not None and candidate.resolution is not None:
             return await self._with_evidence(candidate, None) if relocation else candidate
-        located = await self._locate_board(candidate)
+        located = await self._locate_board(candidate, roles)
         if isinstance(located, RejectReason):
             return located
+        if located.posting is not None:  # read off its careers page: no board
+            return await self._with_evidence(located, None) if relocation else located
         ref = _ref(located)
         # The board's page is only needed when nothing proves the domain yet:
         # fetched while the listing is read, not after.
@@ -285,13 +292,16 @@ class CandidateProof:
     async def _scan_one(self, ref: BoardRef) -> BoardScan | None:
         return (await self._scanner.scan_boards([ref])).get(ref)
 
-    async def _locate_board(self, candidate: Candidate) -> Candidate | RejectReason:
+    async def _locate_board(
+        self, candidate: Candidate, roles: tuple[str, ...]
+    ) -> Candidate | RejectReason:
         if candidate.ats_provider and candidate.ats_token:
             return candidate
+        careers_pages: list[tuple[str, str, str]] = []
         domains = (
             [candidate.domain]
             if candidate.source is CandidateSource.COMPANY_SITE and candidate.domain
-            else await self._name_domains(candidate.company_name or "")
+            else await self._name_domains(candidate)
         )
         for domain in domains[:_MAX_DOMAINS_PER_NAME]:
             for url, page, is_careers in await self._pages.site_pages(domain):
@@ -312,6 +322,32 @@ class CandidateProof:
                         ),
                         proof_url=url,
                     )
+                if is_careers:
+                    careers_pages.append((domain, url, page))
+        return await self._from_careers_page(candidate, careers_pages, roles)
+
+    async def _from_careers_page(
+        self,
+        candidate: Candidate,
+        pages: list[tuple[str, str, str]],
+        roles: tuple[str, ...],
+    ) -> Candidate | RejectReason:
+        """No ATS board: the name-matched domain's own careers page listing
+        an opening for the role is the proof, and that opening the posting."""
+        if self._careers is None:
+            return RejectReason.UNPROVEN
+        for domain, url, page in pages:
+            openings = await self._careers(html_to_text(page) or "", url, roles)
+            if openings:
+                return replace(
+                    candidate,
+                    domain=domain,
+                    resolution=Resolution.CAREERS_PAGE_POSTING,
+                    proof_url=url,
+                    posting=openings[0],
+                    alternatives=openings[1:_MAX_ALTERNATIVES],
+                    role_titles=_titles(candidate, openings[0]),
+                )
         return RejectReason.UNPROVEN
 
     async def _prove_domain(
@@ -348,9 +384,7 @@ class CandidateProof:
                 proof_url=posting.source_url,
             )
 
-        for domain in (await self._name_domains(candidate.company_name or ""))[
-            :_MAX_DOMAINS_PER_NAME
-        ]:
+        for domain in (await self._name_domains(candidate))[:_MAX_DOMAINS_PER_NAME]:
             for url, html, is_careers in await self._pages.site_pages(domain):
                 if ref in board_identity.site_board_refs(html, url):
                     return replace(

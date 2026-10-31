@@ -99,6 +99,8 @@ ALLOWED_FLAGS = frozenset(
         "job_index_refresh_enabled",
         # Daily gov.uk register download (two fixed gov.uk hosts).
         "uk_sponsor_register_enabled",
+        # Discovery's open-web search, read by Gemini under a per-run budget.
+        "company_discovery_open_web_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40

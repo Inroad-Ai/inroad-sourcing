@@ -113,6 +113,18 @@ THIRD_PARTY_DOMAINS = frozenset(
         "jazzhr.com",
         "applytojob.com",
         "rippling.com",
+        # Pakistan and Gulf job sites: listings of other companies' roles.
+        "rozee.pk",
+        "mustakbil.com",
+        "bayt.com",
+        "naukrigulf.com",
+        "gulftalent.com",
+        "careerjet.com",
+        "naukri.com",
+        "dubizzle.com",
+        "jobz.pk",
+        "glassdoor.co.uk",
+        "glassdoor.co.in",
     }
 )
 _CAREERS_SEGMENTS = frozenset(
@@ -198,6 +210,17 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
         parts = [f'"{role}"', skills, place, _ATS_QUERY]
         queries.append(" ".join(part for part in parts if part).strip())
     return queries
+
+
+def build_open_web_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
+    """Searches with no ATS site filter, for employers not on those boards:
+    onsite requests only, where the city or country is what matters."""
+    if "onsite" not in _modes(request) or not request.locations:
+        return []
+    city = request.locations[0]
+    country = request.locations[1] if len(request.locations) > 1 else None
+    place = f"({city} OR {country})" if country and country != city else city
+    return [f'"{role}" jobs {place}' for role in request.roles[:limit]]
 
 
 def _modes(request: DiscoveryRequest) -> list[str | None]:
