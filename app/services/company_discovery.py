@@ -47,9 +47,11 @@ from app.domain.olostep import (
 from app.services.candidate_proof import (
     BoardScanner,
     CandidateProof,
+    HnHeaders,
     KnownBoardLookup,
     Pages,
     RecordScan,
+    UkSponsorLookup,
 )
 from app.utils.timing import StageTimings
 
@@ -83,6 +85,8 @@ class CompanyDiscoveryService:
         pages: Pages,
         record: RecordScan | None = None,
         index: IndexLookup | None = None,
+        hn_headers: HnHeaders | None = None,
+        uk_sponsor: UkSponsorLookup | None = None,
         cache: DiscoveryCache | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
@@ -105,6 +109,8 @@ class CompanyDiscoveryService:
             record=record,
             timings=self.timings,
             candidate_timeout=policy.proof_timeout_seconds,
+            hn_headers=hn_headers,
+            uk_sponsor=uk_sponsor,
         )
 
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
@@ -140,7 +146,7 @@ class CompanyDiscoveryService:
             found.values(),
             key=lambda c: (c.source is not CandidateSource.INDEX, -len(c.evidence)),
         )[: self._policy.max_candidates_to_prove]
-        outcomes = await self._proof.prove(ordered, request.roles)
+        outcomes = await self._proof.prove(ordered, request.roles, relocation=request.relocation)
 
         proven: dict[str, Candidate] = {}
         for outcome in outcomes:
@@ -278,6 +284,12 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
                 "proof_url": c.proof_url,
                 "role_titles": c.role_titles[:5],
                 "posting": _posting(c.posting) if c.posting else None,
+                "company_evidence": {
+                    "visa_sponsorship": c.company_visa,
+                    "relocation_support": c.company_relocation,
+                    "url": c.company_evidence_url,
+                    "uk_licensed_sponsor": c.uk_licensed_sponsor,
+                },
                 "alternatives": [_posting(job) for job in c.alternatives],
                 "evidence": [
                     {"url": e.url, "title": e.title, "snippet": e.snippet} for e in c.evidence[:5]

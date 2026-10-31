@@ -28,9 +28,17 @@ from dataclasses import replace
 from typing import Protocol, TypeVar
 from urllib.parse import urljoin, urlsplit
 
+from app.ats.normalize import html_to_text
 from app.discovery import board_identity
+from app.discovery import uk_sponsor_register as uk_register
 from app.discovery.company_candidates import relevant_title
 from app.discovery.robots_policy import RobotsPolicy
+from app.discovery.visa_statement import (
+    Statement,
+    header_visa,
+    relocation_support,
+    visa_sponsorship,
+)
 from app.domain.budget import JobBoardBudget
 from app.domain.company_discovery import Candidate, CandidateSource, RejectReason, Resolution
 from app.domain.job_board import (
@@ -50,6 +58,10 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 KnownBoardLookup = Callable[[str, str], Awaitable[str | None]]
+# domain -> [(Hacker News hiring post header, post url)]
+HnHeaders = Callable[[str], Awaitable[list[tuple[str, str]]]]
+# register name keys -> on the UK register of licensed sponsors
+UkSponsorLookup = Callable[[list[str]], Awaitable[bool]]
 NameDomains = Callable[[str], Awaitable[list[str]]]
 RecordScan = Callable[[str, DiscoveredBoard, BoardScan], Awaitable[None]]
 
@@ -146,6 +158,8 @@ class CandidateProof:
         timings: StageTimings | None = None,
         max_concurrent: int = 6,
         candidate_timeout: float = 12.0,
+        hn_headers: HnHeaders | None = None,
+        uk_sponsor: UkSponsorLookup | None = None,
     ) -> None:
         self._scanner = scanner
         self._pages = pages
@@ -155,33 +169,39 @@ class CandidateProof:
         self._timings = timings or StageTimings()
         self._limit = asyncio.Semaphore(max_concurrent)
         self._timeout = candidate_timeout
+        self._hn_headers = hn_headers
+        self._uk_sponsor = uk_sponsor
         self._scans: dict[BoardRef, asyncio.Task[BoardScan | None]] = {}
         self._writes: list[asyncio.Task[None]] = []
 
     async def prove(
-        self, candidates: Sequence[Candidate], roles: tuple[str, ...]
+        self, candidates: Sequence[Candidate], roles: tuple[str, ...], *, relocation: bool = False
     ) -> list[Candidate | RejectReason]:
         """Same order as `candidates`. Index candidates that already carry a
         posting and a proof pass through untouched. Index writes run alongside
         and are awaited before returning, so the caller's claim still holds."""
         with self._timings.stage("proof", candidates=len(candidates)) as timing:
-            outcomes = await self._gather(self._timed(c, roles) for c in candidates)
+            outcomes = await self._gather(self._timed(c, roles, relocation) for c in candidates)
             if self._writes:
                 await asyncio.gather(*self._writes)
             timing["boards"] = len(self._scans)
         return outcomes
 
     async def _timed(
-        self, candidate: Candidate, roles: tuple[str, ...]
+        self, candidate: Candidate, roles: tuple[str, ...], relocation: bool
     ) -> Candidate | RejectReason:
         try:
-            return await asyncio.wait_for(self._one(candidate, roles), timeout=self._timeout)
+            return await asyncio.wait_for(
+                self._one(candidate, roles, relocation), timeout=self._timeout
+            )
         except TimeoutError:
             return RejectReason.PROOF_TIMEOUT
 
-    async def _one(self, candidate: Candidate, roles: tuple[str, ...]) -> Candidate | RejectReason:
+    async def _one(
+        self, candidate: Candidate, roles: tuple[str, ...], relocation: bool
+    ) -> Candidate | RejectReason:
         if candidate.posting is not None and candidate.resolution is not None:
-            return candidate
+            return await self._with_evidence(candidate, None) if relocation else candidate
         located = await self._locate_board(candidate)
         if isinstance(located, RejectReason):
             return located
@@ -212,7 +232,49 @@ class CandidateProof:
             role_titles=_titles(proven, posting),
         )
         self._writes.append(asyncio.ensure_future(self._persist(proven, ref, scan)))
-        return proven
+        return await self._with_evidence(proven, scan) if relocation else proven
+
+    async def _with_evidence(self, candidate: Candidate, scan: BoardScan | None) -> Candidate:
+        """Company-level visa and relocation statements, cheapest source first:
+        the board's other postings, Hacker News hiring posts, then the
+        careers page. The first explicit statement of each kind wins."""
+        found: dict[str, tuple[Statement, str | None]] = {}
+
+        def take(kind: str, statement: Statement, url: str | None) -> None:
+            if statement is not Statement.NOT_STATED and kind not in found:
+                found[kind] = (statement, url)
+
+        jobs = scan.jobs if scan else [j for j in (candidate.posting, *candidate.alternatives) if j]
+        for job in jobs:
+            take("visa", visa_sponsorship(job.description_text), job.source_url)
+            take("relocation", relocation_support(job.description_text), job.source_url)
+        if "visa" not in found and self._hn_headers and candidate.domain:
+            for header, url in await self._hn_headers(candidate.domain):
+                take("visa", header_visa(header), url)
+        if len(found) < 2 and candidate.domain:
+            for url, page, is_careers in await self._pages.site_pages(candidate.domain):
+                if is_careers:
+                    text = html_to_text(page) or ""
+                    take("visa", visa_sponsorship(text), url)
+                    take("relocation", relocation_support(text), url)
+        visa = found.get("visa", (Statement.NOT_STATED, None))
+        relocation = found.get("relocation", (Statement.NOT_STATED, None))
+        return replace(
+            candidate,
+            company_visa=visa[0].value,
+            company_relocation=relocation[0].value,
+            company_evidence_url=visa[1] or relocation[1],
+            uk_licensed_sponsor=await self._on_uk_register(candidate),
+        )
+
+    async def _on_uk_register(self, candidate: Candidate) -> bool | None:
+        postings = [j for j in (candidate.posting, *candidate.alternatives) if j]
+        if self._uk_sponsor is None or not any(j.country == "GB" for j in postings):
+            return None
+        keys: list[str] = []
+        for name in (candidate.company_name, (candidate.domain or "").split(".")[0]):
+            keys += [k for k in uk_register.name_keys(name or "") if k not in keys]
+        return await self._uk_sponsor(keys)
 
     async def _scan(self, ref: BoardRef) -> BoardScan | None:
         """One scan per board per run, shared by every candidate on it."""

@@ -418,9 +418,18 @@ contract.
   discovery claim held (`discovery_source` `board_site_link` /
   `posting_link` are discovery's proofs). `refresh_job_index` (cron, off
   unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
+  For relocation requests, proof also reads company-level visa and
+  relocation statements (other postings, HN hiring headers, careers page).
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
   Ranking and fit to a person are not done here: that is inroad-api's
   matching Stage B.
+- **UK register of licensed sponsors** (`uk_licensed_sponsors`,
+  `refresh_uk_sponsor_register` cron, off unless
+  `UK_SPONSOR_REGISTER_ENABLED`): an approved external source, the gov.uk
+  CSV under the Open Government Licence v3.0 (attribution in
+  `app/discovery/uk_sponsor_register.ATTRIBUTION`). Two fixed gov.uk hosts
+  only. It names organisations, never domains: use it as a label for UK
+  postings matched by name keys, never as proof of an offer or an identity.
 
 ## Structured LLM providers
 

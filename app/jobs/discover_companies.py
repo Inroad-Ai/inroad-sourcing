@@ -19,6 +19,8 @@ from app.core.settings import settings
 from app.db import company_discovery_run as discovery_db
 from app.db import job_ingest as job_ingest_db
 from app.db import job_reads
+from app.db import uk_sponsors as uk_sponsors_db
+from app.db import visa_evidence as visa_evidence_db
 from app.domain.company_discovery import (
     DEFAULT_DISCOVERY_POLICY,
     DISCOVERY_JOB_NAME,
@@ -104,6 +106,16 @@ async def _index(request: DiscoveryRequest) -> list[Candidate]:
         return await index_candidates(db, request, now=datetime.now(UTC))
 
 
+async def _hn_headers(domain: str) -> list[tuple[str, str]]:
+    async with _sessions() as db:
+        return await visa_evidence_db.hn_hiring_headers(db, domain=domain)
+
+
+async def _uk_sponsor(name_keys: list[str]) -> bool:
+    async with _sessions() as db:
+        return await uk_sponsors_db.is_licensed(db, name_keys=name_keys)
+
+
 def _scanner() -> JobIngestionService:
     """Looked up at call time, like _client, so the local worker can swap in
     a fixture."""
@@ -160,6 +172,8 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         pages=PageReader(page_fetcher, PROOF_POLICY),
         record=_recorder(claim),
         index=_index,
+        hn_headers=_hn_headers,
+        uk_sponsor=_uk_sponsor,
         cache=RedisOlostepCache(redis) if redis is not None else None,
     )
     try:

@@ -151,6 +151,15 @@ class Candidate:
     # caller can pick one that fits where the person can work.
     alternatives: list[NormalizedJob] = field(default_factory=list)
     proof_url: str | None = None
+    # What the company says about visas and relocation beyond this posting
+    # (its other postings, its careers page, its Hacker News hiring posts),
+    # read for relocation requests only: offered | not_offered | not_stated.
+    company_visa: str = "not_stated"
+    company_relocation: str = "not_stated"
+    company_evidence_url: str | None = None
+    # On the UK register of licensed sponsors, checked only for postings in
+    # the UK. A label: the register names organisations, not domains.
+    uk_licensed_sponsor: bool | None = None
 
     @property
     def confidence(self) -> str:

@@ -66,9 +66,40 @@ _ALIASES = {
 }  # fmt: skip
 # Also a US state: "Atlanta, Georgia" must not read as the country.
 _AMBIGUOUS = frozenset({"georgia"})
-_BY_NAME = {
-    name.lower(): code for code, name in _NAMES.items() if name.lower() not in _AMBIGUOUS
-} | _ALIASES
+# Hiring hubs whose name alone names one country. Ambiguous ones are left
+# out on purpose: Hyderabad (India, Pakistan), Cambridge (UK, US), Birmingham,
+# Portland, London Ontario aside (London reads as the UK).
+_CITIES = {
+    "london": "GB", "manchester": "GB", "edinburgh": "GB", "bristol": "GB", "glasgow": "GB",
+    "berlin": "DE", "munich": "DE", "hamburg": "DE", "frankfurt": "DE", "cologne": "DE",
+    "amsterdam": "NL", "rotterdam": "NL", "utrecht": "NL", "eindhoven": "NL", "paris": "FR",
+    "lyon": "FR", "dublin": "IE", "madrid": "ES", "barcelona": "ES", "lisbon": "PT",
+    "porto": "PT", "stockholm": "SE", "copenhagen": "DK", "oslo": "NO", "helsinki": "FI",
+    "zurich": "CH", "geneva": "CH", "vienna": "AT", "warsaw": "PL", "krakow": "PL",
+    "wroclaw": "PL", "prague": "CZ", "budapest": "HU", "bucharest": "RO", "athens": "GR",
+    "milan": "IT", "rome": "IT", "brussels": "BE", "tallinn": "EE", "riga": "LV",
+    "vilnius": "LT", "sofia": "BG", "belgrade": "RS", "kyiv": "UA", "toronto": "CA",
+    "vancouver": "CA", "montreal": "CA", "ottawa": "CA", "calgary": "CA", "new york": "US",
+    "new york city": "US", "nyc": "US", "san francisco": "US", "seattle": "US", "austin": "US",
+    "boston": "US", "chicago": "US", "los angeles": "US", "denver": "US", "dubai": "AE",
+    "abu dhabi": "AE", "riyadh": "SA", "jeddah": "SA", "doha": "QA", "kuwait city": "KW",
+    "manama": "BH", "muscat": "OM", "cairo": "EG", "amman": "JO", "istanbul": "TR",
+    "tel aviv": "IL", "lahore": "PK", "karachi": "PK", "islamabad": "PK", "rawalpindi": "PK",
+    "faisalabad": "PK", "bangalore": "IN", "bengaluru": "IN", "mumbai": "IN", "delhi": "IN",
+    "new delhi": "IN", "pune": "IN", "chennai": "IN", "gurgaon": "IN", "gurugram": "IN",
+    "noida": "IN", "singapore": "SG", "tokyo": "JP", "seoul": "KR", "shanghai": "CN",
+    "beijing": "CN", "shenzhen": "CN", "bangkok": "TH", "jakarta": "ID", "manila": "PH",
+    "kuala lumpur": "MY", "ho chi minh city": "VN", "hanoi": "VN", "sydney": "AU",
+    "melbourne": "AU", "auckland": "NZ", "sao paulo": "BR", "são paulo": "BR",
+    "mexico city": "MX", "buenos aires": "AR", "bogota": "CO", "bogotá": "CO",
+    "lagos": "NG", "nairobi": "KE", "cape town": "ZA", "johannesburg": "ZA",
+}  # fmt: skip
+
+_BY_NAME = (
+    {name.lower(): code for code, name in _NAMES.items() if name.lower() not in _AMBIGUOUS}
+    | _ALIASES
+    | _CITIES
+)
 _SPLIT = re.compile(r"[,/|()\-–]")
 
 
@@ -77,9 +108,10 @@ def country_name(code: str) -> str | None:
 
 
 def country_code(value: object) -> str | None:
-    """An ISO code, a country name, or a location ending in one ("Lahore,
-    Pakistan", "Remote - United Kingdom"). None when no part names a
-    country: a city alone is not guessed."""
+    """An ISO code, a country name, a location ending in one ("Lahore,
+    Pakistan", "Remote - United Kingdom"), or a hub city whose name alone
+    names one country ("Amsterdam"). None otherwise: other cities are not
+    guessed."""
     if not isinstance(value, str):
         return None
     text = value.strip()

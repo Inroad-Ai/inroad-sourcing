@@ -92,6 +92,17 @@ class DiscoveredPosting(BaseModel):
     relocation_support: str = "not_stated"
 
 
+class CompanyEvidence(BaseModel):
+    # offered | not_offered | not_stated, from the company's other postings,
+    # its Hacker News hiring posts or its careers page
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+    url: str | None = None
+    # On the UK register of licensed sponsors (UK postings only; null when
+    # not checked). A label, never proof of an offer.
+    uk_licensed_sponsor: bool | None = None
+
+
 class DiscoveredCompany(BaseModel):
     domain: str
     company_name: str | None = None
@@ -109,6 +120,8 @@ class DiscoveredCompany(BaseModel):
     posting: DiscoveredPosting | None = None
     # Other open postings on the same board for the requested roles.
     alternatives: list[DiscoveredPosting] = Field(default_factory=list)
+    # Relocation requests only: what the company says beyond this posting.
+    company_evidence: CompanyEvidence | None = None
     evidence: list[DiscoveryEvidence] = Field(default_factory=list)
 
 

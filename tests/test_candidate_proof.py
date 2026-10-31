@@ -96,7 +96,8 @@ def test_countries_from_codes_names_and_locations():
     assert country_code("United Arab Emirates") == "AE"
     assert country_code("Remote - UK") == "GB"
     assert country_code("Atlanta, Georgia") is None  # a US state, not the country
-    assert country_code("Hyderabad") is None  # a city alone is not guessed
+    assert country_code("Hyderabad") is None  # India or Pakistan: not guessed
+    assert country_code("Amsterdam") == "NL"  # a hub city that names one country
 
 
 def test_a_job_takes_the_board_country_else_the_location_one():

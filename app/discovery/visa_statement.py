@@ -56,3 +56,22 @@ def _statement(text: str | None, pattern: re.Pattern[str]) -> Statement:
             return Statement.NOT_OFFERED
         found = Statement.OFFERED
     return found
+
+
+_HEADER_VISA = re.compile(r"\bvisas?\b", re.I)
+_HEADER_NEGATION = re.compile(r"\b(no|not|without|unable|cannot|can't|n/a)\b", re.I)
+
+
+def header_visa(header: str | None) -> Statement:
+    """An HN "Who is hiring" header ("Acme | Engineer | London | VISA |
+    $150k"): a field naming visas is an offer unless it negates it ("No visa
+    sponsorship")."""
+    if not header:
+        return Statement.NOT_STATED
+    found = Statement.NOT_STATED
+    for field in re.split(r"[|(),;]", header):
+        if _HEADER_VISA.search(field):
+            if _HEADER_NEGATION.search(field):
+                return Statement.NOT_OFFERED
+            found = Statement.OFFERED
+    return found
