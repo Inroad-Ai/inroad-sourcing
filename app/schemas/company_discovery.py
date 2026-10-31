@@ -39,6 +39,7 @@ class CompanyDiscoveryRequest(BaseModel):
     request_id: str = Field(..., min_length=1, max_length=255)
     roles: list[str] = Field(..., min_length=1, max_length=4)
     keywords: list[str] = Field(default_factory=list, max_length=6)
+    role_skills: list[list[str]] = Field(default_factory=list, max_length=4)
     # A city, then optionally its country.
     locations: list[str] = Field(default_factory=list, max_length=2)
     remote: bool = False
@@ -60,6 +61,13 @@ class CompanyDiscoveryRequest(BaseModel):
     @classmethod
     def _keywords(cls, value: list[str]) -> list[str]:
         return _criteria(value, 40)
+
+    @field_validator("role_skills")
+    @classmethod
+    def _role_skills(cls, value: list[list[str]]) -> list[list[str]]:
+        if any(len(skills) > 2 for skills in value):
+            raise ValueError("at most two skills per role")
+        return [_criteria(skills, 40) for skills in value]
 
     @field_validator("locations", "relocation_places")
     @classmethod

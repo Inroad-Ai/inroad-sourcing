@@ -789,3 +789,25 @@ async def test_a_relocation_query_names_the_chosen_regions():
     assert query.startswith(
         '"DevOps Engineer" Kubernetes ("visa sponsorship" OR relocation) (Canada OR UK) (site:'
     )
+
+
+async def test_each_role_search_carries_its_own_skills_when_sent():
+    request = DiscoveryRequest(
+        roles=("Backend Engineer", "Frontend Engineer"),
+        keywords=("C++", "JavaScript"),
+        role_skills=(("Node.js", "GraphQL"), ("React", "Next.js")),
+        remote=True,
+    )
+    queries = [q.split(" remote")[0] for q in build_queries(request, limit=4)]
+    # Remote queries carry one skill: the role's best.
+    assert queries == ['"Backend Engineer" Node.js', '"Frontend Engineer" React']
+
+
+@pytest.mark.parametrize("skills", [["jane.doe@example.com"], ["a", "b", "c"]])
+async def test_role_skills_are_held_to_the_same_criteria_rules(skills):
+    from pydantic import ValidationError
+
+    from app.schemas.company_discovery import CompanyDiscoveryRequest
+
+    with pytest.raises(ValidationError):
+        CompanyDiscoveryRequest(request_id="r", roles=["Engineer"], role_skills=[skills])

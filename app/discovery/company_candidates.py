@@ -189,7 +189,12 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     for index, role in enumerate(request.roles[:limit]):
         mode = modes[index % len(modes)]
         place, skill_count = _place(mode, city, country, request.relocation_places)
-        skills = " ".join(_rotate(request.keywords, start=index, count=skill_count))
+        chosen = (
+            request.role_skills[index]
+            if index < len(request.role_skills) and request.role_skills[index]
+            else _rotate(request.keywords, start=index, count=skill_count)
+        )
+        skills = " ".join(chosen[:skill_count])
         parts = [f'"{role}"', skills, place, _ATS_QUERY]
         queries.append(" ".join(part for part in parts if part).strip())
     return queries

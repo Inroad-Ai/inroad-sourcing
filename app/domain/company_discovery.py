@@ -80,6 +80,9 @@ class RejectReason(StrEnum):
 class DiscoveryRequest:
     roles: tuple[str, ...]
     keywords: tuple[str, ...] = ()
+    # The skills each role's search carries, aligned with `roles`; when a
+    # caller sends none, the keywords rotate across the searches.
+    role_skills: tuple[tuple[str, ...], ...] = ()
     # A city, then optionally its country.
     locations: tuple[str, ...] = ()
     remote: bool = False

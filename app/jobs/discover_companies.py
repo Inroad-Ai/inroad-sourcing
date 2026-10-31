@@ -86,6 +86,7 @@ def _request(payload: dict[str, Any]) -> DiscoveryRequest:
     return DiscoveryRequest(
         roles=tuple(payload.get("roles", [])),
         keywords=tuple(payload.get("keywords", [])),
+        role_skills=tuple(tuple(skills) for skills in payload.get("role_skills", [])),
         locations=tuple(payload.get("locations", [])),
         remote=bool(payload.get("remote", False)),
         onsite=bool(payload.get("onsite", False)),
