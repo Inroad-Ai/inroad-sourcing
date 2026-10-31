@@ -112,8 +112,22 @@ async def test_queries_are_deterministic_and_carry_no_free_text():
     queries = build_queries(request, limit=4)
     assert queries == build_queries(request, limit=4)
     assert len(queries) == 2
-    assert queries[0].startswith('"Backend Engineer" Python Postgres Berlin OR remote')
+    assert queries[0].startswith('"Backend Engineer" Python Postgres (Berlin OR remote)')
     assert "site:jobs.lever.co" in queries[0]
+
+
+async def test_location_or_remote_is_grouped():
+    # Without the parentheses the trailing OR leaks into the site filter and
+    # the search returns nothing (seen in production for a remote applicant).
+    request = DiscoveryRequest(
+        roles=("Software Engineer",),
+        keywords=("Agentic AI",),
+        locations=("Lahore",),
+        remote=True,
+    )
+    query = build_queries(request, limit=4)[0]
+    assert "(Lahore OR remote)" in query
+    assert "Lahore OR remote (site" not in query
 
 
 # --- service --------------------------------------------------------------------------
