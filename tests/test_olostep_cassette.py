@@ -70,6 +70,24 @@ async def test_a_recording_stops_at_its_live_call_ceiling_across_restarts(tmp_pa
     assert json.loads(path.read_text())["live_calls"] == 2
 
 
+async def test_extend_replays_what_it_has_and_records_the_rest(tmp_path):
+    path = tmp_path / "cassette.json"
+    path.write_text(json.dumps({"search": {"known": []}, "live_calls": 0}))
+    live = []
+
+    class Counting(LiveOlostep):
+        async def search(self, query):
+            live.append(query)
+            return await super().search(query)
+
+    budget = OlostepCallBudget(5)
+    client = client_factory(Cassette(path, "extend", max_live=5), Counting)(budget=budget)
+    assert await client.search("known") == []
+    assert await client.search("new") == HITS
+    assert live == ["new"] and budget.calls == 2
+    assert json.loads(path.read_text())["live_calls"] == 1
+
+
 def test_replay_needs_a_recorded_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         Cassette(tmp_path / "missing.json", "replay")

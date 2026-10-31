@@ -2,7 +2,9 @@
 (inroad-docs docs/proposals/matching-v2-2026-10-31.md section 5.3).
 
 `record` sends every request to the real client and saves the answer;
-`replay` answers from the file and never touches the network. Replay
+`replay` answers from the file and never touches the network; `extend`
+answers from the file when it can and records what it cannot, so a phase
+that changes some queries pays only for those. Replay
 reserves the run's budget exactly like the real client, so calls, budget
 stops and usage read the same as in the recorded run. A replayed request
 that was never recorded fails as if Olostep were unavailable and is counted
@@ -30,7 +32,7 @@ from app.domain.olostep import (
 
 logger = logging.getLogger(__name__)
 
-CassetteMode = Literal["record", "replay"]
+CassetteMode = Literal["record", "replay", "extend"]
 
 
 class OlostepLike(Protocol):
@@ -112,6 +114,10 @@ class CassetteOlostep:
         self._live = live
 
     async def search(self, query: str) -> list[SearchHit]:
+        recorded = self._cassette.search(query) if self._cassette.mode == "extend" else None
+        if recorded is not None:
+            self._budget.reserve()
+            return recorded
         if self._live is not None:
             await self._cassette.reserve_live()
             live_hits = await self._live.search(query)
@@ -125,6 +131,10 @@ class CassetteOlostep:
         return hits
 
     async def scrape(self, url: str) -> str:
+        recorded = self._cassette.scrape(url) if self._cassette.mode == "extend" else None
+        if recorded is not None:
+            self._budget.reserve()
+            return recorded
         if self._live is not None:
             await self._cassette.reserve_live()
             live_text = await self._live.scrape(url)
@@ -150,7 +160,7 @@ def client_factory(
 
     def build(*args: Any, **kwargs: Any) -> CassetteOlostep:
         budget = kwargs.get("budget") or args[0]
-        live = live_factory(*args, **kwargs) if cassette.mode == "record" else None
+        live = live_factory(*args, **kwargs) if cassette.mode != "replay" else None
         return CassetteOlostep(cassette, budget=budget, live=live)
 
     return build

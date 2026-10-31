@@ -37,6 +37,7 @@ import argparse
 import asyncio
 import sys
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,8 +49,10 @@ from arq.connections import RedisSettings  # noqa: E402
 from arq.worker import Worker  # noqa: E402
 from pydantic import SecretStr  # noqa: E402
 
+from app.ats.normalize import build_job  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
 from app.core.settings import settings  # noqa: E402
+from app.domain.job_board import BoardRef, BoardScan, ScanOutcome  # noqa: E402
 from app.domain.llm import LLMStructuredResult  # noqa: E402
 from app.domain.olostep import OlostepCallBudget, SearchHit  # noqa: E402
 from app.domain.research_outcomes import RESEARCH_JOB_NAME  # noqa: E402
@@ -57,6 +60,7 @@ from app.jobs import collect_company_people as people_job  # noqa: E402
 from app.jobs import collect_company_signals as signals_job  # noqa: E402
 from app.jobs import discover_companies as discovery_job  # noqa: E402
 from app.jobs import hn_intake as hn_intake_job  # noqa: E402
+from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
@@ -90,6 +94,8 @@ ALLOWED_FLAGS = frozenset(
         # Validated end to end (docs/signals/DESIGN.md section 19): reads the
         # public HN API and company homepages, robots.txt first.
         "hn_intake_enabled",
+        # Re-scans boards discovery proved (public ATS APIs only).
+        "job_index_refresh_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -263,6 +269,7 @@ def build_worker(
                 run_at_startup=False,
             ),
             hn_intake_job.cron_job(),
+            refresh_job_index_job.cron_job(),
         ],
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),
@@ -280,6 +287,64 @@ def install_cassette(cassette: Cassette) -> None:
         settings.olostep_api_key = SecretStr("replay")
 
 
+MOCK_ROLES = (
+    "Software Engineer",
+    "Backend Engineer",
+    "Frontend Engineer",
+    "Full Stack Engineer",
+    "Product Manager",
+    "Designer",
+    "Data Analyst",
+)
+
+
+class MockBoards:
+    """Network-free board scans for acceptance tests: every board lists one
+    fixture posting per common role, in Berlin and remote worldwide."""
+
+    async def scan_boards(self, refs: Any) -> dict[BoardRef, BoardScan]:
+        now = datetime.now(UTC)
+        return {
+            ref: BoardScan(
+                ref=ref,
+                observed_at=now,
+                outcome=ScanOutcome.COMPLETE,
+                jobs=[
+                    job
+                    for index, role in enumerate(MOCK_ROLES, start=1)
+                    if (
+                        job := build_job(
+                            external_id=str(index),
+                            title=f"{role}",
+                            source_url=f"https://boards.greenhouse.io/{ref.token}/jobs/{index}",
+                            locations=["Berlin, Germany", "Remote - Worldwide"],
+                            description=MOCK_PAGE_NOTE,
+                        )
+                    )
+                    is not None
+                ],
+                completed_at=now,
+            )
+            for ref in refs
+        }
+
+
+class MockPages:
+    """A fixture board page names example.<x> for board example<x>, and a
+    fixture site example.<x> links board example<x>."""
+
+    async def board_page(self, url: str) -> str | None:
+        token = url.rstrip("/").rsplit("/", 1)[-1]
+        if not token.startswith("example"):
+            return None
+        return f'<script>{{"logo":{{"href":"https://example.{token[7:]}/"}}}}</script>'
+
+    async def site_pages(self, domain: str) -> list[tuple[str, str, bool]]:
+        token = domain.replace(".", "")
+        page = f'<a href="https://boards.greenhouse.io/{token}">Jobs</a>'
+        return [(f"https://{domain}/careers", page, True)]
+
+
 def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
     research_job.AnthropicProvider = lambda **_: StubExtractionProvider()  # type: ignore[assignment,misc]
     if extraction == "fixture":
@@ -290,6 +355,8 @@ def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
     if mock_olostep:
         research_job.OlostepClient = MockOlostep  # type: ignore[assignment,misc]
         discovery_job._client = lambda budget: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
+        discovery_job._scanner = MockBoards  # type: ignore[assignment]
+        discovery_job.PageReader = lambda *_args: MockPages()  # type: ignore[assignment,misc]
         if not settings.olostep_api_key.get_secret_value():
             settings.olostep_api_key = SecretStr("mock")
 
@@ -301,7 +368,7 @@ async def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--extraction", choices=("stub", "fixture", "gemini"), default="stub")
     parser.add_argument("--max-llm-calls", type=int, default=MAX_LLM_CALLS_CAP)
     parser.add_argument("--olostep-cassette", type=Path)
-    parser.add_argument("--cassette-mode", choices=("record", "replay"))
+    parser.add_argument("--cassette-mode", choices=("record", "replay", "extend"))
     parser.add_argument("--max-live-calls", type=int, help="ceiling for a recording")
     parser.add_argument("--check", action="store_true", help="run the checks only")
     args = parser.parse_args(argv)
