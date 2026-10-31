@@ -101,6 +101,14 @@ def _held(claim: DiscoveryClaim) -> tuple[Any, ...]:
     )
 
 
+async def lock_claim(db: AsyncSession, *, claim: DiscoveryClaim) -> bool:
+    """Inside the caller's transaction, without committing: True when the
+    claim is held, with the run row locked until that transaction ends, so a
+    worker that lost the run writes nothing alongside it."""
+    stmt = select(Run.id).where(*_held(claim)).with_for_update(read=True)
+    return (await db.scalar(stmt)) is not None
+
+
 async def complete_run(db: AsyncSession, *, claim: DiscoveryClaim, result: dict[str, Any]) -> bool:
     outcome = cast(
         CursorResult[Any],

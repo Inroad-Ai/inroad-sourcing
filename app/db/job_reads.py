@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_job_board import DomainJobBoard
@@ -121,3 +121,121 @@ async def domain_for_board(db: AsyncSession, *, provider: str, board_token: str)
     )
     domains = list(rows.scalars())
     return domains[0] if len(domains) == 1 else None
+
+
+@dataclass(frozen=True)
+class IndexPostingRow:
+    domain: str
+    provider: str
+    region: str
+    board_token: str
+    external_id: str
+    title: str
+    source_url: str
+    locations: list[str]
+    country: str | None
+    workplace_type: str | None
+    employment_type: str | None
+    posted_at: datetime | None
+    description_text: str | None
+    content_hash: str
+
+
+async def index_postings(
+    db: AsyncSession,
+    *,
+    title_terms: list[list[str]],
+    seen_since: datetime,
+    prefer_remote: bool,
+    prefer_location: str | None,
+    limit: int,
+) -> list[IndexPostingRow]:
+    """Open postings seen since `seen_since` whose title contains every term
+    of at least one role, on boards tied to exactly one domain. Remote ones
+    first when the request is remote, then those naming the location, then
+    the most recently seen."""
+    role_matches = [
+        and_(*(JobPosting.title.ilike(f"%{_like(term)}%") for term in terms))
+        for terms in title_terms
+        if terms
+    ]
+    if not role_matches:
+        return []
+    single_owner = (
+        select(DomainJobBoard.board_id)
+        .group_by(DomainJobBoard.board_id)
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    location_text = func.array_to_string(JobPosting.locations, " ")
+    rank = [
+        case((JobPosting.workplace_type == "remote", 0), else_=1) if prefer_remote else None,
+        case((location_text.ilike(f"%{_like(prefer_location)}%"), 0), else_=1)
+        if prefer_location
+        else None,
+    ]
+    rows = await db.execute(
+        select(
+            DomainJobBoard.domain,
+            JobBoard.provider,
+            JobBoard.region,
+            JobBoard.board_token,
+            JobPosting.external_id,
+            JobPosting.title,
+            JobPosting.source_url,
+            JobPosting.locations,
+            JobPosting.country,
+            JobPosting.workplace_type,
+            JobPosting.employment_type,
+            JobPosting.posted_at,
+            JobPosting.description_text,
+            JobPosting.content_hash,
+        )
+        .join(JobBoard, JobBoard.id == JobPosting.board_id)
+        .join(DomainJobBoard, DomainJobBoard.board_id == JobPosting.board_id)
+        .where(
+            JobPosting.status == "open",
+            JobPosting.last_seen_at >= seen_since,
+            JobPosting.board_id.in_(single_owner),
+            or_(*role_matches),
+        )
+        .order_by(*(r for r in rank if r is not None), JobPosting.last_seen_at.desc())
+        .limit(limit)
+    )
+    return [IndexPostingRow(**row._asdict()) for row in rows.all()]
+
+
+def _like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@dataclass(frozen=True)
+class IndexBoardRow:
+    domain: str
+    provider: str
+    region: str
+    board_token: str
+
+
+async def stale_index_boards(
+    db: AsyncSession, *, checked_before: datetime, limit: int
+) -> list[IndexBoardRow]:
+    """Boards tied to exactly one domain, never fully scanned or not since
+    `checked_before`; the longest unchecked first."""
+    single_owner = (
+        select(DomainJobBoard.board_id)
+        .group_by(DomainJobBoard.board_id)
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(DomainJobBoard.domain, JobBoard.provider, JobBoard.region, JobBoard.board_token)
+        .join(JobBoard, JobBoard.id == DomainJobBoard.board_id)
+        .where(
+            JobBoard.id.in_(single_owner),
+            or_(JobBoard.last_checked_at.is_(None), JobBoard.last_checked_at < checked_before),
+        )
+        .order_by(JobBoard.last_checked_at.asc().nulls_first(), JobBoard.board_token)
+        .limit(limit)
+    )
+    return [IndexBoardRow(**row._asdict()) for row in rows.all()]

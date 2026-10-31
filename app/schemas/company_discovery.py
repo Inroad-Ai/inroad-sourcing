@@ -39,8 +39,11 @@ class CompanyDiscoveryRequest(BaseModel):
     request_id: str = Field(..., min_length=1, max_length=255)
     roles: list[str] = Field(..., min_length=1, max_length=4)
     keywords: list[str] = Field(default_factory=list, max_length=6)
+    # A city, then optionally its country.
     locations: list[str] = Field(default_factory=list, max_length=2)
     remote: bool = False
+    onsite: bool = False
+    relocation: bool = False
     max_candidates: int = Field(default=10, ge=1, le=15)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
@@ -69,18 +72,42 @@ class DiscoveryEvidence(BaseModel):
     snippet: str | None = None
 
 
+class DiscoveredPosting(BaseModel):
+    """Read from the company's own ATS board during discovery: still listed
+    when the run finished."""
+
+    title: str
+    url: str
+    locations: list[str] = Field(default_factory=list)
+    # ISO 3166-1 alpha-2, the board's own country field or the country a
+    # location names
+    country: str | None = None
+    # remote | hybrid | onsite | None (not stated)
+    workplace_type: str | None = None
+    employment_type: str | None = None
+    posted_at: datetime | None = None
+    # offered | not_offered | not_stated: what the posting text says
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+
+
 class DiscoveredCompany(BaseModel):
     domain: str
     company_name: str | None = None
-    # ats_board | company_site | job_board
+    # ats_board | company_site | job_board | search_title | index
     source: str
-    # hit_host | known_board | name_search
+    # How the domain was proven to own the board: known_board |
+    # careers_page_link | board_site_link | site_link | posting_link
     resolution: str
-    # high (first-party host or a board the company's site links to) |
-    # medium (matched by name)
+    # Always high: an unproven candidate is never returned.
     confidence: str
     ats_provider: str | None = None
+    # The page that proved the domain, when one did.
+    proof_url: str | None = None
     role_titles: list[str] = Field(default_factory=list)
+    posting: DiscoveredPosting | None = None
+    # Other open postings on the same board for the requested roles.
+    alternatives: list[DiscoveredPosting] = Field(default_factory=list)
     evidence: list[DiscoveryEvidence] = Field(default_factory=list)
 
 
