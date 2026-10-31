@@ -51,6 +51,7 @@ class JobPosting(Base):
         DateTime(timezone=True), nullable=True
     )
     description_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    country: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
 
     # Lifecycle. All times are scan observed_at values, never row-write times.

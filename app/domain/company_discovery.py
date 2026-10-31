@@ -4,9 +4,11 @@ into candidate companies with official domains.
 
 Discovery is its own collection mode with its own policy. Unlike official-
 site research it searches the open web, because the company and its domain
-are not known yet - but it never fetches a result page: hits are data from
-the search provider, and each candidate's own site is researched later by a
-normal research run under that run's domain containment.
+are not known yet. It never fetches a hit's URL. What it does fetch, to
+prove a candidate before it is returned (app/services/candidate_proof.py):
+the candidate's ATS board through the ATS adapters, the board's public page,
+and the home and careers pages of the domain it is checking, robots.txt
+first. A candidate that cannot be proven is rejected, never guessed.
 
 No user data reaches this service: the request carries roles, a few skill
 keywords, coarse locations and a remote flag. Never a resume, a name, an
@@ -17,7 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-DISCOVERY_SCHEMA_VERSION = 1
+from app.domain.job_board import NormalizedJob
+
+DISCOVERY_SCHEMA_VERSION = 2
 
 
 class CandidateSource(StrEnum):
@@ -27,16 +31,33 @@ class CandidateSource(StrEnum):
     COMPANY_SITE = "company_site"
     # A listing on a third-party job board naming the employer.
     JOB_BOARD = "job_board"
+    # A search result whose link is unreadable (a search engine redirect) but
+    # whose title names the employer.
+    SEARCH_TITLE = "search_title"
+    # An open posting already in this service's own job index.
+    INDEX = "index"
+    # An employer a model read off open-web search results (any job site
+    # or careers page), quoted from the result itself.
+    OPEN_WEB = "open_web"
 
 
 class Resolution(StrEnum):
-    # The domain is the hit's own host (a first-party careers page).
-    HIT_HOST = "hit_host"
-    # A board this service already associated with a domain from that
-    # domain's own site (sourcing.domain_job_boards).
+    """How the candidate's domain was proven to own its board. Every value
+    but KNOWN_BOARD is also the domain_job_boards discovery_source written
+    for the pair, strongest first."""
+
+    # Already associated in sourcing.domain_job_boards.
     KNOWN_BOARD = "known_board"
-    # A name search whose first non-third-party result matches the name.
-    NAME_SEARCH = "name_search"
+    # The domain's careers page links or embeds the board.
+    CAREERS_PAGE_LINK = "careers_page_link"
+    # The board's own page names the domain.
+    BOARD_SITE_LINK = "board_site_link"
+    # The domain's home page links or embeds the board.
+    SITE_LINK = "site_link"
+    # A posting on the board links the domain, whose name matches.
+    POSTING_LINK = "posting_link"
+    # No ATS board: the domain's own careers page lists the opening.
+    CAREERS_PAGE_POSTING = "careers_page_posting"
 
 
 class RejectReason(StrEnum):
@@ -47,14 +68,35 @@ class RejectReason(StrEnum):
     NAME_DOMAIN_MISMATCH = "name_domain_mismatch"
     EXCLUDED = "excluded"
     BUDGET = "budget"
+    AGGREGATOR = "aggregator"
+    # No domain could be shown to own the board.
+    UNPROVEN = "unproven"
+    # The posting is no longer listed on its board.
+    CLOSED = "closed"
+    # The board could not be read, so nothing about the posting is known.
+    BOARD_UNREADABLE = "board_unreadable"
+    # The company's board lists nothing for the requested roles.
+    NO_MATCHING_POSTING = "no_matching_posting"
+    # Not proven within the per-candidate time budget.
+    PROOF_TIMEOUT = "proof_timeout"
 
 
 @dataclass(frozen=True)
 class DiscoveryRequest:
     roles: tuple[str, ...]
     keywords: tuple[str, ...] = ()
+    # The skills each role's search carries, aligned with `roles`; when a
+    # caller sends none, the keywords rotate across the searches.
+    role_skills: tuple[tuple[str, ...], ...] = ()
+    # A city, then optionally its country.
     locations: tuple[str, ...] = ()
     remote: bool = False
+    # Asked for explicitly by callers that send work preferences; a request
+    # with a place and no preference is treated as onsite.
+    onsite: bool = False
+    relocation: bool = False
+    # Region names a relocation search asks for ("Canada", "Europe").
+    relocation_places: tuple[str, ...] = ()
     max_candidates: int = 10
     # Domains the caller already has: skipped, never resolved again.
     exclude_domains: tuple[str, ...] = ()
@@ -67,9 +109,27 @@ class DiscoveryPolicy:
     # Searches spent on queries; the rest of the budget resolves names.
     max_query_searches: int = 4
     max_hits_per_query: int = 10
+    # Olostep requests in flight at once for one run (queries, then names).
+    max_concurrent_searches: int = 4
     search_cache_ttl_seconds: int = 6 * 3600
     resolution_cache_ttl_seconds: int = 7 * 24 * 3600
     deadline_seconds: float = 90.0
+    # Candidates read and proven per run: each costs a board scan, and a
+    # name search plus site pages when the board does not name its owner.
+    max_candidates_to_prove: int = 24
+    # Name searches are the dearest proof and the least productive (6 of 8
+    # calls per profile, most still unproven, 2026-10-31): the free proofs
+    # run first, and only this many names are searched per run.
+    max_name_searches: int = 3
+    max_open_web_name_searches: int = 4
+    # Per candidate, from finding its board to proving its domain: past it
+    # the candidate is dropped rather than holding the match back.
+    proof_timeout_seconds: float = 12.0
+    # Open-web search (no ATS site filter) for onsite requests, read by a
+    # model, and the model calls one run may spend on it and on careers
+    # pages. Used only when the job is given a model (flag-gated).
+    max_open_web_queries: int = 2
+    max_llm_calls: int = 6
 
 
 DEFAULT_DISCOVERY_POLICY = DiscoveryPolicy()
@@ -85,7 +145,8 @@ class HitEvidence:
 
 @dataclass
 class Candidate:
-    """One company. `domain` is None until resolved."""
+    """One company. `domain` and `resolution` are set once it is proven,
+    `posting` once its posting has been read from the board."""
 
     source: CandidateSource
     company_name: str | None
@@ -93,16 +154,31 @@ class Candidate:
     resolution: Resolution | None = None
     ats_provider: str | None = None
     ats_token: str | None = None
+    ats_region: str | None = None
+    # The posting a hit pointed at; None for a board's home page or a
+    # company found by name, where the best matching posting is chosen.
+    posting_id: str | None = None
     role_titles: list[str] = field(default_factory=list)
     evidence: list[HitEvidence] = field(default_factory=list)
+    posting: NormalizedJob | None = None
+    # Other open postings on the same board for the requested roles, so the
+    # caller can pick one that fits where the person can work.
+    alternatives: list[NormalizedJob] = field(default_factory=list)
+    proof_url: str | None = None
+    # What the company says about visas and relocation beyond this posting
+    # (its other postings, its careers page, its Hacker News hiring posts),
+    # read for relocation requests only: offered | not_offered | not_stated.
+    company_visa: str = "not_stated"
+    company_relocation: str = "not_stated"
+    company_evidence_url: str | None = None
+    # On the UK register of licensed sponsors, checked only for postings in
+    # the UK. A label: the register names organisations, not domains.
+    uk_licensed_sponsor: bool | None = None
 
     @property
     def confidence(self) -> str:
-        # A first-party host or a board the company's own site links to is
-        # strong; a name search is a match by name, which can collide.
-        return (
-            "high" if self.resolution in (Resolution.HIT_HOST, Resolution.KNOWN_BOARD) else "medium"
-        )
+        # Only proven candidates are returned; the name stays for callers.
+        return "high" if self.resolution is not None else "medium"
 
 
 @dataclass
@@ -113,6 +189,7 @@ class DiscoveryUsage:
     resolution_searches: int = 0
     cache_hits: int = 0
     failures: int = 0
+    llm_calls: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -123,6 +200,7 @@ class DiscoveryUsage:
             "resolution_searches": self.resolution_searches,
             "cache_hits": self.cache_hits,
             "failures": self.failures,
+            "llm_calls": self.llm_calls,
         }
 
 
@@ -134,6 +212,8 @@ class DiscoveryResult:
     rejected: dict[str, int]
     usage: DiscoveryUsage
     warnings: list[str] = field(default_factory=list)
+    # utils.timing.StageTimings entries: {stage, at_ms, ms, ...attributes}.
+    timings: list[dict] = field(default_factory=list)
     schema_version: int = DISCOVERY_SCHEMA_VERSION
 
 

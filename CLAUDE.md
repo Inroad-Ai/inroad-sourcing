@@ -402,11 +402,41 @@ contract.
 - **Usage accounting:** extraction takes the run's `LLMCallBudget`; the
   persisted `llm_calls`/tokens are the budget's (every billed request).
 - **Company discovery** (`/v1/company-discovery`, `discover_companies` job,
-  `company_discovery_runs`): open-web search through Olostep from a
-  structured, non-sensitive request; never fetches a hit; resolves domains by
-  hit host, known board, or a name search whose result must match the name.
+  `company_discovery_runs`): candidates from the job index first
+  (`app/services/job_index.py`), then open-web search through Olostep from a
+  structured, non-sensitive request. Every candidate is **proven** before it
+  is returned (`app/services/candidate_proof.py`): its posting is read from
+  its own ATS board through the ATS adapters (still listed, location,
+  workplace type, country, visa/relocation statement), and its domain is
+  shown to own the board - already associated, the board's own page names
+  it, a posting links a name-matching site, or the site's home/careers page
+  links or embeds the board. Unproven, closed or unreadable candidates are
+  rejected, never guessed; a name search alone is never proof. It never
+  fetches a hit's URL; it does fetch board pages (ATS hosts only) and the
+  checked domain's home and careers pages through `SafeFetcher`, robots.txt
+  first. Each proven board's scan is written to the job index with the
+  discovery claim held (`discovery_source` `board_site_link` /
+  `posting_link` are discovery's proofs). `refresh_job_index` (cron, off
+  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
+  For relocation requests, proof also reads company-level visa and
+  relocation statements (other postings, HN hiring headers, careers page).
+  Open-web discovery (`app/services/open_web_discovery.py`, off unless
+  `COMPANY_DISCOVERY_OPEN_WEB_ENABLED`, Gemini only, `DiscoveryPolicy.
+  max_llm_calls` per run): for onsite requests, a search with no ATS filter
+  is read by the model for the employers hiring, and a company with no ATS
+  board is proven by its own careers page listing the opening
+  (`careers_page_posting`). Nothing the model says is used without a quote
+  found verbatim in what it was given.
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
-  Ranking is not done here: that is inroad-api's matching Stage B.
+  Ranking and fit to a person are not done here: that is inroad-api's
+  matching Stage B.
+- **UK register of licensed sponsors** (`uk_licensed_sponsors`,
+  `refresh_uk_sponsor_register` cron, off unless
+  `UK_SPONSOR_REGISTER_ENABLED`): an approved external source, the gov.uk
+  CSV under the Open Government Licence v3.0 (attribution in
+  `app/discovery/uk_sponsor_register.ATTRIBUTION`). Two fixed gov.uk hosts
+  only. It names organisations, never domains: use it as a label for UK
+  postings matched by name keys, never as proof of an offer or an identity.
 
 ## Structured LLM providers
 

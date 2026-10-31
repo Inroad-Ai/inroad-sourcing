@@ -60,6 +60,7 @@ class GreenhouseAdapter(JobBoardAdapter):
             provider_updated_at=parse_iso_datetime(entry.get("updated_at")),
             description=unescape_markup(entry.get("content")),
             text_budget=text_budget,
+            link_html=[unescape_markup(entry.get("content"))],
         )
         if job is None:
             raise MalformedEntry

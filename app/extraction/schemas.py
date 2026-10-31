@@ -70,3 +70,29 @@ class LeaderCandidate(BaseModel):
 
 class LeadershipExtraction(BaseModel):
     leaders: list[LeaderCandidate] = Field(default_factory=list, max_length=30)
+
+
+class HiringCompanyCandidate(BaseModel):
+    """One employer a search result says is hiring (company discovery)."""
+
+    company_name: str = Field(max_length=120)
+    role_title: str = Field(max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    source_url: str = Field(max_length=2048)
+    evidence: list[EvidenceQuote] = Field(default_factory=list, max_length=3)
+
+
+class OpenWebHiringExtraction(BaseModel):
+    companies: list[HiringCompanyCandidate] = Field(default_factory=list, max_length=15)
+
+
+class CareersPostingCandidate(BaseModel):
+    """One opening a company's own careers page lists."""
+
+    title: str = Field(max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    evidence: list[EvidenceQuote] = Field(default_factory=list, max_length=3)
+
+
+class CareersPageExtraction(BaseModel):
+    postings: list[CareersPostingCandidate] = Field(default_factory=list, max_length=30)

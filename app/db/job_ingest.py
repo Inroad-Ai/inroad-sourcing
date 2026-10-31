@@ -78,6 +78,7 @@ _CONTENT_COLUMNS = (
     "posted_at",
     "provider_updated_at",
     "description_text",
+    "country",
     "content_hash",
 )
 
@@ -295,6 +296,7 @@ def _job_row(
         "posted_at": job.posted_at,
         "provider_updated_at": job.provider_updated_at,
         "description_text": job.description_text,
+        "country": job.country,
         "content_hash": job.content_hash,
         "status": "open",
         "first_seen_at": observed_at,

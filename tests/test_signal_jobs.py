@@ -384,11 +384,14 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
     names = {getattr(f, "name", None) or f.__name__ for f in WorkerSettings.functions}
     assert {"research_company", job.JOB_NAME} <= names
     # PR #8 adds its own (disabled-by-default) people sweep alongside, and
-    # the Hacker News intake (off unless HN_INTAKE_ENABLED) comes last.
+    # the Hacker News intake (off unless HN_INTAKE_ENABLED), then the job index
+    # refresh (off unless JOB_INDEX_REFRESH_ENABLED).
     assert [c.coroutine.__name__ for c in WorkerSettings.cron_jobs] == [
         "recover_signal_runs",
         "recover_people_runs",
         "recover_research_runs",
         "recover_discovery_runs",
         "intake_hn_hiring",
+        "refresh_job_index",
+        "refresh_uk_sponsor_register",
     ]

@@ -1,15 +1,17 @@
-"""Public company discovery: a structured request in, deduplicated candidate
-companies with official domains out. Searches go through OlostepClient under
-the run's own call budget; the results are public, so they are cached in
-Redis and shared across runs and callers (a cache hit costs nothing).
+"""Public company discovery: a structured request in, proven candidate
+companies out, each with its official domain and a posting that is still
+listed on the company's own ATS board.
 
-Resolution, strongest first: the hit's own host (a first-party careers
-page), a board this service already tied to a domain from that domain's own
-site, then a name search whose result must match the name. Nothing here
-fetches a result page."""
+Candidates come from this service's own job index first (postings from
+boards already proven), then from searches through OlostepClient under the
+run's own call budget; search results are public, so they are cached in
+Redis and shared across runs and callers (a cache hit costs nothing). Every
+search candidate is proven by CandidateProof before it is returned, and a
+candidate that cannot be proven is rejected, never guessed."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -18,11 +20,13 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from app.discovery.company_candidates import (
+    build_open_web_queries,
     build_queries,
     candidate_from_hit,
+    name_domains_from_hits,
     resolution_query,
-    resolve_from_hits,
 )
+from app.discovery.visa_statement import relocation_support, visa_sponsorship
 from app.domain.company_discovery import (
     DEFAULT_DISCOVERY_POLICY,
     Candidate,
@@ -32,8 +36,8 @@ from app.domain.company_discovery import (
     DiscoveryResult,
     DiscoveryUsage,
     RejectReason,
-    Resolution,
 )
+from app.domain.job_board import NormalizedJob
 from app.domain.olostep import (
     OlostepAuthError,
     OlostepBudgetExceeded,
@@ -41,10 +45,21 @@ from app.domain.olostep import (
     OlostepError,
     SearchHit,
 )
+from app.services.candidate_proof import (
+    BoardScanner,
+    CandidateProof,
+    HnHeaders,
+    KnownBoardLookup,
+    Pages,
+    RecordScan,
+    UkSponsorLookup,
+)
+from app.services.open_web_discovery import OpenWebReader
+from app.utils.timing import StageTimings
 
 logger = logging.getLogger(__name__)
 
-KnownBoardLookup = Callable[[str, str], Awaitable[str | None]]
+IndexLookup = Callable[[DiscoveryRequest], Awaitable[list[Candidate]]]
 
 
 class SearchClient(Protocol):
@@ -68,105 +83,183 @@ class CompanyDiscoveryService:
         search: SearchClient,
         budget: OlostepCallBudget,
         known_board: KnownBoardLookup,
+        scanner: BoardScanner,
+        pages: Pages,
+        record: RecordScan | None = None,
+        index: IndexLookup | None = None,
+        hn_headers: HnHeaders | None = None,
+        uk_sponsor: UkSponsorLookup | None = None,
+        open_web: OpenWebReader | None = None,
         cache: DiscoveryCache | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
         self._search = search
         self._budget = budget
-        self._known_board = known_board
+        self._index = index
         self._cache = cache
         self._policy = policy
         self.usage = DiscoveryUsage(max_calls=budget.max_calls)
         self._rejected: dict[str, int] = {}
         self._warnings: list[str] = []
+        self.timings = StageTimings()
+        self._in_flight = asyncio.Semaphore(policy.max_concurrent_searches)
+        self._names_searched: dict[bool, int] = {False: 0, True: 0}
+        self._open_web = open_web
+        self._proof = CandidateProof(
+            scanner=scanner,
+            pages=pages,
+            known_board=known_board,
+            name_domains=self._name_domains,
+            record=record,
+            timings=self.timings,
+            candidate_timeout=policy.proof_timeout_seconds,
+            hn_headers=hn_headers,
+            uk_sponsor=uk_sponsor,
+            careers=self._careers_openings if open_web else None,
+        )
 
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
-        queries = build_queries(request, limit=self._policy.max_query_searches)
-        found: dict[str, Candidate] = {}
-        hits_seen = 0
-        for index, query in enumerate(queries):
-            hits = await self._cached_search(query, kind="query")
-            if hits is None:
-                break  # budget spent
-            for hit in hits[: self._policy.max_hits_per_query]:
-                hits_seen += 1
-                parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
-                if isinstance(parsed, RejectReason):
-                    self._reject(parsed)
-                    continue
-                _merge(found, _key(parsed), parsed)
-
         excluded = {d.lower() for d in request.exclude_domains}
-        resolved: dict[str, Candidate] = {}
-        # Most-evidenced first, so a short budget is spent where it counts.
-        ordered = sorted(found.values(), key=lambda c: -len(c.evidence))
-        for candidate in ordered:
-            if len(resolved) >= request.max_candidates:
-                break
-            outcome = await self._resolve(candidate)
+        found: dict[str, Candidate] = {}
+        if self._index is not None:
+            with self.timings.stage("index") as timing:
+                indexed = await self._index(request)
+                timing["count"] = len(indexed)
+            for candidate in indexed:
+                if candidate.domain not in excluded:
+                    _merge(found, _key(candidate), candidate)
+
+        queries = build_queries(request, limit=self._policy.max_query_searches)
+        open_web_queries = (
+            build_open_web_queries(request, limit=self._policy.max_open_web_queries)
+            if self._open_web
+            else []
+        )
+        # Read alongside the ATS queries: a model call is slower than a search.
+        open_web_task = asyncio.ensure_future(self._open_web_candidates(open_web_queries, request))
+        hits_seen = 0
+        with self.timings.stage("queries", count=len(queries)):
+            results = await asyncio.gather(
+                *(self._cached_search(query, kind="query") for query in queries)
+            )
+            for index, hits in enumerate(results):
+                if hits is None:
+                    continue  # budget spent before this query ran
+                for hit in hits[: self._policy.max_hits_per_query]:
+                    hits_seen += 1
+                    parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
+                    if isinstance(parsed, RejectReason):
+                        self._reject(parsed)
+                        continue
+                    _merge(found, _key(parsed), parsed)
+
+        for candidate in await open_web_task:
+            _merge(found, _key(candidate), candidate)
+
+        # Index postings first (already proven), then the most-evidenced.
+        ordered = sorted(
+            found.values(),
+            key=lambda c: (c.source is not CandidateSource.INDEX, -len(c.evidence)),
+        )[: self._policy.max_candidates_to_prove]
+        outcomes = await self._proof.prove(ordered, request.roles, relocation=request.relocation)
+
+        proven: dict[str, Candidate] = {}
+        for outcome in outcomes:
             if isinstance(outcome, RejectReason):
                 self._reject(outcome)
                 continue
-            if outcome in excluded:
+            candidate = outcome
+            if candidate.domain in excluded:
                 self._reject(RejectReason.EXCLUDED)
-                continue
-            if outcome in resolved:
-                _absorb(resolved[outcome], candidate)
-                continue
-            resolved[outcome] = candidate
+            elif candidate.domain in proven:
+                _absorb(proven[candidate.domain], candidate)
+            elif candidate.domain and len(proven) < request.max_candidates:
+                proven[candidate.domain] = candidate
 
         self.usage.calls = self._budget.calls
         return DiscoveryResult(
-            candidates=list(resolved.values()),
-            queries=queries,
+            candidates=list(proven.values()),
+            queries=queries + open_web_queries,
             hits_seen=hits_seen,
             rejected=dict(self._rejected),
             usage=self.usage,
             warnings=self._warnings,
+            timings=self.timings.stages,
         )
 
-    async def _resolve(self, candidate: Candidate) -> str | RejectReason:
-        if candidate.domain is not None:
-            candidate.resolution = candidate.resolution or Resolution.HIT_HOST
-            return candidate.domain
-        if candidate.ats_provider and candidate.ats_token:
-            known = await self._known_board(candidate.ats_provider, candidate.ats_token)
-            if known is not None:
-                candidate.domain, candidate.resolution = known, Resolution.KNOWN_BOARD
-                return known
-        if not candidate.company_name:
-            return RejectReason.UNIDENTIFIED_EMPLOYER
-        hits = await self._cached_search(resolution_query(candidate.company_name), kind="resolve")
-        if hits is None:
-            return RejectReason.BUDGET
-        outcome = resolve_from_hits(candidate.company_name, hits)
-        if outcome is None:
-            return RejectReason.UNRESOLVED
-        if isinstance(outcome, RejectReason):
-            return outcome
-        candidate.domain, candidate.resolution = outcome, Resolution.NAME_SEARCH
-        return outcome
+    async def _open_web_candidates(
+        self, queries: list[str], request: DiscoveryRequest
+    ) -> list[Candidate]:
+        if not queries or self._open_web is None:
+            return []
+        reader = self._open_web
+        with self.timings.stage("open_web", count=len(queries)) as timing:
+            hit_lists = await asyncio.gather(
+                *(self._cached_search(query, kind="open_web") for query in queries)
+            )
+            extracted = await asyncio.gather(
+                *(
+                    reader.companies_from_hits(
+                        (hits or [])[: self._policy.max_hits_per_query],
+                        roles=request.roles,
+                        query_index=len(request.roles) + index,
+                    )
+                    for index, hits in enumerate(hit_lists)
+                )
+            )
+            candidates = [c for batch in extracted for c in batch]
+            timing["companies"] = len(candidates)
+        return candidates
+
+    async def _careers_openings(
+        self, text: str, url: str, roles: tuple[str, ...]
+    ) -> list[NormalizedJob]:
+        if self._open_web is None:
+            return []
+        return await self._open_web.postings_from_careers_page(text, page_url=url, roles=roles)
+
+    async def _name_domains(self, candidate: Candidate) -> list[str]:
+        """Open-web candidates have no board to prove them by, only their
+        name: they get their own allowance so board candidates cannot spend it."""
+        name = candidate.company_name or ""
+        open_web = candidate.source is CandidateSource.OPEN_WEB
+        cap = (
+            self._policy.max_open_web_name_searches if open_web else self._policy.max_name_searches
+        )
+        if not name or self._names_searched[open_web] >= cap:
+            return []
+        self._names_searched[open_web] += 1
+        hits = await self._cached_search(resolution_query(name), kind="resolve")
+        return name_domains_from_hits(name, hits or [])
 
     async def _cached_search(self, query: str, *, kind: str) -> list[SearchHit] | None:
         """None: the budget is spent. A failed search is an empty one."""
+        with self.timings.stage("search", kind=kind) as timing:
+            hits, timing["outcome"] = await self._search_once(query, kind=kind)
+            return hits
+
+    async def _search_once(self, query: str, *, kind: str) -> tuple[list[SearchHit] | None, str]:
         key = f"sourcing:discovery:{kind}:{hashlib.sha256(query.encode()).hexdigest()}"
         if self._cache is not None:
             cached = await self._cache_get(key)
             if cached is not None:
                 self.usage.cache_hits += 1
-                return cached
+                return cached, "cache_hit"
         try:
-            hits = await self._search.search(query)
+            async with self._in_flight:
+                hits = await self._search.search(query)
         except OlostepBudgetExceeded:
-            self._warnings.append("search budget spent before discovery finished")
-            return None
+            warning = "search budget spent before discovery finished"
+            if warning not in self._warnings:
+                self._warnings.append(warning)
+            return None, "budget_spent"
         except OlostepAuthError:
             raise DiscoveryProviderUnavailable from None
         except OlostepError as exc:
             self.usage.failures += 1
             logger.warning("discovery.search_failed", extra={"extra_fields": {"error": str(exc)}})
-            return []
-        if kind == "query":
+            return [], "failed"
+        if kind in ("query", "open_web"):
             self.usage.query_searches += 1
         else:
             self.usage.resolution_searches += 1
@@ -181,7 +274,7 @@ class CompanyDiscoveryService:
                 await self._cache.set(key, json.dumps(payload), ttl)
             except Exception:  # noqa: BLE001 - a cache write failure only costs reuse
                 logger.warning("discovery.cache_write_failed")
-        return hits
+        return hits, "live"
 
     async def _cache_get(self, key: str) -> list[SearchHit] | None:
         try:
@@ -232,6 +325,7 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
         "rejected": result.rejected,
         "usage": result.usage.to_dict(),
         "warnings": result.warnings,
+        "timings": result.timings,
         "candidates": [
             {
                 "domain": c.domain,
@@ -240,11 +334,35 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
                 "resolution": c.resolution.value if c.resolution else None,
                 "confidence": c.confidence,
                 "ats_provider": c.ats_provider,
+                "proof_url": c.proof_url,
                 "role_titles": c.role_titles[:5],
+                "posting": _posting(c.posting) if c.posting else None,
+                "company_evidence": {
+                    "visa_sponsorship": c.company_visa,
+                    "relocation_support": c.company_relocation,
+                    "url": c.company_evidence_url,
+                    "uk_licensed_sponsor": c.uk_licensed_sponsor,
+                },
+                "alternatives": [_posting(job) for job in c.alternatives],
                 "evidence": [
                     {"url": e.url, "title": e.title, "snippet": e.snippet} for e in c.evidence[:5]
                 ],
             }
             for c in result.candidates
         ],
+    }
+
+
+def _posting(job: NormalizedJob) -> dict[str, Any]:
+    """Public facts the caller needs to judge fit; the description stays here."""
+    return {
+        "title": job.title,
+        "url": job.source_url,
+        "locations": list(job.locations),
+        "country": job.country,
+        "workplace_type": job.workplace_type.value if job.workplace_type else None,
+        "employment_type": job.employment_type.value if job.employment_type else None,
+        "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+        "visa_sponsorship": visa_sponsorship(job.description_text).value,
+        "relocation_support": relocation_support(job.description_text).value,
     }

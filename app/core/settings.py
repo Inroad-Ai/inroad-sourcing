@@ -104,6 +104,19 @@ class Settings(BaseSettings):
     # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
     # Off: the cron then does nothing, and re-checks this on every run.
     hn_intake_enabled: bool = False
+    # Job index refresh: re-scans boards whose owner discovery proved, so
+    # matches can answer from job_postings. Off: the cron then does nothing,
+    # and re-checks this on every run.
+    job_index_refresh_enabled: bool = False
+    job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
+    # The UK register of licensed sponsors (gov.uk, Open Government Licence):
+    # a daily download, used only as a "licensed to sponsor" label. Off: the
+    # cron then does nothing, and re-checks this on every run.
+    uk_sponsor_register_enabled: bool = False
+    # Company discovery's open-web search for onsite requests, read by the
+    # configured model (LLM_PROVIDER, gemini only for now) under a per-run
+    # call budget. Off: discovery searches ATS boards only.
+    company_discovery_open_web_enabled: bool = False
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

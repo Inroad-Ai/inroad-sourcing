@@ -350,6 +350,8 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "people_page_observations",
             # Company discovery (c4f1d2a9e7b3).
             "company_discovery_runs",
+            # The UK register of licensed sponsors, a visa-evidence label.
+            "uk_licensed_sponsors",
             "people_page_revisions",
             "people_pages",
             "people_provider_attempts",

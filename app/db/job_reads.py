@@ -9,12 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
+from app.models.uk_sponsor import UkLicensedSponsor
 
 # A company with more listed roles than this is summarized by its counts.
 MAX_POSTINGS = 200
@@ -121,3 +123,135 @@ async def domain_for_board(db: AsyncSession, *, provider: str, board_token: str)
     )
     domains = list(rows.scalars())
     return domains[0] if len(domains) == 1 else None
+
+
+@dataclass(frozen=True)
+class IndexPostingRow:
+    domain: str
+    provider: str
+    region: str
+    board_token: str
+    external_id: str
+    title: str
+    source_url: str
+    locations: list[str]
+    country: str | None
+    workplace_type: str | None
+    employment_type: str | None
+    posted_at: datetime | None
+    description_text: str | None
+    content_hash: str
+
+
+async def index_postings(
+    db: AsyncSession,
+    *,
+    title_terms: list[list[str]],
+    seen_since: datetime,
+    prefer_remote: bool,
+    prefer_location: str | None,
+    prefer_country: str | None,
+    limit: int,
+    uk_sponsors_first: bool = False,
+) -> list[IndexPostingRow]:
+    """Open postings seen since `seen_since` whose title contains every term
+    of at least one role, on boards tied to exactly one domain. With
+    `uk_sponsors_first`, companies on the UK sponsor register lead; then
+    those in the requested country, remote ones when the request is remote,
+    those naming the location, and the most recently seen."""
+    role_matches = [
+        and_(*(JobPosting.title.ilike(f"%{_like(term)}%") for term in terms))
+        for terms in title_terms
+        if terms
+    ]
+    if not role_matches:
+        return []
+    single_owner = (
+        select(DomainJobBoard.board_id)
+        .group_by(DomainJobBoard.board_id)
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    location_text = func.array_to_string(JobPosting.locations, " ")
+    # The domain's first label as a register name key ("monzo.com" -> monzo).
+    domain_key = func.regexp_replace(
+        func.lower(func.split_part(DomainJobBoard.domain, ".", 1)), "[^a-z0-9]", "", "g"
+    )
+    on_register = (
+        select(UkLicensedSponsor.id)
+        .where(UkLicensedSponsor.name_keys.contains(pg_array([domain_key])))
+        .exists()
+    )
+    rank = [
+        case((on_register, 0), else_=1) if uk_sponsors_first else None,
+        case((JobPosting.country == prefer_country, 0), else_=1) if prefer_country else None,
+        case((JobPosting.workplace_type == "remote", 0), else_=1) if prefer_remote else None,
+        case((location_text.ilike(f"%{_like(prefer_location)}%"), 0), else_=1)
+        if prefer_location
+        else None,
+    ]
+    rows = await db.execute(
+        select(
+            DomainJobBoard.domain,
+            JobBoard.provider,
+            JobBoard.region,
+            JobBoard.board_token,
+            JobPosting.external_id,
+            JobPosting.title,
+            JobPosting.source_url,
+            JobPosting.locations,
+            JobPosting.country,
+            JobPosting.workplace_type,
+            JobPosting.employment_type,
+            JobPosting.posted_at,
+            JobPosting.description_text,
+            JobPosting.content_hash,
+        )
+        .join(JobBoard, JobBoard.id == JobPosting.board_id)
+        .join(DomainJobBoard, DomainJobBoard.board_id == JobPosting.board_id)
+        .where(
+            JobPosting.status == "open",
+            JobPosting.last_seen_at >= seen_since,
+            JobPosting.board_id.in_(single_owner),
+            or_(*role_matches),
+        )
+        .order_by(*(r for r in rank if r is not None), JobPosting.last_seen_at.desc())
+        .limit(limit)
+    )
+    return [IndexPostingRow(**row._asdict()) for row in rows.all()]
+
+
+def _like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@dataclass(frozen=True)
+class IndexBoardRow:
+    domain: str
+    provider: str
+    region: str
+    board_token: str
+
+
+async def stale_index_boards(
+    db: AsyncSession, *, checked_before: datetime, limit: int
+) -> list[IndexBoardRow]:
+    """Boards tied to exactly one domain, never fully scanned or not since
+    `checked_before`; the longest unchecked first."""
+    single_owner = (
+        select(DomainJobBoard.board_id)
+        .group_by(DomainJobBoard.board_id)
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(DomainJobBoard.domain, JobBoard.provider, JobBoard.region, JobBoard.board_token)
+        .join(JobBoard, JobBoard.id == DomainJobBoard.board_id)
+        .where(
+            JobBoard.id.in_(single_owner),
+            or_(JobBoard.last_checked_at.is_(None), JobBoard.last_checked_at < checked_before),
+        )
+        .order_by(JobBoard.last_checked_at.asc().nulls_first(), JobBoard.board_token)
+        .limit(limit)
+    )
+    return [IndexBoardRow(**row._asdict()) for row in rows.all()]
