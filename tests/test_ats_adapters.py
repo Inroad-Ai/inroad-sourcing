@@ -17,6 +17,9 @@ from app.ats.base import ScanContext
 from app.ats.capabilities import ProviderCapabilities
 from app.ats.greenhouse import GreenhouseAdapter
 from app.ats.lever import LeverAdapter
+from app.ats.recruitee import RecruiteeAdapter
+from app.ats.smartrecruiters import SmartRecruitersAdapter
+from app.ats.workable import WorkableAdapter
 from app.domain.budget import JobBoardBudget
 from app.domain.job_board import (
     DEFAULT_JOB_BOARD_POLICY,
@@ -34,6 +37,9 @@ from tests.ats_helpers import (
     ACME_ASHBY,
     ACME_GREENHOUSE,
     ACME_LEVER,
+    ACME_RECRUITEE,
+    ACME_SMARTRECRUITERS,
+    ACME_WORKABLE,
     T0,
     VERIFIED,
     ashby_job,
@@ -41,7 +47,13 @@ from tests.ats_helpers import (
     greenhouse_payload,
     json_response,
     lever_posting,
+    recruitee_offer,
+    recruitee_payload,
+    smartrecruiters_payload,
+    smartrecruiters_posting,
     transport_for,
+    workable_account,
+    workable_job,
 )
 from tests.mock_transport import streaming_response
 
@@ -606,3 +618,206 @@ async def test_greenhouse_escaped_description_does_not_leak_markup_through_the_d
     )
     row = await db_session.scalar(select(JobPosting))
     assert row.description_text == "We build & ship software."
+
+
+# --- SmartRecruiters ------------------------------------------------------
+
+
+def smartrecruiters_pages(postings, total=None):
+    """Serves postings by offset/limit, reporting a fixed totalFound."""
+    total = len(postings) if total is None else total
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        limit = int(request.url.params["limit"])
+        page = postings[offset : offset + limit]
+        return json_response(smartrecruiters_payload(page, total=total, offset=offset, limit=limit))
+
+    return handler
+
+
+async def test_smartrecruiters_normalizes_a_complete_listing():
+    postings = [smartrecruiters_posting("100", "Backend Engineer"), smartrecruiters_posting("200")]
+    run = Run(smartrecruiters_pages(postings))
+    result = await run.scan(SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"100", "200"}
+    first = next(j for j in result.jobs if j.external_id == "100")
+    assert first.title == "Backend Engineer"
+    assert first.department == "Engineering"
+    assert first.employment_type is EmploymentType.FULL_TIME
+    assert first.locations == ("Berlin, Germany",)
+    assert first.source_url == "https://jobs.smartrecruiters.com/acme/100"
+    assert first.description_text is None  # listing-only v1: no description fetched
+    request = run.requests[0]
+    assert request.url.host == "api.smartrecruiters.com"
+    assert request.url.path == "/v1/companies/acme/postings"
+    assert request.url.params["limit"] == "100"
+
+
+async def test_smartrecruiters_pages_until_totalfound_is_reached():
+    policy = JobBoardPolicy(page_size=2)
+    postings = [smartrecruiters_posting(str(i)) for i in range(1, 6)]
+    run = Run(smartrecruiters_pages(postings), policy)
+    result = await run.scan(SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert len(result.jobs) == 5
+    assert [int(r.url.params["offset"]) for r in run.requests] == [0, 2, 4]
+
+
+async def test_smartrecruiters_remote_and_hybrid_flags_set_the_workplace():
+    remote = smartrecruiters_posting("1", location={"remote": True, "fullLocation": "Anywhere"})
+    hybrid = smartrecruiters_posting("2", location={"hybrid": True, "fullLocation": "Berlin"})
+    result = await Run(smartrecruiters_pages([remote, hybrid])).scan(
+        SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS
+    )
+    by_id = {j.external_id: j for j in result.jobs}
+    assert by_id["1"].workplace_type is WorkplaceType.REMOTE
+    assert by_id["2"].workplace_type is WorkplaceType.HYBRID
+
+
+async def test_smartrecruiters_defaults_are_incomplete_but_still_ingest():
+    run = Run(smartrecruiters_pages([smartrecruiters_posting("100")]))
+    result = await run.scan(SmartRecruitersAdapter(), ACME_SMARTRECRUITERS)
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert result.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
+    assert [j.external_id for j in result.jobs] == ["100"]
+
+
+async def test_smartrecruiters_entry_without_a_company_is_dropped():
+    good = smartrecruiters_posting("1")
+    orphan = smartrecruiters_posting("2", company={})
+    result = await Run(smartrecruiters_pages([good, orphan])).scan(
+        SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS
+    )
+    assert [j.external_id for j in result.jobs] == ["1"]  # no URL buildable for the orphan
+    assert result.seen_external_ids == {"1", "2"}  # counted present, never read as absent
+
+
+# --- Workable -------------------------------------------------------------
+
+
+async def test_workable_normalizes_a_single_response_board():
+    account = workable_account(
+        [workable_job("AAA111"), workable_job("BBB222", telecommuting=False)]
+    )
+    run = Run(lambda r: json_response(account))
+    result = await run.scan(WorkableAdapter(VERIFIED), ACME_WORKABLE)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"AAA111", "BBB222"}
+    remote = next(j for j in result.jobs if j.external_id == "AAA111")
+    assert remote.workplace_type is WorkplaceType.REMOTE
+    assert remote.employment_type is EmploymentType.FULL_TIME
+    assert remote.department == "Engineering"
+    assert remote.locations == ("Berlin, BE, Germany",)
+    assert remote.description_text == "Build things."
+    assert remote.source_url == "https://apply.workable.com/acme/j/AAA111/"
+    request = run.requests[0]
+    assert request.url.host == "apply.workable.com"
+    assert request.url.path == "/api/v1/widget/accounts/acme"
+    assert request.url.params["details"] == "true"
+
+
+async def test_workable_falls_back_to_top_level_location():
+    job = workable_job("CCC333", locations=None, city="Paris", country="France")
+    result = await Run(lambda r: json_response(workable_account([job]))).scan(
+        WorkableAdapter(VERIFIED), ACME_WORKABLE
+    )
+    assert result.jobs[0].locations == ("Paris, France",)
+
+
+async def test_workable_defaults_are_incomplete_but_still_ingest():
+    result = await Run(lambda r: json_response(workable_account([workable_job("AAA111")]))).scan(
+        WorkableAdapter(), ACME_WORKABLE
+    )
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert result.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
+    assert [j.external_id for j in result.jobs] == ["AAA111"]
+
+
+# --- Recruitee ------------------------------------------------------------
+
+
+async def test_recruitee_normalizes_a_single_response_board():
+    payload = recruitee_payload(
+        [recruitee_offer(2790209), recruitee_offer(2790210, remote=False, hybrid=True)]
+    )
+    run = Run(lambda r: json_response(payload))
+    result = await run.scan(RecruiteeAdapter(VERIFIED), ACME_RECRUITEE)
+
+    assert result.outcome is ScanOutcome.COMPLETE
+    assert result.seen_external_ids == {"2790209", "2790210"}
+    first = next(j for j in result.jobs if j.external_id == "2790209")
+    assert first.workplace_type is WorkplaceType.REMOTE
+    assert first.employment_type is EmploymentType.FULL_TIME
+    assert first.department == "Engineering"
+    assert first.locations == ("Berlin, Germany",)
+    assert first.posted_at is not None
+    assert first.description_text == "Build things."
+    assert first.source_url == "https://acme.recruitee.com/o/2790209"
+    hybrid = next(j for j in result.jobs if j.external_id == "2790210")
+    assert hybrid.workplace_type is WorkplaceType.HYBRID
+    request = run.requests[0]
+    assert request.url.host == "acme.recruitee.com"
+    assert request.url.path == "/api/offers/"
+
+
+async def test_recruitee_uses_the_company_subdomain_as_its_only_host():
+    run = Run(lambda r: json_response(recruitee_payload([recruitee_offer()])))
+    await run.scan(RecruiteeAdapter(VERIFIED), BoardRef(JobProvider.RECRUITEE, "other-co"))
+    assert {r.url.host for r in run.requests} == {"other-co.recruitee.com"}
+
+
+async def test_recruitee_defaults_are_incomplete_but_still_ingest():
+    result = await Run(lambda r: json_response(recruitee_payload([recruitee_offer()]))).scan(
+        RecruiteeAdapter(), ACME_RECRUITEE
+    )
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert result.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
+    assert len(result.jobs) == 1
+
+
+# --- new providers: shared failure handling -------------------------------
+
+_NEW_PROVIDERS = pytest.mark.parametrize(
+    ("adapter", "ref"),
+    [
+        pytest.param(SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS, id="smartrecruiters"),
+        pytest.param(WorkableAdapter(VERIFIED), ACME_WORKABLE, id="workable"),
+        pytest.param(RecruiteeAdapter(VERIFIED), ACME_RECRUITEE, id="recruitee"),
+    ],
+)
+
+
+@_NEW_PROVIDERS
+async def test_new_provider_404_is_a_failed_scan(adapter, ref):
+    result = await Run(lambda r: streaming_response(404)).scan(adapter, ref)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.BOARD_NOT_FOUND)
+    assert result.jobs == [] and result.seen_external_ids == frozenset()
+
+
+@_NEW_PROVIDERS
+async def test_new_provider_unexpected_shape_is_malformed(adapter, ref):
+    result = await Run(lambda r: json_response({"unexpected": "shape"})).scan(adapter, ref)
+    assert (result.outcome, result.reason) == (ScanOutcome.FAILED, ScanReason.MALFORMED_RESPONSE)
+
+
+@_NEW_PROVIDERS
+async def test_new_provider_stored_urls_are_never_fetched(adapter, ref):
+    """Descriptions pointing at a canary host are inert data: the transport
+    must only ever see the provider's own API host."""
+    run = Run(lambda r: _hostile_listing(ref))
+    await run.scan(adapter, ref)
+    assert all("canary.attacker.example" not in r.url.host for r in run.requests)
+
+
+def _hostile_listing(ref: BoardRef) -> httpx.Response:
+    hostile = "<a href='https://canary.attacker.example/steal'>apply</a>"
+    if ref.provider is JobProvider.SMARTRECRUITERS:
+        return json_response(smartrecruiters_payload([smartrecruiters_posting("1")]))
+    if ref.provider is JobProvider.WORKABLE:
+        return json_response(workable_account([workable_job("AAA111", description=hostile)]))
+    return json_response(recruitee_payload([recruitee_offer(1, description=hostile)]))

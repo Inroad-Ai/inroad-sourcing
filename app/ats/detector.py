@@ -12,7 +12,7 @@ from app.domain.job_board import EU_REGION, GLOBAL_REGION, BoardRef, JobProvider
 
 # Starts alphanumeric so "." / ".." can never become a path segment.
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-_RESERVED_TOKENS = frozenset({"embed", "jobs", "job", "api", "static", "assets"})
+_RESERVED_TOKENS = frozenset({"embed", "jobs", "job", "j", "api", "static", "assets"})
 
 _HOSTS: dict[str, tuple[JobProvider, str]] = {
     "boards.greenhouse.io": (JobProvider.GREENHOUSE, GLOBAL_REGION),
@@ -20,7 +20,22 @@ _HOSTS: dict[str, tuple[JobProvider, str]] = {
     "jobs.lever.co": (JobProvider.LEVER, GLOBAL_REGION),
     "jobs.eu.lever.co": (JobProvider.LEVER, EU_REGION),
     "jobs.ashbyhq.com": (JobProvider.ASHBY, GLOBAL_REGION),
+    "jobs.smartrecruiters.com": (JobProvider.SMARTRECRUITERS, GLOBAL_REGION),
+    "careers.smartrecruiters.com": (JobProvider.SMARTRECRUITERS, GLOBAL_REGION),
+    "apply.workable.com": (JobProvider.WORKABLE, GLOBAL_REGION),
 }
+
+# Providers whose board lives on a per-company subdomain. The token is the
+# single subdomain label, which cannot widen the host it is used to build.
+_SUBDOMAIN_HOSTS: dict[str, tuple[JobProvider, str]] = {
+    ".recruitee.com": (JobProvider.RECRUITEE, GLOBAL_REGION),
+    ".workable.com": (JobProvider.WORKABLE, GLOBAL_REGION),
+}
+# Subdomains that are infrastructure or the provider's own apps, never a
+# company board token.
+_RESERVED_SUBDOMAINS = frozenset(
+    {"www", "apply", "jobs", "api", "careers", "help", "support", "docs", "blog", "app"}
+)
 
 
 def is_valid_token(token: str) -> bool:
@@ -42,14 +57,28 @@ def detect_board(url: str) -> BoardRef | None:
         return None
 
     match = _HOSTS.get(parts.hostname or "")
-    if match is None:
-        return None
-    provider, region = match
+    if match is not None:
+        provider, region = match
+        token = _extract_token(provider, parts.path, parts.query)
+    else:
+        subdomain = _match_subdomain(parts.hostname or "")
+        if subdomain is None:
+            return None
+        provider, region, token = subdomain
 
-    token = _extract_token(provider, parts.path, parts.query)
     if token is None or not is_valid_token(token):
         return None
     return BoardRef(provider=provider, token=token, region=region)
+
+
+def _match_subdomain(hostname: str) -> tuple[JobProvider, str, str] | None:
+    for suffix, (provider, region) in _SUBDOMAIN_HOSTS.items():
+        if hostname.endswith(suffix):
+            label = hostname[: -len(suffix)]
+            if not label or "." in label or label.lower() in _RESERVED_SUBDOMAINS:
+                return None
+            return provider, region, label
+    return None
 
 
 def _extract_token(provider: JobProvider, path: str, query: str) -> str | None:

@@ -93,7 +93,7 @@ processing happens yet.
 No Apollo/Hunter or other vendor enrichment (that stays in `inroad-api`, per
 user, with the user's own keys), no people discovery beyond the company's
 own site, no browser automation (Playwright), no ATS providers beyond
-Greenhouse/Lever/Ashby and no custom-domain or embedded boards, no
+Greenhouse/Lever/Ashby/SmartRecruiters/Workable/Recruitee and no custom-domain or embedded boards, no
 matching/ranking (`inroad-api`'s Stage B) and no user data of any kind.
 `inroad-api` calls this service for research and match discovery by default
 (`INROAD_RESEARCH_BACKEND=sourcing`, `INROAD_MATCH_DISCOVERY_BACKEND=sourcing`);
@@ -136,7 +136,7 @@ admit one without a verified token. They are read at startup.
 | `LLM_PROVIDER` | `anthropic` | Extraction provider (`anthropic`, `gemini`, `groq`, or `modelscope`; `GEMINI_MODEL`/`GROQ_MODEL`/`MODELSCOPE_MODEL` have no default) |
 | `OLOSTEP_COLLECTION_ENABLED` | `false` | Olostep gap-filling during research (at most `OLOSTEP_MAX_CALLS_PER_RUN`, 4) |
 | `COMPANY_DISCOVERY_ENABLED` | `false` | `/v1/company-discovery`; the job re-checks it (8 Olostep calls per run, 20 runs/h per caller) |
-| `JOB_INGESTION_ENABLED` | `false` | ATS openings from Greenhouse/Lever/Ashby |
+| `JOB_INGESTION_ENABLED` | `false` | ATS openings from Greenhouse/Lever/Ashby/SmartRecruiters/Workable/Recruitee |
 | `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` | `false` | People runs and reads; any of them on requires an explicit `ENV` and a valid `PEOPLE_SUPPRESSION_KEYS`, or the process refuses to start |
 | `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` | `false` | Signal runs (see "Company signals") |
 | `SERVICE_AUTH_TRUSTED_ISSUERS` | empty | A-03 public keys; empty = every `/v1/*` route `503` |
@@ -269,8 +269,9 @@ languages. This is deterministic, no LLM language detection:
 
 ## Job ingestion (PR #6)
 
-Real job openings from the **Greenhouse**, **Lever** and **Ashby** boards a
-company's own site links to, kept as stable records across research runs.
+Real job openings from the **Greenhouse**, **Lever**, **Ashby**,
+**SmartRecruiters**, **Workable** and **Recruitee** boards a company's own
+site links to (SmartRecruiters without descriptions: its listing has none), kept as stable records across research runs.
 Deterministic - no LLM, no browser. Off by default: set
 `JOB_INGESTION_ENABLED=true`.
 

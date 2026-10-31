@@ -10,6 +10,9 @@ prints the observed facts as JSON.
     uv run python scripts/validate_ats_provider.py greenhouse <board-token>
     uv run python scripts/validate_ats_provider.py lever <site> [--region eu]
     uv run python scripts/validate_ats_provider.py ashby <board-name>
+    uv run python scripts/validate_ats_provider.py smartrecruiters <company-id>
+    uv run python scripts/validate_ats_provider.py workable <account-slug>
+    uv run python scripts/validate_ats_provider.py recruitee <company-subdomain>
 
 Use a board with more than ~100 postings for the pagination/size checks, and
 only boards you are fine probing. What each fact decides is noted inline.
@@ -70,8 +73,13 @@ async def probe(adapter, ref: BoardRef, fetcher: SafeFetcher, **url_kwargs) -> d
 def entries_of(payload: Any) -> list[Any] | None:
     if isinstance(payload, list):
         return payload
-    if isinstance(payload, dict) and isinstance(payload.get("jobs"), list):
-        return payload["jobs"]
+    if isinstance(payload, dict):
+        # Greenhouse/Workable use "jobs", SmartRecruiters "content",
+        # Recruitee "offers".
+        for key in ("jobs", "content", "offers"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
     return None
 
 
@@ -175,10 +183,69 @@ async def ashby_facts(adapter, ref, fetcher) -> dict[str, Any]:
     }
 
 
+async def smartrecruiters_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    first = await probe(adapter, ref, fetcher, skip=0, limit=100)
+    if (failed := unusable(JobProvider.SMARTRECRUITERS, first)) is not None:
+        return failed
+    payload = first.get("payload")
+    entries = entries_of(payload) or []
+    total = payload.get("totalFound") if isinstance(payload, dict) else None
+    return {
+        "listing_state": listing_state(JobProvider.SMARTRECRUITERS, first),
+        "entries": len(entries),
+        # total_field_verified: on a >100 job board totalFound should exceed
+        # the first page; equality here only proves it for small boards.
+        "total_found": total,
+        "released_date_in_list": any("releasedDate" in e for e in entries),
+        "company_identifier_in_list": all(
+            isinstance(e.get("company"), dict) and e["company"].get("identifier") for e in entries
+        ),
+        "id_types": sorted({type(e.get("id")).__name__ for e in entries}),
+        # end_of_list_by_empty_page: does paging past the end give empty content?
+        "offset_past_end": summarize(
+            await probe(adapter, ref, fetcher, skip=10**6, limit=100), JobProvider.SMARTRECRUITERS
+        ),
+    }
+
+
+async def workable_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    result = await probe(adapter, ref, fetcher)
+    if (failed := unusable(JobProvider.WORKABLE, result)) is not None:
+        return failed
+    entries = entries_of(result.get("payload")) or []
+    return {
+        "listing_state": listing_state(JobProvider.WORKABLE, result),
+        "entries": len(entries),
+        "shortcode_in_list": all("shortcode" in e for e in entries),
+        # single_response_complete: is there any paging hint, or is this all?
+        "description_present_with_details": any(e.get("description") for e in entries),
+        "published_on_in_list": any("published_on" in e for e in entries),
+        "id_types": sorted({type(e.get("shortcode")).__name__ for e in entries}),
+    }
+
+
+async def recruitee_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    result = await probe(adapter, ref, fetcher)
+    if (failed := unusable(JobProvider.RECRUITEE, result)) is not None:
+        return failed
+    entries = entries_of(result.get("payload")) or []
+    return {
+        "listing_state": listing_state(JobProvider.RECRUITEE, result),
+        "entries": len(entries),
+        "careers_url_in_list": all("careers_url" in e for e in entries),
+        "employment_type_code_in_list": any("employment_type_code" in e for e in entries),
+        "published_at_in_list": any("published_at" in e for e in entries),
+        "id_types": sorted({type(e.get("id")).__name__ for e in entries}),
+    }
+
+
 FACTS = {
     JobProvider.GREENHOUSE: greenhouse_facts,
     JobProvider.LEVER: lever_facts,
     JobProvider.ASHBY: ashby_facts,
+    JobProvider.SMARTRECRUITERS: smartrecruiters_facts,
+    JobProvider.WORKABLE: workable_facts,
+    JobProvider.RECRUITEE: recruitee_facts,
 }
 
 
