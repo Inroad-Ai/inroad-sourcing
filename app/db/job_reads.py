@@ -20,7 +20,6 @@ from app.models.uk_sponsor import UkLicensedSponsor
 
 # A company with more listed roles than this is summarized by its counts.
 MAX_POSTINGS = 200
-_EXCERPT_CHARS = 500
 
 
 @dataclass(frozen=True)
@@ -47,7 +46,8 @@ class PostingRow:
     posted_at: datetime | None
     first_seen_at: datetime
     last_seen_at: datetime
-    description_excerpt: str | None
+    country: str | None
+    description_text: str | None
 
 
 async def boards_for_domain(db: AsyncSession, *, domain: str) -> list[BoardRow]:
@@ -75,8 +75,7 @@ async def open_postings(
     db: AsyncSession, *, board_ids: list[UUID], limit: int = MAX_POSTINGS
 ) -> list[PostingRow]:
     """Open postings only: a closed one is history, not an opening. Newest
-    sighting first. The description is cut to an excerpt - full bodies stay
-    in this service."""
+    sighting first."""
     if not board_ids:
         return []
     rows = await db.execute(
@@ -92,7 +91,8 @@ async def open_postings(
             JobPosting.posted_at,
             JobPosting.first_seen_at,
             JobPosting.last_seen_at,
-            func.left(JobPosting.description_text, _EXCERPT_CHARS).label("description_excerpt"),
+            JobPosting.country,
+            JobPosting.description_text,
         )
         .where(JobPosting.board_id.in_(board_ids), JobPosting.status == "open")
         .order_by(JobPosting.last_seen_at.desc(), JobPosting.title, JobPosting.external_id)

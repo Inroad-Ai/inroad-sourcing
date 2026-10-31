@@ -393,8 +393,11 @@ contract.
   an `availability`, closed postings never returned), per-category coverage
   and `fresh_until`, generic partial failures, provider usage. Coverage
   states describe the research, never the company. `/results` stays as it was.
-  The contract fixture in `tests/contract/` is shared with inroad-api; change
-  both copies together.
+  Each opening also carries its `country` and the people its text names
+  (`app/discovery/posting_contacts.py`: "reports to" titles, hiring
+  contacts; pure, computed at read time, an email kept only on the
+  company's domain). The contract fixture in `tests/contract/` is shared
+  with inroad-api; change both copies together.
 - **Freshness reuse:** `max_age_seconds` on `POST /v1/company-research`
   returns the caller's in-flight or recently completed run for the domain
   (`reused: true`) under a per-(caller, domain) advisory lock. 0 is a forced

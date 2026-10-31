@@ -60,6 +60,17 @@ class DossierJobBoard(BaseModel):
     last_complete_scan_at: datetime | None = None
 
 
+class DossierPostingContact(BaseModel):
+    """Someone the posting itself names: who the role reports to, or who to
+    contact about it (app/discovery/posting_contacts.py)."""
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class DossierJobOpening(BaseModel):
     title: str
     url: str
@@ -73,7 +84,9 @@ class DossierJobOpening(BaseModel):
     last_seen_at: datetime
     # app/domain/research_dossier.JobAvailability
     availability: str
+    country: str | None = None
     description_excerpt: str | None = None
+    contacts: list[DossierPostingContact] = Field(default_factory=list)
 
 
 class DossierHiring(BaseModel):
