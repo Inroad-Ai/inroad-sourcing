@@ -22,6 +22,7 @@ from app.db import job_reads
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
+from app.discovery.posting_contacts import posting_contacts
 from app.domain.extraction import FactType
 from app.domain.research_dossier import (
     CATEGORY_EXTRACTOR,
@@ -45,6 +46,7 @@ from app.schemas.research_dossier import (
     DossierJobBoard,
     DossierJobOpening,
     DossierLeader,
+    DossierPostingContact,
     DossierProduct,
     PartialFailure,
     ProviderUsage,
@@ -56,6 +58,7 @@ _NOT_READY = AppError(
     "research_results_not_ready", "Results exist only for a completed run.", status_code=409
 )
 _CAREERS_PAGES = ("careers", "jobs")
+_EXCERPT_CHARS = 500
 # Public messages only: the stored warning text can name a provider status.
 _FAILURE_MESSAGES = {
     "provider_failure": "a page could not be read by the extraction model",
@@ -133,7 +136,18 @@ async def get_research_dossier(
                 board_last_checked_at=board_by_id[post.board_id].last_checked_at,
                 board_last_complete_scan_at=board_by_id[post.board_id].last_complete_scan_at,
             ).value,
-            description_excerpt=post.description_excerpt,
+            country=post.country,
+            description_excerpt=(post.description_text or "")[:_EXCERPT_CHARS] or None,
+            contacts=[
+                DossierPostingContact(
+                    relation=contact.relation.value,
+                    name=contact.name,
+                    title=contact.title,
+                    email=contact.email,
+                    excerpt=contact.excerpt,
+                )
+                for contact in posting_contacts(post.description_text, domain=run.domain)
+            ],
         )
         for post in postings
     ]

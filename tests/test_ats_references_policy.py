@@ -103,3 +103,39 @@ async def test_a_malformed_href_never_fails_a_successful_crawl():
 
     assert len(result.documents) == 1
     assert [b.ref.token for b in result.board_references] == ["acme"]
+
+
+@pytest.mark.parametrize(
+    ("html", "ref"),
+    [
+        (
+            '<script>window.leverJobsOptions = {accountName: "acme-embed"};</script>',
+            BoardRef(provider=JobProvider.LEVER, token="acme-embed"),
+        ),
+        (
+            "<script>fetch('https://boards-api.greenhouse.io/v1/boards/acmegh/jobs')</script>",
+            BoardRef(provider=JobProvider.GREENHOUSE, token="acmegh"),
+        ),
+        (
+            '<iframe src="https://jobs.ashbyhq.com/acme-ashby/embed"></iframe>',
+            BoardRef(provider=JobProvider.ASHBY, token="acme-ashby"),
+        ),
+        (
+            # Next.js script data, as linear.app/careers renders its roles.
+            '<script>self.__next_f.push([1,"{\\"href\\":\\"https://jobs.ashbyhq.com/Acme/'
+            '069c4628\\"}"])</script>',
+            BoardRef(provider=JobProvider.ASHBY, token="Acme"),
+        ),
+        (
+            '<script>{"url":"https:\\/\\/job-boards.greenhouse.io\\/acmegh\\/jobs\\/1"}</script>',
+            BoardRef(provider=JobProvider.GREENHOUSE, token="acmegh"),
+        ),
+    ],
+)
+def test_a_careers_page_that_embeds_its_board_is_read_like_discovery_does(html, ref):
+    page = document("https://acme.com/careers", PageType.CAREERS, html)
+
+    (board,) = boards_from_documents([page])
+
+    assert board.ref == ref
+    assert board.source is BoardDiscoverySource.CAREERS_PAGE_LINK

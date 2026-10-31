@@ -126,7 +126,9 @@ async def _board(db_session, domain, *, checked, complete, postings):
                 source_url=f"https://boards.greenhouse.io/acme/jobs/{i}",
                 locations=["Remote"],
                 department="Engineering",
-                description_text="Build things. " * 100,
+                description_text="You will report to our Head of Platform. "
+                + "Build things. " * 100,
+                country="DE",
                 content_hash=f"h{i}",
                 status=status,
                 first_seen_at=seen,
@@ -297,6 +299,16 @@ async def test_openings_come_from_the_domains_boards_with_availability(
     assert hiring["openings"][0]["availability"] == "listed_in_latest_complete_scan"
     assert hiring["openings"][1]["availability"] == "not_seen_in_latest_scan"
     assert len(hiring["openings"][0]["description_excerpt"]) <= 500
+    assert hiring["openings"][0]["country"] == "DE"
+    assert hiring["openings"][0]["contacts"] == [
+        {
+            "relation": "reports_to",
+            "name": None,
+            "title": "Head of Platform",
+            "email": None,
+            "excerpt": "You will report to our Head of Platform.",
+        }
+    ]
     assert (hiring["open_postings"], hiring["closed_postings"]) == (2, 1)
     assert body["coverage"]["job_openings"]["status"] == "found_verified"
 
