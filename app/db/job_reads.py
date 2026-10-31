@@ -10,11 +10,13 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
+from app.models.uk_sponsor import UkLicensedSponsor
 
 # A company with more listed roles than this is summarized by its counts.
 MAX_POSTINGS = 200
@@ -150,11 +152,13 @@ async def index_postings(
     prefer_location: str | None,
     prefer_country: str | None,
     limit: int,
+    uk_sponsors_first: bool = False,
 ) -> list[IndexPostingRow]:
     """Open postings seen since `seen_since` whose title contains every term
-    of at least one role, on boards tied to exactly one domain. Those in the
-    requested country first, then remote ones when the request is remote,
-    then those naming the location, then the most recently seen."""
+    of at least one role, on boards tied to exactly one domain. With
+    `uk_sponsors_first`, companies on the UK sponsor register lead; then
+    those in the requested country, remote ones when the request is remote,
+    those naming the location, and the most recently seen."""
     role_matches = [
         and_(*(JobPosting.title.ilike(f"%{_like(term)}%") for term in terms))
         for terms in title_terms
@@ -169,7 +173,17 @@ async def index_postings(
         .scalar_subquery()
     )
     location_text = func.array_to_string(JobPosting.locations, " ")
+    # The domain's first label as a register name key ("monzo.com" -> monzo).
+    domain_key = func.regexp_replace(
+        func.lower(func.split_part(DomainJobBoard.domain, ".", 1)), "[^a-z0-9]", "", "g"
+    )
+    on_register = (
+        select(UkLicensedSponsor.id)
+        .where(UkLicensedSponsor.name_keys.contains(pg_array([domain_key])))
+        .exists()
+    )
     rank = [
+        case((on_register, 0), else_=1) if uk_sponsors_first else None,
         case((JobPosting.country == prefer_country, 0), else_=1) if prefer_country else None,
         case((JobPosting.workplace_type == "remote", 0), else_=1) if prefer_remote else None,
         case((location_text.ilike(f"%{_like(prefer_location)}%"), 0), else_=1)

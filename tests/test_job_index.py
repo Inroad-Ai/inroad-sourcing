@@ -134,3 +134,34 @@ async def test_postings_in_the_requested_country_come_first(db_session):
     )
     ours = [c.domain for c in found if c.domain and c.domain.endswith("-ix.com")]
     assert ours[:2] == ["near-ix.com", "far-ix.com"]
+
+
+async def test_licensed_uk_sponsors_lead_for_a_move_to_the_uk(db_session):
+    from app.db import uk_sponsors as uk_sponsors_db
+    from app.discovery.uk_sponsor_register import parse
+
+    await uk_sponsors_db.replace_register(
+        db_session,
+        rows=parse(
+            "Organisation Name,Town/City,County,Type & Rating,Route\nSponsorix Ltd,London,,,\n"
+        ),
+        register_date=None,
+    )
+    plain = await _board(db_session, "plainix", ["plainix.com"])
+    sponsor = await _board(db_session, "sponsorix", ["sponsorix.co.uk"])
+    await _posting(db_session, plain, "1", "Platform Engineer", country="GB")
+    await _posting(
+        db_session, sponsor, "1", "Platform Engineer", country="GB", seen=NOW - timedelta(hours=3)
+    )
+    request = DiscoveryRequest(
+        roles=("Platform Engineer",), relocation=True, relocation_places=("UK",)
+    )
+    found = await index_candidates(db_session, request, now=NOW)
+    ours = [c.domain for c in found if c.domain in ("plainix.com", "sponsorix.co.uk")]
+    assert ours == ["sponsorix.co.uk", "plainix.com"]
+    # Not a UK move: the register plays no part, the newest leads.
+    found = await index_candidates(
+        db_session, DiscoveryRequest(roles=("Platform Engineer",)), now=NOW
+    )
+    ours = [c.domain for c in found if c.domain in ("plainix.com", "sponsorix.co.uk")]
+    assert ours == ["plainix.com", "sponsorix.co.uk"]

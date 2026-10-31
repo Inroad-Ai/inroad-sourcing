@@ -32,16 +32,27 @@ _WORD = re.compile(r"[a-z0-9+#]+")
 async def index_candidates(
     db: AsyncSession, request: DiscoveryRequest, *, now: datetime
 ) -> list[Candidate]:
+    uk_move = _relocating_to_uk(request)
+    home = country_code(request.locations[-1]) if request.locations else None
     rows = await job_reads.index_postings(
         db,
         title_terms=[title_terms(role) for role in request.roles],
         seen_since=now - FRESH_FOR,
         prefer_remote=request.remote,
         prefer_location=request.locations[0] if request.locations else None,
-        prefer_country=country_code(request.locations[-1]) if request.locations else None,
+        # Someone only relocating is looking abroad, not at home.
+        prefer_country="GB" if uk_move and not (request.remote or request.onsite) else home,
         limit=MAX_INDEX_CANDIDATES,
+        uk_sponsors_first=uk_move,
     )
     return [_candidate(row) for row in rows]
+
+
+def _relocating_to_uk(request: DiscoveryRequest) -> bool:
+    """The UK sponsor register is a source only for a move the UK is part
+    of: no region named, or the UK or Europe among them."""
+    places = {place.lower() for place in request.relocation_places}
+    return request.relocation and (not places or bool(places & {"uk", "united kingdom", "europe"}))
 
 
 def title_terms(role: str) -> list[str]:
