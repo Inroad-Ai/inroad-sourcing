@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # and re-checks this on every run.
     job_index_refresh_enabled: bool = False
     job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
+    # The UK register of licensed sponsors (gov.uk, Open Government Licence):
+    # a daily download, used only as a "licensed to sponsor" label. Off: the
+    # cron then does nothing, and re-checks this on every run.
+    uk_sponsor_register_enabled: bool = False
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

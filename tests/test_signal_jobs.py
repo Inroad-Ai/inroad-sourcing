@@ -393,4 +393,5 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "recover_discovery_runs",
         "intake_hn_hiring",
         "refresh_job_index",
+        "refresh_uk_sponsor_register",
     ]

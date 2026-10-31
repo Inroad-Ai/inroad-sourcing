@@ -61,6 +61,7 @@ from app.jobs import collect_company_signals as signals_job  # noqa: E402
 from app.jobs import discover_companies as discovery_job  # noqa: E402
 from app.jobs import hn_intake as hn_intake_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
+from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
@@ -96,6 +97,8 @@ ALLOWED_FLAGS = frozenset(
         "hn_intake_enabled",
         # Re-scans boards discovery proved (public ATS APIs only).
         "job_index_refresh_enabled",
+        # Daily gov.uk register download (two fixed gov.uk hosts).
+        "uk_sponsor_register_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -270,6 +273,7 @@ def build_worker(
             ),
             hn_intake_job.cron_job(),
             refresh_job_index_job.cron_job(),
+            uk_register_job.cron_job(),
         ],
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),

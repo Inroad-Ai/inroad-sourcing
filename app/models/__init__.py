@@ -35,6 +35,7 @@ from app.models.signal_source_revision import SignalSourceRevision
 from app.models.signal_status_event import SignalStatusEvent
 from app.models.source_document import SourceDocument
 from app.models.structured_fact import StructuredFact
+from app.models.uk_sponsor import UkLicensedSponsor
 
 __all__ = [
     "Base",
@@ -74,4 +75,5 @@ __all__ = [
     "SignalStatusEvent",
     "SourceDocument",
     "StructuredFact",
+    "UkLicensedSponsor",
 ]
