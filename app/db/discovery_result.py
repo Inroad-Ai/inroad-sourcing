@@ -41,6 +41,7 @@ def from_dict(payload: dict[str, Any]) -> WebsiteDiscoveryResult:
         sitemap_urls_examined=stats_payload["sitemap_urls_examined"],
         candidates_found=stats_payload["candidates_found"],
         duplicates_removed=stats_payload["duplicates_removed"],
+        non_english_pages_dropped=stats_payload.get("non_english_pages_dropped", 0),
         pages_selected=stats_payload["pages_selected"],
         limits_hit=[DiscoveryFailureReason(v) for v in stats_payload["limits_hit"]],
     )

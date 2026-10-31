@@ -32,6 +32,17 @@ def extract_title(html: str) -> str | None:
     return None
 
 
+def extract_language(html: str) -> str | None:
+    """The homepage's declared <html lang>, used as the site's default
+    language signal. None when absent."""
+    soup = BeautifulSoup(html, "html.parser")
+    html_tag = soup.find("html")
+    if html_tag is None:
+        return None
+    lang = html_tag.get("lang")
+    return lang.strip().lower() or None if isinstance(lang, str) else None
+
+
 def extract_links(html: str, base_url: str) -> list[RawLink]:
     soup = BeautifulSoup(html, "html.parser")
     seen: set[str] = set()

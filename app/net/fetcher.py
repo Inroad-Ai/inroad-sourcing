@@ -109,7 +109,14 @@ class SafeFetcher:
             # gzip only: it is the one content-encoding _read_limited_body
             # decompresses (and size-limits). Advertising more would let a
             # server answer in an encoding that arrives as undecoded bytes.
-            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+            # Accept-Language asks servers that negotiate by header for
+            # English; sites that key language off the URL are handled at
+            # discovery (app/discovery/locale_filter.py).
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept-Encoding": "gzip",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
         )
 
     async def aclose(self) -> None:

@@ -243,6 +243,30 @@ the one priority table every page type maps to. Final selection
 sitemap with hundreds of blog posts can't crowd out the one careers page -
 selection is deterministic, not random.
 
+### Language consistency
+
+Research output is kept in English so a single company's facts do not mix
+languages. This is deterministic, no LLM language detection:
+
+- `SafeFetcher` sends `Accept-Language: en-US,en;q=0.9`, so servers that
+  negotiate language return English when they can.
+- `app/discovery/locale_filter.py` drops locale-prefixed duplicates
+  (`/de/about`, `/fr/about`) on sites whose homepage declares English, so
+  those translations do not compete for crawl slots. A language-code
+  segment counts as a translation only once the site shows it uses locale
+  prefixes (an `/en/` page, or a prefixed page mirroring an unprefixed one
+  like `/de/about` next to `/about`), so English sections like
+  `/hr/benefits` are kept. A site that declares a non-English homepage
+  language is left untouched, so fully non-English companies still produce
+  results.
+- On an English site (by the homepage's language; no homepage counts as
+  English), extraction keeps only English documents
+  (`app/extraction/planner.py`), falling back to all of them if there are
+  none. A non-English site keeps every document.
+- Extraction prompts require fact text in English while keeping each
+  evidence quote verbatim in its original language (the quote check needs
+  verbatim text).
+
 ## Job ingestion (PR #6)
 
 Real job openings from the **Greenhouse**, **Lever** and **Ashby** boards a
