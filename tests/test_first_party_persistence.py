@@ -9,8 +9,9 @@ import json
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from app.db import admin_reads
 from app.db import research_run as research_run_db
 from app.db import signal_ingest as ingest_db
 from app.db import signal_sources as sources_db
@@ -21,6 +22,7 @@ from app.domain.signal_batch import SignalApplyStatus, SourceRegistryKind
 from app.domain.signal_policy import DEFAULT_SIGNAL_POLICY
 from app.domain.signals import SignalProvider
 from app.domain.website_discovery import PageType
+from app.models.signal_source import SignalSource
 from app.services.first_party_signals import FirstPartyRequest, FirstPartySignalProvider
 from tests.first_party_site import ROOT, discovery
 from tests.signal_db_helpers import counts, expire_lease, leased, rows
@@ -91,6 +93,25 @@ async def test_a_failing_source_streak_is_recorded_and_reset(db_session):
         d=DOMAIN,
     )
     assert (feed.consecutive_failures, feed.last_fetch_outcome) == (1, "provider_unavailable")
+
+
+async def test_paused_source_is_excluded_from_the_next_collection(db_session):
+    batch = await _collect(
+        standard_site(),
+        FirstPartyRequest(
+            domain=DOMAIN, stored_discovery=discovery((f"{ROOT}/blog", PageType.BLOG))
+        ),
+    )
+    lease = await leased(db_session, DOMAIN)
+    await ingest_db.apply_signal_batch(db_session, lease=lease, batch=batch, release_lease=True)
+    source = await db_session.scalar(
+        select(SignalSource).where(SignalSource.domain == DOMAIN, SignalSource.kind == "feed")
+    )
+    assert source is not None
+    await admin_reads.set_source_paused(db_session, source=source, paused=True)
+
+    registered = await sources_db.load_sources(db_session, domain=DOMAIN, provider=FP)
+    assert all(item.kind is not SourceRegistryKind.FEED for item in registered)
 
 
 async def _research_run(db, *, payload, age: timedelta):

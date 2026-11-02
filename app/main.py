@@ -10,7 +10,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import company_discovery, company_people, company_research, company_signals, health
+from app.api import (
+    company_discovery,
+    company_people,
+    company_research,
+    company_signals,
+    health,
+    internal_admin,
+)
 from app.core.database import engine
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
@@ -51,6 +58,7 @@ def create_app() -> FastAPI:
     # answers 503, so a public probe sees a refusal, not an absent route
     # (DESIGN.md 26).
     app.include_router(company_people.router)
+    app.include_router(internal_admin.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

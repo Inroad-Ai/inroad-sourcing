@@ -127,7 +127,11 @@ async def load_sources(
             SignalSource.site,
             SignalSource.consecutive_failures,
         )
-        .where(SignalSource.domain == domain, SignalSource.provider == provider.value)
+        .where(
+            SignalSource.domain == domain,
+            SignalSource.provider == provider.value,
+            SignalSource.paused_at.is_(None),
+        )
         .order_by(
             case((SignalSource.kind == SourceRegistryKind.FEED.value, 0), else_=1),
             SignalSource.consecutive_failures,

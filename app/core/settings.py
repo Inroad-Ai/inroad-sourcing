@@ -144,6 +144,10 @@ class Settings(BaseSettings):
     # data, but only an authenticated, listed service may read them.
     signal_collect_callers: list[str] = Field(default_factory=list)
     signal_read_callers: list[str] = Field(default_factory=list)
+    # Privileged panel calls are isolated from ordinary product traffic.
+    # Empty is fail-closed until the admin identity is explicitly configured.
+    admin_read_callers: list[str] = Field(default_factory=list)
+    admin_write_callers: list[str] = Field(default_factory=list)
     signal_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
     signal_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
     signal_quota_read_requests_per_minute: int = Field(default=60, ge=1, le=6000)

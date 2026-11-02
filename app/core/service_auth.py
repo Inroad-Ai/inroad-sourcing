@@ -36,6 +36,8 @@ _BEARER = re.compile(r"^Bearer ([A-Za-z0-9._~+/=-]+)$", re.IGNORECASE)
 
 
 class ServiceScope(StrEnum):
+    ADMIN_READ = "admin:read"
+    ADMIN_WRITE = "admin:write"
     PEOPLE_COLLECT = "people:collect"
     PEOPLE_READ = "people:read"
     RESEARCH_COLLECT = "research:collect"

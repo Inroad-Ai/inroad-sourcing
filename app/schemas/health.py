@@ -10,6 +10,7 @@ class HealthResponse(BaseModel):
 class DependencyStatus(BaseModel):
     postgres: bool
     redis: bool
+    worker: bool = False
 
 
 class ReadyResponse(BaseModel):

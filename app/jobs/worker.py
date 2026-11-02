@@ -94,3 +94,4 @@ class WorkerSettings:
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
+    health_check_interval = 60

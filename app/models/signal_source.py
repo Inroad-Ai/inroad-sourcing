@@ -53,6 +53,9 @@ class SignalSource(Base):
     consecutive_failures: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("0")
     )
+    # Operator-controlled pause state. Collection readers must explicitly
+    # exclude paused rows; discovery upserts intentionally preserve it.
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
