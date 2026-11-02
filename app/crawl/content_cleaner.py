@@ -7,6 +7,7 @@ link/title extraction) - no new dependency for this module."""
 from __future__ import annotations
 
 import hashlib
+import re
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
@@ -50,7 +51,7 @@ def clean(doc: FetchedDocument, *, policy: CrawlPolicy, root_hostname: str) -> C
     description = _extract_meta_description(soup)
     language = _extract_language(soup)
     canonical_url = _extract_canonical(soup, base_url=doc.final_url)
-    metadata = _extract_metadata(soup)
+    metadata = _extract_metadata(soup, base_url=doc.final_url)
 
     blocks = _extract_structured_text(soup)
     normalized_text = "\n".join(block for block in blocks if block)
@@ -141,8 +142,11 @@ def canonical_out_of_scope(canonical_url: str | None, *, root_hostname: str) -> 
     return classify_scope(canonical_url, root_hostname=root_hostname) != SiteScope.ROOT_SITE
 
 
-def _extract_metadata(soup: BeautifulSoup) -> dict:
+def _extract_metadata(soup: BeautifulSoup, *, base_url: str) -> dict:
     metadata: dict = {}
+    icon = _extract_icon(soup, base_url=base_url)
+    if icon:
+        metadata["icon"] = icon
 
     og_fields = {
         "og:title": "og_title",
@@ -167,6 +171,39 @@ def _extract_metadata(soup: BeautifulSoup) -> dict:
         metadata["headings"] = headings
 
     return metadata
+
+
+# Square and large first: an apple-touch-icon is a clean logo, a favicon is
+# 16-32 px. og:image is left out on purpose, it is usually a wide banner.
+_ICON_RELS = ("apple-touch-icon", "apple-touch-icon-precomposed", "icon", "shortcut icon")
+
+
+def _extract_icon(soup: BeautifulSoup, *, base_url: str) -> str | None:
+    """The site's own icon as an absolute https URL, or None. Stored as data
+    for the browser to show, never fetched here."""
+    links = soup.find_all("link", href=True)
+    for rel in _ICON_RELS:
+        candidates = [
+            link
+            for link in links
+            if " ".join(link.get("rel") or []).lower() == rel and isinstance(link.get("href"), str)
+        ]
+        for link in sorted(candidates, key=_icon_size, reverse=True):
+            href = link.get("href")
+            if not isinstance(href, str):
+                continue
+            url = resolve(base_url, href.strip())
+            if url.startswith("https://"):
+                return url
+    return None
+
+
+def _icon_size(link: Tag) -> int:
+    """ "180x180" is 180; unknown sizes rank last."""
+    sizes = link.get("sizes")
+    text = " ".join(sizes) if isinstance(sizes, list) else str(sizes or "")
+    widths = [int(w) for w in re.findall(r"(\d+)x\d+", text)]
+    return max(widths, default=0)
 
 
 def _extract_structured_text(soup: BeautifulSoup) -> list[str]:

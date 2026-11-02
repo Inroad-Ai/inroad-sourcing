@@ -12,6 +12,7 @@ from sqlalchemy import update
 
 from app.db import crawl_result as crawl_result_db
 from app.db import research_run as research_run_db
+from app.domain.extraction import ExtractorType
 from app.domain.research_outcomes import CLAIM_TTL, MAX_ATTEMPTS
 from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.models.domain_job_board import DomainJobBoard
@@ -20,6 +21,7 @@ from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
 from app.models.research_run import ResearchRun
 from app.models.structured_fact import StructuredFact
+from app.services import research_memory
 from tests.test_research_ownership import API, INTEL, as_, client, code, create, pool  # noqa: F401
 from tests.test_research_results_api import _document
 
@@ -57,7 +59,15 @@ def _crawl_summary(domain: str) -> dict:
 
 
 async def _completed(
-    c, db_session, request_id, *, domain="acme.com", pages=("home", "about"), facts=(), summary=None
+    c,
+    db_session,
+    request_id,
+    *,
+    domain="acme.com",
+    pages=("home", "about"),
+    facts=(),
+    summary=None,
+    careers_openings=None,
 ):
     run_id = (await create(c, API, request_id, domain=domain)).json()["id"]
     run_uuid = uuid.UUID(run_id)
@@ -91,6 +101,7 @@ async def _completed(
         crawl_summary=_crawl_summary(domain),
         extraction_summary=summary,
         jobs_summary=None,
+        careers_openings=careers_openings,
     )
     return run_id
 
@@ -127,6 +138,7 @@ async def _board(db_session, domain, *, checked, complete, postings):
                 locations=["Remote"],
                 department="Engineering",
                 description_text="You will report to our Head of Platform. "
+                + "We use Python and Postgres. "
                 + "Build things. " * 100,
                 country="DE",
                 content_hash=f"h{i}",
@@ -300,6 +312,7 @@ async def test_openings_come_from_the_domains_boards_with_availability(
     assert hiring["openings"][1]["availability"] == "not_seen_in_latest_scan"
     assert len(hiring["openings"][0]["description_excerpt"]) <= 500
     assert hiring["openings"][0]["country"] == "DE"
+    assert hiring["openings"][0]["skills"] == ["Python", "PostgreSQL"]
     assert hiring["openings"][0]["contacts"] == [
         {
             "relation": "reports_to",
@@ -363,3 +376,74 @@ async def test_stale_runs_are_not_reused(pool, db_session):  # noqa: F811
         again = (await create(c, API, "stale-2", domain="acme.com", max_age_seconds=86400)).json()
 
     assert again["id"] != run_id and again["reused"] is False
+
+
+async def test_a_site_without_a_board_shows_the_openings_its_careers_page_lists(
+    pool,  # noqa: F811
+    db_session,
+):
+    opening = {
+        "title": "Backend Engineer",
+        "locations": ["Europe / Remote / Full-time"],
+        "url": "https://acme.com/careers",
+    }
+    async with client() as c:
+        run_id = await _completed(
+            c, db_session, "dossier-careers", pages=("home", "careers"), careers_openings=[opening]
+        )
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    (shown,) = body["hiring"]["openings"]
+    assert (shown["title"], shown["provider"], shown["availability"]) == (
+        "Backend Engineer",
+        "careers_page",
+        "listed_on_careers_page",
+    )
+    assert body["hiring"]["open_postings"] == 1
+    assert body["coverage"]["job_openings"]["status"] == "found_verified"
+    assert "careers page" in body["coverage"]["job_openings"]["reason"]
+
+
+async def test_a_category_a_rerun_did_not_produce_comes_from_the_earlier_run(
+    pool,  # noqa: F811
+    db_session,
+):
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    async with client() as c:
+        await _completed(c, db_session, "memory-1", facts=[description])
+        rerun_id = await _completed(c, db_session, "memory-2")
+        body = (await c.get(f"/v1/company-research/{rerun_id}/dossier", headers=as_(API))).json()
+
+    assert [f["value"]["text"] for f in body["overview"]] == ["Acme builds delivery robots."]
+    assert body["overview"][0]["evidence"][0]["source_url"] == "https://acme.com/home"
+    assert body["coverage"]["overview"]["status"] == "found_verified"
+    assert body["coverage"]["overview"]["reason"].startswith("from research on ")
+
+
+async def test_categories_still_fresh_are_not_extracted_again(pool, db_session):  # noqa: F811
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    async with client() as c:
+        await _completed(c, db_session, "fresh-1", facts=[description])
+    now = datetime.now(UTC) + timedelta(seconds=1)
+
+    fresh = await research_memory.fresh_extractors(
+        db_session, caller_service="inroad-api", domain="acme.com", now=now
+    )
+    stale = await research_memory.fresh_extractors(
+        db_session, caller_service="inroad-api", domain="acme.com", now=now + timedelta(days=8)
+    )
+
+    assert fresh == frozenset({ExtractorType.COMPANY_PROFILE})
+    assert stale == frozenset()

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -272,6 +272,7 @@ async def complete_run(
     crawl_summary: dict[str, Any] | None,
     extraction_summary: dict[str, Any] | None,
     jobs_summary: dict[str, Any] | None,
+    careers_openings: list[dict[str, Any]] | None = None,
 ) -> None:
     """Commits everything the caller wrote in this transaction together with
     the completion, or nothing: on a lost claim the transaction is rolled
@@ -289,12 +290,21 @@ async def complete_run(
                 crawl_summary=crawl_summary,
                 extraction_summary=extraction_summary,
                 jobs_summary=jobs_summary,
+                careers_openings=careers_openings,
             )
         ),
     )
     if result.rowcount != 1:
         await db.rollback()
         raise ResearchRunClaimLostError
+    await db.commit()
+
+
+async def set_progress(
+    db: AsyncSession, *, claim: ResearchRunClaim, progress: dict[str, Any]
+) -> None:
+    """Only while this worker still holds the run; a lost claim writes nothing."""
+    await db.execute(update(ResearchRun).where(*_held(claim)).values(progress=progress))
     await db.commit()
 
 
@@ -419,3 +429,27 @@ async def _fail_batch(
     ids = list(result.scalars())
     await db.commit()
     return ids
+
+
+async def earlier_completed(
+    db: AsyncSession, *, caller_service: str, domain: str, before: datetime, limit: int = 5
+) -> list[ResearchRun]:
+    """The caller's completed research of the domain finished before
+    `before`, newest first: what a new run can carry forward."""
+    return list(
+        (
+            await db.execute(
+                select(ResearchRun)
+                .where(
+                    ResearchRun.caller_service == caller_service,
+                    ResearchRun.domain == domain,
+                    ResearchRun.status == "completed",
+                    ResearchRun.completed_at < before,
+                )
+                .order_by(ResearchRun.completed_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )

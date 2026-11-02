@@ -34,6 +34,7 @@ _COMPANY_PROFILE_FACT_TYPES = {
     "founded_year": FactType.FOUNDED_YEAR,
     "mission": FactType.MISSION,
     "company_value": FactType.COMPANY_VALUE,
+    "company_size": FactType.COMPANY_SIZE,
 }
 
 _ENGINEERING_FACT_TYPES = {

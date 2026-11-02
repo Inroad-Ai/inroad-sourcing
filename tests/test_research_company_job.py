@@ -94,7 +94,7 @@ async def test_job_claims_pending_run_and_completes_it(db_session, monkeypatch):
         db_session, caller_service="inroad-api", request_id="job-success", domain="stripe.com"
     )
 
-    async def fake_run(self, domain: str) -> CompanyResearchResult:
+    async def fake_run(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         return _fake_research_result(domain)
 
     monkeypatch.setattr(CompanyResearchService, "run", fake_run)
@@ -127,7 +127,9 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 
     called = False
 
-    async def unreachable(self, domain: str) -> CompanyResearchResult:
+    async def unreachable(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         nonlocal called
         called = True
         return _fake_research_result(domain)
@@ -172,7 +174,7 @@ async def test_job_marks_run_failed_on_unexpected_exception(db_session, monkeypa
         db_session, caller_service="inroad-api", request_id="job-failure", domain="stripe.com"
     )
 
-    async def boom(self, domain: str) -> CompanyResearchResult:
+    async def boom(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         raise ValueError("secret internal detail that must not leak")
 
     monkeypatch.setattr(CompanyResearchService, "run", boom)
@@ -200,7 +202,7 @@ async def test_job_marks_run_failed_on_discovery_fatal_error(db_session, monkeyp
         domain="unreachable.example",
     )
 
-    async def fatal(self, domain: str) -> CompanyResearchResult:
+    async def fatal(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         raise DiscoveryFatalError(DiscoveryFailureReason.DNS_FAILURE, "could not resolve homepage")
 
     monkeypatch.setattr(CompanyResearchService, "run", fatal)

@@ -64,11 +64,13 @@ def _build(task_description: str, schema_description: str) -> str:
 _COMPANY_PROFILE_PROMPT = _build(
     "You are extracting company-profile facts (name, description, "
     "industry, business model, headquarters, founded year, mission, "
-    "company values) from a company-owned website excerpt. For each fact "
-    "found, set `fact_type` to one of: company_name, company_description, "
-    "industry, business_model, headquarters, founded_year, mission, "
-    "company_value. Set `text` to the fact's value as stated in the "
-    "source.",
+    "company values, company size) from a company-owned website excerpt. "
+    "For each fact found, set `fact_type` to one of: company_name, "
+    "company_description, industry, business_model, headquarters, "
+    "founded_year, mission, company_value, company_size. company_size is "
+    'only a headcount the page states, such as "200+ employees" or "a '
+    'team of 40", never customers, users or countries served. Set `text` '
+    "to the fact's value as stated in the source.",
     "Respond only with JSON matching the CompanyProfileExtraction schema: "
     '{"facts": [{"fact_type": str, "text": str, "evidence": '
     '[{"quote": str}]}]}.',

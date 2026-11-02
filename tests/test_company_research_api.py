@@ -139,7 +139,7 @@ async def test_completed_run_response_includes_bounded_crawl_summary(
     must NEVER include clean_text or any document body - the API response
     stays bounded regardless of how much text a crawl actually produced."""
 
-    async def fake_run(self, domain: str) -> CompanyResearchResult:
+    async def fake_run(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         discovery = WebsiteDiscoveryResult(
             domain=domain,
             root_url=f"https://{domain}",
@@ -219,7 +219,7 @@ async def test_completed_run_extraction_summary_never_leaks_prompts_or_clean_tex
     from app.domain.website_crawl import CleanDocument
     from app.domain.website_discovery import PageType
 
-    async def fake_run(self, domain: str) -> CompanyResearchResult:
+    async def fake_run(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         discovery = WebsiteDiscoveryResult(
             domain=domain,
             root_url=f"https://{domain}",

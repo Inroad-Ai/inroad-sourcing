@@ -316,6 +316,7 @@ def _to_result(run: ResearchRun) -> CompanyResearchResult:
         created_at=run.created_at,
         started_at=run.started_at,
         completed_at=run.completed_at,
+        progress=run.progress,
         error=error,
         discovery=discovery,
         crawl=crawl,
