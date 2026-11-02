@@ -32,9 +32,16 @@ from app.extraction.schemas import CareersPageExtraction, EvidenceQuote, OpenWeb
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
-# Stays under LLM_MAX_INPUT_TOKENS (8192) with the prompt: 30,000 characters
-# was refused as too large on a real careers page (2026-10-31).
-_MAX_PAGE_CHARS = 20_000
+# Stays under LLM_MAX_INPUT_TOKENS (8192) with the prompt: the provider's
+# estimate refused 20,000 and even 11,000 characters of a real careers page
+# (resend.com, 2026-11-02), so only the openings part is sent.
+_MAX_PAGE_CHARS = 5_500
+# Where a careers page's list of openings starts; perks and values come first.
+_OPENINGS_START = re.compile(
+    r"open (?:positions|roles)|current (?:openings|opportunities)|job openings"
+    r"|(?:all|see) (?:open )?(?:jobs|roles|positions)|we'?re hiring",
+    re.I,
+)
 # Job sites' own names, as a model might return them for a listing.
 _JOB_SITE_NAMES = frozenset(domain.split(".")[0] for domain in THIRD_PARTY_DOMAINS) | {
     "confidential",
@@ -88,9 +95,11 @@ class OpenWebReader:
         return list(candidates.values())
 
     async def postings_from_careers_page(
-        self, page_text: str, *, page_url: str, roles: tuple[str, ...]
+        self, page_text: str, *, page_url: str, roles: tuple[str, ...] | None
     ) -> list[NormalizedJob]:
-        text = page_text[:_MAX_PAGE_CHARS]
+        """`roles` None keeps every opening (research); discovery passes the
+        roles it searched for."""
+        text = _openings_window(page_text)
         if not text.strip():
             return []
         extraction = await self._extract(CAREERS_POSTINGS_PROMPT, text, CareersPageExtraction)
@@ -98,7 +107,9 @@ class OpenWebReader:
             return []
         jobs = []
         for posting in extraction.postings:
-            if not relevant_title(posting.title, roles) or not _quoted(posting.evidence, text):
+            if roles is not None and not relevant_title(posting.title, roles):
+                continue
+            if not _quoted(posting.evidence, text):
                 continue
             job = build_job(
                 external_id=_opening_id(page_url, posting.title, posting.location),
@@ -123,6 +134,12 @@ class OpenWebReader:
             )
             return None
         return result.value if isinstance(result.value, schema) else None
+
+
+def _openings_window(page_text: str) -> str:
+    """The page from its openings heading on, else from the top, capped."""
+    start = _OPENINGS_START.search(page_text)
+    return page_text[start.start() if start else 0 :][:_MAX_PAGE_CHARS]
 
 
 def _format_hits(hits: list[SearchHit]) -> str:

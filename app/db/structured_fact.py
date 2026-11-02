@@ -72,3 +72,19 @@ async def list_with_evidence(
     for excerpt in excerpts:
         by_fact.setdefault(excerpt.fact_id, []).append(excerpt)
     return [(fact, by_fact.get(fact.id, [])) for fact in facts]
+
+
+async def fact_types_by_run(
+    db: AsyncSession, *, research_run_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, set[str]]:
+    if not research_run_ids:
+        return {}
+    rows = await db.execute(
+        select(StructuredFact.research_run_id, StructuredFact.fact_type)
+        .where(StructuredFact.research_run_id.in_(research_run_ids))
+        .distinct()
+    )
+    found: dict[uuid.UUID, set[str]] = {}
+    for run_id, fact_type in rows.all():
+        found.setdefault(run_id, set()).add(fact_type)
+    return found

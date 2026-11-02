@@ -79,6 +79,13 @@ def wire(db_session, monkeypatch):
         research_company_module, "AnthropicProvider", lambda **_: FakeStructuredLLMProvider()
     )
 
+    # One shared test session cannot take a live progress write while a board
+    # is being written; production opens a session per write.
+    async def no_progress(claim, progress):
+        return None
+
+    monkeypatch.setattr(research_company_module, "_save_progress", no_progress)
+
     def bind(site: Site, *, enabled: bool = True) -> None:
         monkeypatch.setattr(research_company_module.settings, "job_ingestion_enabled", enabled)
         original_init = CompanyResearchService.__init__
@@ -128,7 +135,7 @@ async def test_failed_extraction_after_successful_ingestion_keeps_jobs_and_repor
     site = Site()
     wire(site)
 
-    async def boom(self, documents):
+    async def boom(self, documents, *, skip=frozenset()):
         raise RuntimeError("llm exploded")
 
     monkeypatch.setattr(CompanyExtractionService, "extract", boom)
@@ -152,7 +159,7 @@ async def test_ingestion_finishes_before_an_extraction_error_escapes(db_session,
     site = Site()
     wire(site)
 
-    async def boom(self, documents):
+    async def boom(self, documents, *, skip=frozenset()):
         raise RuntimeError("fail fast")
 
     monkeypatch.setattr(CompanyExtractionService, "extract", boom)

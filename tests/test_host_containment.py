@@ -203,7 +203,7 @@ async def test_the_job_installs_containment_from_its_limits(db_session, monkeypa
         seen.update(kwargs)
         original_init(self, **kwargs)
 
-    async def fake_run(self, domain):
+    async def fake_run(self, domain, *, skip_extractors=frozenset()):
         return _fake_research_result(domain)
 
     monkeypatch.setattr(

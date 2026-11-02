@@ -87,6 +87,8 @@ class DossierJobOpening(BaseModel):
     country: str | None = None
     description_excerpt: str | None = None
     contacts: list[DossierPostingContact] = Field(default_factory=list)
+    # Technologies the posting names (app/discovery/posting_skills.py).
+    skills: list[str] = Field(default_factory=list)
 
 
 class DossierHiring(BaseModel):
@@ -146,6 +148,8 @@ class CompanyResearchDossier(BaseModel):
     researched_at: datetime | None = None
     company_name: str | None = None
     homepage_url: str | None = None
+    # The homepage's own icon (apple-touch-icon, else favicon), https only.
+    logo_url: str | None = None
     overview: list[DossierFact] = Field(default_factory=list)
     products: list[DossierProduct] = Field(default_factory=list)
     leadership: list[DossierLeader] = Field(default_factory=list)

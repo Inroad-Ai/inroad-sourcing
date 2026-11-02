@@ -110,7 +110,13 @@ class CompanyExtractionService:
         # request. When given, it is the source of the usage figures.
         self._budget = call_budget
 
-    async def extract(self, documents: list[CleanDocument]) -> CompanyExtractionResult:
+    async def extract(
+        self,
+        documents: list[CleanDocument],
+        *,
+        skip: frozenset[ExtractorType] = frozenset(),
+    ) -> CompanyExtractionResult:
+        """`skip`: extractors an earlier run still answers (research_memory)."""
         started_at = datetime.now(UTC)
         stats = ExtractionStats(documents_considered=len(documents))
         warnings: list[ExtractionWarning] = []
@@ -123,6 +129,7 @@ class CompanyExtractionService:
         tasks, chunks_created = plan_tasks(
             documents, document_ids=document_ids, policy=self._policy
         )
+        tasks = [task for task in tasks if task.extractor_type not in skip]
         stats.chunks_created = chunks_created
         stats.tasks_created = len(tasks)
         stats.documents_selected = len({t.chunk.source_document_id for t in tasks})

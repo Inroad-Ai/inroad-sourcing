@@ -27,13 +27,14 @@ import contextlib
 import logging
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
 from app.core.settings import settings
+from app.db import careers_openings as careers_openings_db
 from app.db import crawl_result as crawl_result_db
 from app.db import discovery_result as discovery_result_db
 from app.db import evidence_excerpt as evidence_excerpt_db
@@ -62,6 +63,7 @@ from app.llm.groq_provider import GroqProvider
 from app.llm.modelscope_provider import ModelScopeProvider
 from app.net.containment import HostContainedTransport
 from app.net.olostep import OlostepClient
+from app.services import research_memory
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
 from app.services.source_augmentation import SourceAugmentationService
 
@@ -220,6 +222,11 @@ class ClaimHeartbeat:
         self._work.cancel()
 
 
+async def _save_progress(claim: ResearchRunClaim, progress: dict[str, Any]) -> None:
+    async with _sessions() as db:
+        await research_run_db.set_progress(db, claim=claim, progress=progress)
+
+
 async def research_company(ctx: dict[str, Any], run_id: str) -> None:
     """Takes the research_runs id the service already created, not a bare
     domain: a redelivered or recovered job claims the same row, and only one
@@ -285,9 +292,27 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
             # The summary's usage figures come from the same budget the
             # provider reserves and records on, so they match the bill.
             llm_budget=budget,
+            on_progress=lambda progress: _save_progress(claim, progress),
             **confinement,
         )
-        work = asyncio.create_task(service.run(claim.domain))
+        async with _sessions() as db:
+            run_row = await research_run_db.get_by_id(db, run_id=run_uuid)
+            fresh = (
+                await research_memory.fresh_extractors(
+                    db,
+                    caller_service=run_row.caller_service,
+                    domain=claim.domain,
+                    now=datetime.now(UTC),
+                )
+                if run_row is not None
+                else frozenset()
+            )
+        if fresh:
+            logger.info(
+                "research.reusing_fresh_categories",
+                extra=_fields(run_uuid, extractors=sorted(e.value for e in fresh)),
+            )
+        work = asyncio.create_task(service.run(claim.domain, skip_extractors=fresh))
         heartbeat = ClaimHeartbeat(claim, work)
         heartbeat_task = asyncio.create_task(heartbeat.run())
         try:
@@ -407,6 +432,7 @@ async def _complete(claim: ResearchRunClaim, result: CompanyResearchResult) -> N
             crawl_summary=crawl_result_db.to_summary_dict(result.crawl),
             extraction_summary=extraction_result_db.to_summary_dict(result.extraction),
             jobs_summary=jobs_summary_db.to_dict(result.jobs),
+            careers_openings=careers_openings_db.to_list(result.careers_openings),
         )
     logger.info(
         "research.completed",

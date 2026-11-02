@@ -7,6 +7,7 @@
   "researched_at": "2026-10-24T09:01:30Z",
   "company_name": "Acme",
   "homepage_url": "https://acme.com/",
+  "logo_url": "https://acme.com/apple-touch-icon.png",
   "overview": [
     {"fact_type": "company_name", "value": {"text": "Acme"}, "verification": "evidence_verified",
      "extractor": "company_profile", "provider": "gemini", "model": "gemini-3.5-flash-lite",
@@ -46,7 +47,8 @@
        "description_excerpt": "Build the routing service in Rust and Python.",
        "contacts": [{"relation": "reports_to", "name": null, "title": "Head of Platform",
                      "email": null,
-                     "excerpt": "You will report to our Head of Platform."}]},
+                     "excerpt": "You will report to our Head of Platform."}],
+       "skills": ["Python", "Rust"]},
       {"title": "Old Role", "url": "https://boards.greenhouse.io/acme/jobs/2",
        "provider": "greenhouse", "department": null, "locations": [], "workplace_type": null,
        "employment_type": null, "posted_at": null,

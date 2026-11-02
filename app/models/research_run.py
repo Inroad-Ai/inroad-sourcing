@@ -60,6 +60,12 @@ class ResearchRun(Base):
     # the jobs themselves, which live in sourcing.job_postings. Null when
     # job ingestion is disabled. See app/db/jobs_summary.py.
     jobs_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Openings read off the company's careers page when it links no job
+    # board; this run's snapshot. See app/db/careers_openings.py.
+    careers_openings: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Where a running run is, step by step ({"site": {"status": "done",
+    # "count": 10}, ...}); written best-effort by the worker for live display.
+    progress: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
