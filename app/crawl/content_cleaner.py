@@ -189,7 +189,10 @@ def _extract_icon(soup: BeautifulSoup, *, base_url: str) -> str | None:
             if " ".join(link.get("rel") or []).lower() == rel and isinstance(link.get("href"), str)
         ]
         for link in sorted(candidates, key=_icon_size, reverse=True):
-            url = resolve(base_url, link["href"].strip())
+            href = link.get("href")
+            if not isinstance(href, str):
+                continue
+            url = resolve(base_url, href.strip())
             if url.startswith("https://"):
                 return url
     return None
