@@ -4,6 +4,7 @@ own logging setup; app.main's configure_logging() call never runs here."""
 
 from __future__ import annotations
 
+from functools import wraps
 from typing import Any
 
 from arq import cron, func
@@ -11,6 +12,7 @@ from arq.connections import RedisSettings
 
 from app.core.logging import configure_logging
 from app.core.settings import settings
+from app.core.telemetry import capture_exception, init_observability
 from app.jobs.collect_company_people import (
     JOB_MAX_TRIES,
     JOB_TIMEOUT_SECONDS,
@@ -34,23 +36,43 @@ from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_M
 from app.jobs.research_company import recover_research_runs, research_company
 
 
+def _observe_job(job):
+    """Report unhandled job errors without interfering with ARQ retries."""
+
+    @wraps(job)
+    async def observed(ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await job(ctx, *args, **kwargs)
+        except Exception as exc:
+            capture_exception(exc)
+            raise
+
+    return observed
+
+
+def _observe_cron(job):
+    job.coroutine = _observe_job(job.coroutine)
+    return job
+
+
 async def _on_startup(ctx: dict[str, Any]) -> None:
     configure_logging()
+    init_observability()
 
 
 class WorkerSettings:
     functions = [
         func(
-            research_company,
+            _observe_job(research_company),
             timeout=RESEARCH_JOB_TIMEOUT_SECONDS,
             max_tries=RESEARCH_JOB_MAX_TRIES,
         ),
-        collect_company_signals,
+        _observe_job(collect_company_signals),
         # Company discovery: re-checks COMPANY_DISCOVERY_ENABLED itself.
-        func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
+        func(_observe_job(discover_companies), timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
-            collect_company_people,
+            _observe_job(collect_company_people),
             name=PEOPLE_JOB_NAME,
             timeout=JOB_TIMEOUT_SECONDS,
             max_tries=JOB_MAX_TRIES,
@@ -63,33 +85,41 @@ class WorkerSettings:
     # by the authenticated route), and returns at once while people
     # collection is disabled. Neither cron starts a collection on its own.
     cron_jobs = [
-        cron(
-            recover_signal_runs,
-            minute=set(range(0, 60, SWEEP_INTERVAL_MINUTES)),
-            run_at_startup=False,
+        _observe_cron(
+            cron(
+                recover_signal_runs,
+                minute=set(range(0, 60, SWEEP_INTERVAL_MINUTES)),
+                run_at_startup=False,
+            )
         ),
-        cron(
-            recover_people_runs,
-            minute=set(range(0, 60, PEOPLE_SWEEP_MINUTES)),
-            run_at_startup=False,
+        _observe_cron(
+            cron(
+                recover_people_runs,
+                minute=set(range(0, 60, PEOPLE_SWEEP_MINUTES)),
+                run_at_startup=False,
+            )
         ),
         # Research recovery re-offers runs whose lease expired (bounded by
         # MAX_ATTEMPTS claims) and fails exhausted or lost ones. It acts on
         # every run in its database: never run it against a database whose
         # runs are not meant to be retried.
-        cron(
-            recover_research_runs,
-            minute=set(range(0, 60, RESEARCH_SWEEP_MINUTES)),
-            run_at_startup=False,
+        _observe_cron(
+            cron(
+                recover_research_runs,
+                minute=set(range(0, 60, RESEARCH_SWEEP_MINUTES)),
+                run_at_startup=False,
+            )
         ),
-        cron(
-            recover_discovery_runs,
-            minute=set(range(1, 60, DISCOVERY_SWEEP_MINUTES)),
-            run_at_startup=False,
+        _observe_cron(
+            cron(
+                recover_discovery_runs,
+                minute=set(range(1, 60, DISCOVERY_SWEEP_MINUTES)),
+                run_at_startup=False,
+            )
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
         # Its fixed job id keeps it to one run at a time across workers.
-        hn_intake_cron(),
+        _observe_cron(hn_intake_cron()),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

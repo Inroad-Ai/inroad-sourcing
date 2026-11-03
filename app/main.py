@@ -25,6 +25,7 @@ from app.core.redis import shutdown_redis_pool, startup_redis_pool
 from app.core.service_auth import install_service_auth
 from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
+from app.core.telemetry import capture_exception, init_observability
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    init_observability()
     app = FastAPI(
         title="Inroad Sourcing",
         description="Everything that fetches the outside world.",
@@ -86,6 +88,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled exception")
+        capture_exception(exc)
         return JSONResponse(
             status_code=500,
             content=error_body("internal_error", "An unexpected error occurred"),

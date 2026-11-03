@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     env: str = "development"
     # DEBUG | INFO | WARNING | ERROR
     log_level: str = "INFO"
+    # Error-only Sentry is opt-in. The DSN is injected by the deployment and
+    # is never required for local work.
+    sentry_dsn: SecretStr = Field(default=SecretStr(""), validation_alias="SENTRY_DSN")
 
     database_url: str = ""
     redis_url: str = "redis://localhost:6379"

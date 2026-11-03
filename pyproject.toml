@@ -9,6 +9,8 @@ dependencies = [
     "pydantic>=2.9.0",
     "pydantic-settings>=2.5.0",
     "python-dotenv>=1.0.0",
+    # Optional error-only Sentry reporting. It is inactive without SENTRY_DSN.
+    "sentry-sdk[fastapi]>=2.0.0",
     # Database
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.29.0",
