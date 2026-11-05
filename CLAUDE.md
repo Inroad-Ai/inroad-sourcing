@@ -190,8 +190,23 @@ results, scope policy, classification/priority).
 ## ATS job ingestion (PR #6)
 
 Deterministic ingestion of real job openings from the Greenhouse, Lever,
-Ashby, SmartRecruiters, Workable and Recruitee boards a company's own site
-links to. No LLM, no browser, no matching.
+Ashby, SmartRecruiters, Workable, Recruitee, Workday and iCIMS boards a
+company's own site links to. No LLM, no browser, no matching. Workday is the
+one adapter that POSTs (its CXS listing API takes no GET; `SafeFetcher`'s
+`json_body`, never following a redirect) and stores its data-center shard
+(`wd5`) as the board's `region` and `<tenant>/<site>` as its token; iCIMS has
+no public API, so its adapter parses the portal's server-rendered listing
+HTML (`/jobs/search?pr=N&in_iframe=1`). Neither listing carries
+descriptions, so both read each job's detail (Workday's CXS job JSON, the
+iCIMS page's JobPosting JSON-LD) through `JobBoardAdapter._read_details`:
+at most `max_detail_reads_per_board` (20) per scan, listing order, never a
+job whose description is already stored (`DescribedJobs`, looked up per
+board by the ingestion service), and in discovery only postings matching
+the searched roles. Detail reads have their own run-wide allowance
+(`max_total_detail_requests`), never `max_total_requests`, stop
+`detail_min_remaining_seconds` before the deadline, and never fail a scan.
+A job not read this scan is `detail_skipped`: its `DETAIL_COLUMNS` keep
+their stored values unless the listing supplied one (`job_ingest`).
 Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
 
 - **Layering:** crawl (`app/services/website_crawl.py`) reads board links off
@@ -249,6 +264,11 @@ Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
   Greenhouse sends `content` entity-escaped (`&lt;p&gt;...`); the Greenhouse
   adapter unescapes it (`normalize.unescape_markup`) so it is parsed as HTML -
   which also means it now counts against the HTML budget.
+- **Description retention:** `clear_stale_job_descriptions` (daily cron, off
+  unless `JOB_DESCRIPTION_RETENTION_ENABLED`) clears `description_text` of
+  postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) and resets their
+  `content_hash` so an unchanged posting that reappears is rewritten with its
+  text. Rows stay. Storage follows open jobs, not every job ever seen.
 - **Network:** adapters pass `allowed_hosts` to `SafeFetcher.fetch` - exact
   host, https, port 443, validated on every redirect hop, on top of (never
   instead of) the DNS/IP checks. Hosts are constants in the adapters, never
@@ -539,7 +559,7 @@ template with placeholder values.
 
 Website discovery (PR #3), controlled crawling (PR #4), structured LLM
 extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
-and Ashby (PR #6, plus SmartRecruiters, Workable and Recruitee) exist. Company-signal collection, including first-party
+and Ashby (PR #6, plus SmartRecruiters, Workable, Recruitee, Workday and iCIMS) exist. Company-signal collection, including first-party
 news ingestion (PR #7), is built and disabled - see
 "Company signals" above for its scope. First-party people collection (PR #8,
 `/v1/company-people`, `docs/people/DESIGN.md`) exists and is off by default:

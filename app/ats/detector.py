@@ -37,9 +37,59 @@ _RESERVED_SUBDOMAINS = frozenset(
     {"www", "apply", "jobs", "api", "careers", "help", "support", "docs", "blog", "app"}
 )
 
+# iCIMS portals live on `<label>.icims.com` (careers-acme, jobs-acme, acme...);
+# these labels are iCIMS's own sites, never a company portal.
+ICIMS_HOST_SUFFIX = ".icims.com"
+_ICIMS_RESERVED = _RESERVED_SUBDOMAINS | frozenset(
+    {
+        "community",
+        "developer-community",
+        "developer-community-stg",
+        "developer",
+        "care",
+        "info",
+        "marketplace",
+        "login",
+        "cdn",
+        "status",
+        "media",
+    }
+)
+_HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+# Workday boards: https://<tenant>.<shard>.myworkdayjobs.com/[<locale>/]<site>[/job/...]
+# The board needs all three parts, so the ref's `region` is the data-center
+# shard ("wd5") and its token is "<tenant>/<site>". Both are validated here
+# and again by the adapter before any request is built.
+WORKDAY_HOST_SUFFIX = ".myworkdayjobs.com"
+_WORKDAY_SHARD = re.compile(r"^wd[0-9]{1,3}$")
+_WORKDAY_SITE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+_LOCALE = re.compile(r"^[a-z]{2}(?:-[A-Za-z]{2,4})?$")
+# Path segments that are Workday's own routes, never a site name.
+_WORKDAY_RESERVED_SITES = frozenset({"wday", "job", "jobs", "login", "apply", "details"})
+
 
 def is_valid_token(token: str) -> bool:
     return bool(_TOKEN.match(token)) and token.lower() not in _RESERVED_TOKENS
+
+
+def is_valid_workday_shard(shard: str) -> bool:
+    return bool(_WORKDAY_SHARD.match(shard))
+
+
+def split_workday_token(token: str) -> tuple[str, str] | None:
+    """(tenant, site) from a Workday board token, or None if either part is
+    not strictly valid."""
+    tenant, sep, site = token.partition("/")
+    if not sep or not _HOST_LABEL.match(tenant) or not _WORKDAY_SITE.match(site):
+        return None
+    if site.lower() in _WORKDAY_RESERVED_SITES or _LOCALE.match(site):
+        return None
+    return tenant, site
+
+
+def is_valid_icims_label(label: str) -> bool:
+    return bool(_HOST_LABEL.match(label)) and label not in _ICIMS_RESERVED
 
 
 def detect_board(url: str) -> BoardRef | None:
@@ -56,7 +106,16 @@ def detect_board(url: str) -> BoardRef | None:
     if port not in (None, 80, 443):
         return None
 
-    match = _HOSTS.get(parts.hostname or "")
+    hostname = parts.hostname or ""
+    if hostname.endswith(WORKDAY_HOST_SUFFIX):
+        return _workday_ref(hostname, parts.path)
+    if hostname.endswith(ICIMS_HOST_SUFFIX):
+        label = hostname[: -len(ICIMS_HOST_SUFFIX)]
+        if "." in label or not is_valid_icims_label(label):
+            return None
+        return BoardRef(provider=JobProvider.ICIMS, token=label, region=GLOBAL_REGION)
+
+    match = _HOSTS.get(hostname)
     if match is not None:
         provider, region = match
         token = _extract_token(provider, parts.path, parts.query)
@@ -69,6 +128,31 @@ def detect_board(url: str) -> BoardRef | None:
     if token is None or not is_valid_token(token):
         return None
     return BoardRef(provider=provider, token=token, region=region)
+
+
+def _workday_ref(hostname: str, path: str) -> BoardRef | None:
+    labels = hostname[: -len(WORKDAY_HOST_SUFFIX)].split(".")
+    if len(labels) != 2:
+        return None
+    tenant, shard = labels
+    if not is_valid_workday_shard(shard):
+        return None
+    segments = [segment for segment in path.split("/") if segment]
+    if segments[:2] == ["wday", "cxs"]:
+        # The listing API itself: /wday/cxs/<tenant>/<site>/jobs
+        if len(segments) < 4 or segments[2] != tenant:
+            return None
+        site = segments[3]
+    else:
+        if segments and _LOCALE.match(segments[0]):
+            segments = segments[1:]
+        if not segments:
+            return None
+        site = segments[0]
+    token = f"{tenant}/{site}"
+    if split_workday_token(token) is None:
+        return None
+    return BoardRef(provider=JobProvider.WORKDAY, token=token, region=shard)
 
 
 def _match_subdomain(hostname: str) -> tuple[JobProvider, str, str] | None:

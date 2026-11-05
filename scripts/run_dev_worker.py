@@ -60,6 +60,7 @@ from app.jobs import collect_company_people as people_job  # noqa: E402
 from app.jobs import collect_company_signals as signals_job  # noqa: E402
 from app.jobs import discover_companies as discovery_job  # noqa: E402
 from app.jobs import hn_intake as hn_intake_job  # noqa: E402
+from app.jobs import job_description_retention as job_description_retention_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
@@ -97,6 +98,8 @@ ALLOWED_FLAGS = frozenset(
         "hn_intake_enabled",
         # Re-scans boards discovery proved (public ATS APIs only).
         "job_index_refresh_enabled",
+        # Clears descriptions of postings unseen for the retention window.
+        "job_description_retention_enabled",
         # Daily gov.uk register download (two fixed gov.uk hosts).
         "uk_sponsor_register_enabled",
         # Discovery's open-web search, read by Gemini under a per-run budget.
@@ -275,6 +278,7 @@ def build_worker(
             ),
             hn_intake_job.cron_job(),
             refresh_job_index_job.cron_job(),
+            job_description_retention_job.cron_job(),
             uk_register_job.cron_job(),
         ],
         queue_name=settings.arq_queue_name,

@@ -11,9 +11,12 @@ fixed API hosts, and no URL taken from provider data is ever requested."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -35,6 +38,7 @@ from app.domain.website_discovery import DiscoveryFailureReason
 from app.net.fetcher import FetchError, SafeFetcher
 
 _JSON_CONTENT_TYPES = ("application/json",)
+_HTML_CONTENT_TYPES = ("text/html",)
 
 _FETCH_FAILURE_TO_REASON: dict[DiscoveryFailureReason, ScanReason] = {
     DiscoveryFailureReason.UNSAFE_URL: ScanReason.UNSAFE_URL,
@@ -66,6 +70,33 @@ class ScanContext:
     fetcher: SafeFetcher
     budget: JobBoardBudget
     policy: JobBoardPolicy
+    # Ids on this board whose description is already stored: their detail
+    # is never read again (see JobBoardAdapter._read_details).
+    described: frozenset[str] = field(default_factory=frozenset)
+    # When set (company discovery's searched roles), only jobs whose title
+    # it accepts have their detail read.
+    prefer: Callable[[str], bool] | None = None
+
+
+# Key under which an adapter's detail read is attached to its listing entry
+# (the entry dicts belong to one scan alone).
+DETAIL_KEY = "__inroad_detail"
+_DETAIL_PHASE_MARGIN_SECONDS = 5.0
+
+
+class _DetailBudget:
+    """The Budget SafeFetcher sees for a detail read: the read was already
+    reserved from the detail allowance, so this only enforces the shared
+    deadline and never touches max_total_requests."""
+
+    def __init__(self, parent: JobBoardBudget) -> None:
+        self._parent = parent
+
+    def consume_request(self) -> None:
+        self._parent.check_deadline()
+
+    def check_deadline(self) -> None:
+        self._parent.check_deadline()
 
 
 @dataclass
@@ -79,6 +110,10 @@ class RawListing:
 
 class JobBoardAdapter(ABC):
     provider: JobProvider
+    # True for providers whose listing lacks the description and which
+    # override the detail hooks below (Workday, iCIMS): the ingestion
+    # service then looks up which of the board's jobs are already described.
+    reads_details: bool = False
 
     def __init__(self, capabilities: ProviderCapabilities | None = None) -> None:
         self._capabilities = capabilities or CAPABILITIES[self.provider]
@@ -111,6 +146,25 @@ class JobBoardAdapter(ABC):
     def _is_listed(self, entry: dict[str, Any]) -> bool:
         return True
 
+    # --- optional per-job detail reads -------------------------------------
+    # A provider whose listing lacks the description overrides these three;
+    # the base selects which jobs to read, bounds them and absorbs failures.
+
+    def _detail_url(self, ref: BoardRef, entry: dict[str, Any]) -> str | None:
+        """The detail URL for one entry, built from the board's fixed host
+        and validated entry fields. None: this provider has no detail read."""
+        return None
+
+    def _entry_title(self, entry: dict[str, Any]) -> str:
+        return ""
+
+    async def _read_detail(
+        self, url: str, ref: BoardRef, ctx: ScanContext, stats: ScanStats
+    ) -> dict[str, Any] | None:
+        """Fetch and parse one detail page into the fields _to_job reads
+        from entry[DETAIL_KEY]. None or ScanAbort: unreadable, skipped."""
+        return None
+
     # --- the common flow --------------------------------------------------
 
     async def scan(self, ref: BoardRef, ctx: ScanContext, observed_at: datetime) -> BoardScan:
@@ -120,6 +174,7 @@ class JobBoardAdapter(ABC):
         except ScanAbort as exc:
             return BoardScan.failed(ref, observed_at, exc.reason, stats)
 
+        await self._read_details(listing, ref, ctx, stats)
         jobs, seen_ids, facts = self._account_for(listing, ctx.policy, stats)
         stats.entries_seen = facts.entries
         stats.jobs_normalized = len(jobs)
@@ -135,6 +190,67 @@ class JobBoardAdapter(ABC):
             stats=stats,
             completed_at=datetime.now(UTC),
         )
+
+    async def _read_details(
+        self, listing: RawListing, ref: BoardRef, ctx: ScanContext, stats: ScanStats
+    ) -> None:
+        """Reads the detail of up to max_detail_reads_per_board jobs, in
+        listing order (newest first on the providers that use this), never
+        one whose description is already stored, and - with ctx.prefer -
+        only jobs it accepts. Each read is reserved from the run's detail
+        allowance first; once that is spent (or the deadline is near) the
+        rest are simply not read. A failed read never fails the scan: the
+        job is ingested from its listing entry with `detail_skipped`."""
+        chosen: list[tuple[dict[str, Any], str]] = []
+        seen: set[str] = set()
+        for entry in listing.entries:
+            if len(chosen) >= ctx.policy.max_detail_reads_per_board:
+                break
+            if not isinstance(entry, dict) or not self._is_listed(entry):
+                continue
+            external_id = self._entry_id(entry)
+            if external_id is None or external_id in seen or external_id in ctx.described:
+                continue
+            seen.add(external_id)
+            if ctx.prefer is not None and not ctx.prefer(self._entry_title(entry)):
+                continue
+            url = self._detail_url(ref, entry)
+            if url is not None:
+                chosen.append((entry, url))
+        if not chosen:
+            return
+
+        semaphore = asyncio.Semaphore(max(1, ctx.policy.detail_concurrency))
+        detail_ctx = ScanContext(
+            fetcher=ctx.fetcher,
+            budget=_DetailBudget(ctx.budget),  # type: ignore[arg-type]
+            policy=ctx.policy,
+        )
+
+        async def read(entry: dict[str, Any], url: str) -> None:
+            async with semaphore:
+                if not ctx.budget.try_reserve_detail_read():
+                    return
+                stats.details_read += 1
+                try:
+                    detail = await self._read_detail(url, ref, detail_ctx, stats)
+                except ScanAbort:
+                    detail = None
+                if detail is None:
+                    stats.details_failed += 1
+                    return
+                entry[DETAIL_KEY] = detail
+
+        # The whole phase ends a margin before the stage deadline, so a slow
+        # detail read can never push the scan past it (which would cost the
+        # listing too): reads still in flight are dropped, finished ones kept.
+        window = ctx.budget.remaining_time() - _DETAIL_PHASE_MARGIN_SECONDS
+        if window <= 0:
+            return
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*(read(entry, url) for entry, url in chosen)), timeout=window
+            )
 
     def _account_for(
         self, listing: RawListing, policy: JobBoardPolicy, stats: ScanStats
@@ -181,13 +297,50 @@ class JobBoardAdapter(ABC):
     async def _get_json(self, url: str, ref: BoardRef, ctx: ScanContext, stats: ScanStats) -> Any:
         """GET `url` (always built from a fixed host and a validated token)
         and return parsed JSON, or raise ScanAbort with a generic reason."""
+        body = await self._request(url, ref, ctx, stats, accept=_JSON_CONTENT_TYPES)
+        return _parse_json(body, stats)
+
+    async def _post_json(
+        self, url: str, payload: dict[str, Any], ref: BoardRef, ctx: ScanContext, stats: ScanStats
+    ) -> Any:
+        """POST a fixed, adapter-built JSON query to `url` (for listing APIs
+        that only take POST) and return parsed JSON. Never follows a
+        redirect (see SafeFetcher.fetch)."""
+        body = await self._request(
+            url,
+            ref,
+            ctx,
+            stats,
+            accept=_JSON_CONTENT_TYPES,
+            json_body=json.dumps(payload, separators=(",", ":")).encode(),
+        )
+        return _parse_json(body, stats)
+
+    async def _get_html(self, url: str, ref: BoardRef, ctx: ScanContext, stats: ScanStats) -> str:
+        """GET a provider-hosted HTML listing page as text. The caller
+        parses it; nothing on the page is ever fetched."""
+        body = await self._request(url, ref, ctx, stats, accept=_HTML_CONTENT_TYPES)
+        stats.pages_fetched += 1
+        return body.decode("utf-8", errors="replace")
+
+    async def _request(
+        self,
+        url: str,
+        ref: BoardRef,
+        ctx: ScanContext,
+        stats: ScanStats,
+        *,
+        accept: tuple[str, ...],
+        json_body: bytes | None = None,
+    ) -> bytes:
         stats.requests_made += 1
         try:
             response = await ctx.fetcher.fetch(
                 url,
                 budget=ctx.budget,
-                accept_content_types=_JSON_CONTENT_TYPES,
+                accept_content_types=accept,
                 allowed_hosts=self.allowed_hosts(ref),
+                json_body=json_body,
             )
         except JobBoardBudgetExceededError as exc:
             raise ScanAbort(exc.reason) from exc
@@ -198,12 +351,16 @@ class JobBoardAdapter(ABC):
 
         if not response.is_success:
             raise ScanAbort(_reason_for_status(response.status_code))
-        try:
-            payload = json.loads(response.body)
-        except (ValueError, RecursionError) as exc:
-            raise ScanAbort(ScanReason.MALFORMED_RESPONSE) from exc
-        stats.pages_fetched += 1
-        return payload
+        return response.body
+
+
+def _parse_json(body: bytes, stats: ScanStats) -> Any:
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise ScanAbort(ScanReason.MALFORMED_RESPONSE) from exc
+    stats.pages_fetched += 1
+    return payload
 
 
 def _reason_for_status(status_code: int) -> ScanReason:

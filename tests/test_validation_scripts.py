@@ -103,7 +103,10 @@ EXPECTED_STATE = {
     "empty": "empty",
     "ok": "ok",
 }
-PROVIDERS = pytest.mark.parametrize("provider", list(JobProvider), ids=lambda p: p.value)
+# The probes speak each provider's JSON GET listing; Workday (POST) and iCIMS
+# (HTML) have no probe yet, so the scripts do not offer them.
+assert set(committed.FACTS) == set(extended.PROBES)
+PROVIDERS = pytest.mark.parametrize("provider", list(extended.PROBES), ids=lambda p: p.value)
 SCENARIO = pytest.mark.parametrize("scenario", list(SCENARIOS))
 
 

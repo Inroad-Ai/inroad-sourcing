@@ -41,6 +41,7 @@ from app.domain.extraction import (
 )
 from app.domain.job_board import (
     DEFAULT_JOB_BOARD_POLICY,
+    DescribedJobs,
     JobBoardPolicy,
     JobIngestionResult,
     JobScanSink,
@@ -122,6 +123,7 @@ class CompanyResearchService:
         extraction_policy: ExtractionPolicy = DEFAULT_EXTRACTION_POLICY,
         job_sink: JobScanSink | None = None,
         job_policy: JobBoardPolicy = DEFAULT_JOB_BOARD_POLICY,
+        described_jobs: DescribedJobs | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         augmentation: SourceAugmentationService | None = None,
         llm_budget: LLMCallBudget | None = None,
@@ -135,7 +137,9 @@ class CompanyResearchService:
             policy=extraction_policy,
             call_budget=llm_budget,
         )
-        self._jobs = JobIngestionService(policy=job_policy, transport=transport)
+        self._jobs = JobIngestionService(
+            policy=job_policy, transport=transport, described=described_jobs
+        )
         self._careers = OpenWebReader(provider)
         self._report = on_progress
         self._progress: dict[str, Any] = {}

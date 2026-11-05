@@ -28,6 +28,7 @@ from app.domain.job_board import (
     DiscoveredBoard,
     JobProvider,
 )
+from app.jobs.described_jobs import DbDescribedJobs
 from app.services.job_ingestion import JobIngestionService
 
 logger = logging.getLogger(__name__)
@@ -88,8 +89,17 @@ async def refresh_job_index(ctx: dict[str, Any]) -> None:
         for row in rows
     }
     boards = [DiscoveredBoard(ref=ref, source=BoardDiscoverySource.POSTING_LINK) for ref in domains]
-    policy = replace(DEFAULT_JOB_BOARD_POLICY, max_boards=limit, overall_timeout_seconds=480.0)
-    result = await JobIngestionService(policy=policy).run(boards, IndexRefreshSink(domains))
+    # Background, so detail reads may use more of the refresh's long deadline:
+    # each stale board can fill up to max_detail_reads_per_board descriptions.
+    policy = replace(
+        DEFAULT_JOB_BOARD_POLICY,
+        max_boards=limit,
+        overall_timeout_seconds=480.0,
+        max_total_detail_requests=limit * DEFAULT_JOB_BOARD_POLICY.max_detail_reads_per_board,
+    )
+    result = await JobIngestionService(
+        policy=policy, described=DbDescribedJobs(async_session_factory)
+    ).run(boards, IndexRefreshSink(domains))
     logger.info(
         "job_index.refreshed",
         extra={"extra_fields": {"boards": len(boards), "status": result.status.value}},

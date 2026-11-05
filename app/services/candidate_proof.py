@@ -83,7 +83,9 @@ _PROVEN_SOURCE = {
 
 
 class BoardScanner(Protocol):
-    async def scan_boards(self, refs: Sequence[BoardRef]) -> dict[BoardRef, BoardScan]: ...
+    async def scan_boards(
+        self, refs: Sequence[BoardRef], *, prefer: Callable[[str], bool] | None = None
+    ) -> dict[BoardRef, BoardScan]: ...
 
 
 class Pages(Protocol):
@@ -217,7 +219,7 @@ class CandidateProof:
         # fetched while the listing is read, not after.
         page_url = board_identity.board_page_url(ref) if located.resolution is None else None
         page_task = asyncio.ensure_future(self._pages.board_page(page_url)) if page_url else None
-        scan = await self._scan(ref)
+        scan = await self._scan(ref, roles)
         if scan is None or scan.outcome is ScanOutcome.FAILED:
             _cancel(page_task)
             return RejectReason.BOARD_UNREADABLE
@@ -283,14 +285,20 @@ class CandidateProof:
             keys += [k for k in uk_register.name_keys(name or "") if k not in keys]
         return await self._uk_sponsor(keys)
 
-    async def _scan(self, ref: BoardRef) -> BoardScan | None:
-        """One scan per board per run, shared by every candidate on it."""
+    async def _scan(self, ref: BoardRef, roles: tuple[str, ...]) -> BoardScan | None:
+        """One scan per board per run, shared by every candidate on it (a
+        run searches one set of roles, so the first caller's roles hold)."""
         if ref not in self._scans:
-            self._scans[ref] = asyncio.ensure_future(self._scan_one(ref))
+            self._scans[ref] = asyncio.ensure_future(self._scan_one(ref, roles))
         return await asyncio.shield(self._scans[ref])
 
-    async def _scan_one(self, ref: BoardRef) -> BoardScan | None:
-        return (await self._scanner.scan_boards([ref])).get(ref)
+    async def _scan_one(self, ref: BoardRef, roles: tuple[str, ...]) -> BoardScan | None:
+        # Detail reads (Workday, iCIMS) go to postings for the searched roles
+        # only: those are the ones proof reads visa/relocation text from.
+        def prefer(title: str) -> bool:
+            return relevant_title(title, roles)
+
+        return (await self._scanner.scan_boards([ref], prefer=prefer if roles else None)).get(ref)
 
     async def _locate_board(
         self, candidate: Candidate, roles: tuple[str, ...]

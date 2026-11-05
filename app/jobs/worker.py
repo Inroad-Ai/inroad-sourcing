@@ -28,6 +28,7 @@ from app.jobs.discover_companies import JOB_TIMEOUT_SECONDS as DISCOVERY_JOB_TIM
 from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEEP_MINUTES
 from app.jobs.discover_companies import discover_companies, recover_discovery_runs
 from app.jobs.hn_intake import cron_job as hn_intake_cron
+from app.jobs.job_description_retention import cron_job as job_description_retention_cron
 from app.jobs.refresh_job_index import cron_job as refresh_job_index_cron
 from app.jobs.refresh_uk_sponsor_register import cron_job as refresh_uk_sponsor_register_cron
 from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
@@ -94,6 +95,7 @@ class WorkerSettings:
         hn_intake_cron(),
         # Job index refresh: does nothing unless JOB_INDEX_REFRESH_ENABLED.
         refresh_job_index_cron(),
+        job_description_retention_cron(),
         # UK sponsor register: does nothing unless UK_SPONSOR_REGISTER_ENABLED.
         refresh_uk_sponsor_register_cron(),
     ]

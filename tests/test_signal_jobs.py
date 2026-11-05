@@ -385,7 +385,8 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
     assert {"research_company", job.JOB_NAME} <= names
     # PR #8 adds its own (disabled-by-default) people sweep alongside, and
     # the Hacker News intake (off unless HN_INTAKE_ENABLED), then the job index
-    # refresh (off unless JOB_INDEX_REFRESH_ENABLED).
+    # refresh (off unless JOB_INDEX_REFRESH_ENABLED) and description retention
+    # (off unless JOB_DESCRIPTION_RETENTION_ENABLED).
     assert [c.coroutine.__name__ for c in WorkerSettings.cron_jobs] == [
         "recover_signal_runs",
         "recover_people_runs",
@@ -393,5 +394,6 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "recover_discovery_runs",
         "intake_hn_hiring",
         "refresh_job_index",
+        "clear_stale_job_descriptions",
         "refresh_uk_sponsor_register",
     ]

@@ -56,6 +56,7 @@ from app.domain.research_outcomes import (
     research_job_id,
 )
 from app.domain.website_discovery import DiscoveryFatalError
+from app.jobs.described_jobs import DbDescribedJobs
 from app.jobs.job_scan_sink import PersistingJobScanSink
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.gemini_provider import GeminiProvider
@@ -288,6 +289,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
             crawl_policy=limits.crawl,
             extraction_policy=limits.extraction,
             job_sink=_job_sink(claim),
+            described_jobs=DbDescribedJobs(_sessions),
             augmentation=augmentation,
             # The summary's usage figures come from the same budget the
             # provider reserves and records on, so they match the bill.

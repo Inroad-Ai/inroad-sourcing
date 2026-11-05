@@ -251,7 +251,8 @@ FACTS = {
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("provider", choices=[p.value for p in JobProvider])
+    # Only providers with a probe here (Workday and iCIMS have none yet).
+    parser.add_argument("provider", choices=[p.value for p in FACTS])
     parser.add_argument("token")
     parser.add_argument("--region", default=GLOBAL_REGION)
     args = parser.parse_args()

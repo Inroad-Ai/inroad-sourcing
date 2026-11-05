@@ -255,3 +255,21 @@ async def stale_index_boards(
         .limit(limit)
     )
     return [IndexBoardRow(**row._asdict()) for row in rows.all()]
+
+
+async def described_external_ids(
+    db: AsyncSession, *, provider: str, region: str, board_token_key: str
+) -> frozenset[str]:
+    """External ids on one board whose description is stored, so a scan
+    does not read their detail again. Empty for an unknown board."""
+    rows = await db.execute(
+        select(JobPosting.external_id)
+        .join(JobBoard, JobBoard.id == JobPosting.board_id)
+        .where(
+            JobBoard.provider == provider,
+            JobBoard.region == region,
+            JobBoard.board_token_key == board_token_key,
+            JobPosting.description_text.is_not(None),
+        )
+    )
+    return frozenset(rows.scalars())
