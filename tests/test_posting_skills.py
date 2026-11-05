@@ -32,3 +32,18 @@ def test_returns_at_most_the_cap():
     text += " grpc sql snowflake bigquery airflow spark pandas pytorch aws gcp azure docker"
 
     assert len(posting_skills(text)) == MAX_SKILLS
+
+
+def test_companies_named_as_past_employers_or_backers_are_not_skills():
+    """infisical.com, 2026-11-05: every posting carried this sentence."""
+    text = (
+        "We build with TypeScript and React.\n"
+        "Our team brings experience from companies like Figma, Databricks, Wiz. "
+        "We are backed by Snowflake's founders."
+    )
+
+    assert posting_skills(text) == ["TypeScript", "React"]
+
+
+def test_a_tool_the_role_uses_still_counts():
+    assert posting_skills("You will prototype in Figma before building.") == ["Figma"]

@@ -84,6 +84,16 @@ _PATTERNS = [
     )
     for name, spellings in _VOCABULARY.items()
 ]
+# A sentence naming companies, not tools: "Our team brings experience from
+# companies like Figma, Databricks, Wiz" tagged every infisical.com posting
+# with Figma (2026-11-05). Such sentences are skipped.
+_COMPANY_LIST = re.compile(
+    r"\b(companies (?:like|such as|including)|experience (?:at|from)|alumni of|"
+    r"(?:formerly|previously) (?:at|of)|backed by|investors include|customers include|"
+    r"trusted by|used by teams at)\b",
+    re.I,
+)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 # "React Native" also matches "React": the shorter counts only when it is
 # said again outside the longer name.
 _SUBSUMED = (("React Native", "React"),)
@@ -93,6 +103,7 @@ def posting_skills(text: str | None) -> list[str]:
     """In vocabulary order, at most MAX_SKILLS."""
     if not text:
         return []
+    text = " ".join(s for s in _SENTENCE.split(text) if not _COMPANY_LIST.search(s))
     by_name = dict(_PATTERNS)
     found = [name for name, pattern in _PATTERNS if pattern.search(text)]
     for longer, shorter in _SUBSUMED:

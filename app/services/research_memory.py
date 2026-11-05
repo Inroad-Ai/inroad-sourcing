@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
-from app.domain.extraction import ExtractorType, FactType
+from app.domain.extraction import ExtractionWarningCode, ExtractorType, FactType
 from app.domain.research_dossier import (
     CATEGORY_EXTRACTOR,
     CATEGORY_FRESHNESS,
@@ -47,7 +47,9 @@ async def fresh_extractors(
     db: AsyncSession, *, caller_service: str, domain: str, now: datetime
 ) -> frozenset[ExtractorType]:
     """Extractors whose category an earlier run answered within its
-    freshness window: the new run skips them."""
+    freshness window: the new run skips them. Not an extractor the provider
+    failed in that run: one fact from the pages that did get read would
+    otherwise keep the rest of the category empty for the whole window."""
     runs = await research_run_db.earlier_completed(
         db, caller_service=caller_service, domain=domain, before=now
     )
@@ -56,15 +58,26 @@ async def fresh_extractors(
     )
     fresh: set[ExtractorType] = set()
     for run in runs:
+        failed = _failed_extractors(run)
         for fact_type in types_by_run.get(run.id, set()):
             category = category_of(fact_type)
             if (
                 category in CATEGORY_EXTRACTOR
+                and CATEGORY_EXTRACTOR[category] not in failed
                 and run.completed_at is not None
                 and run.completed_at + CATEGORY_FRESHNESS[category] > now
             ):
                 fresh.add(CATEGORY_EXTRACTOR[category])
     return frozenset(fresh)
+
+
+def _failed_extractors(run: ResearchRun) -> set[str]:
+    warnings = (run.extraction_summary or {}).get("warnings") or []
+    return {
+        w.get("extractor")
+        for w in warnings
+        if w.get("code") == ExtractionWarningCode.PROVIDER_FAILURE.value
+    }
 
 
 async def carried_facts(

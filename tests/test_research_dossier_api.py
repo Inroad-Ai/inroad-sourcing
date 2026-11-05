@@ -447,3 +447,28 @@ async def test_categories_still_fresh_are_not_extracted_again(pool, db_session):
 
     assert fresh == frozenset({ExtractorType.COMPANY_PROFILE})
     assert stale == frozenset()
+
+
+async def test_an_extractor_the_provider_failed_is_not_fresh(pool, db_session):  # noqa: F811
+    """infisical.com, 2026-11-05: a Gemini 503 left the profile half read."""
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    failed = {
+        "warnings": [{"code": "provider_failure", "extractor": "company_profile", "message": "503"}]
+    }
+    async with client() as c:
+        await _completed(c, db_session, "failed-1", facts=[description], summary=failed)
+
+    fresh = await research_memory.fresh_extractors(
+        db_session,
+        caller_service="inroad-api",
+        domain="acme.com",
+        now=datetime.now(UTC) + timedelta(seconds=1),
+    )
+
+    assert fresh == frozenset()

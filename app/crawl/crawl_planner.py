@@ -15,11 +15,19 @@ content pipeline feeding LLM extraction) benefits more from category
 diversity than from several near-duplicate CAREERS pages crowding out an
 ABOUT or TEAM page.
 
-Editorial categories (blog, news, press) only get the pages the official
-categories leave over: breadth across official pages first, so an article
-never takes a slot a second product or careers page could have had."""
+Order: one page of each core category (home, about, products, careers,
+team, customers...), then up to _MAX_ANNOUNCEMENTS editorial posts whose
+address announces company news (a funding round, an acquisition),
+then the rest of the core categories, then other editorial pages, and only
+then docs, contact, security and unclassified pages. A small page budget
+(the local runner reads 10) once spent two slots on /docs while a "series-b"
+post, the company's own funding news, was never read (infisical.com,
+2026-11-05)."""
 
 from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
 
 from app.discovery.prioritizer import sort_key
 from app.domain.website_crawl import CrawlPolicy, CrawlProvenance, CrawlTarget
@@ -35,6 +43,16 @@ from app.domain.website_discovery import DiscoveredPage, PageType, SiteScope, We
 # small sort key since those carry CrawlProvenance, not DiscoverySource.
 
 _EDITORIAL_TYPES = frozenset({PageType.BLOG, PageType.NEWS, PageType.PRESS})
+_LOW_VALUE_TYPES = frozenset({PageType.DOCS, PageType.CONTACT, PageType.SECURITY, PageType.OTHER})
+_MAX_ANNOUNCEMENTS = 2
+# Words in an article's slug that mark company news rather than content
+# marketing: "/blog/series-b", "/news/acme-raises-20m", "/press/acquires-x".
+# Not "launch" or "partner": guides use them ("best-practices-for-launching").
+_ANNOUNCEMENT = re.compile(
+    r"(?:^|[-_/])(series-[a-f]|seed-round|funding|raises|raised|acquires|acquired|"
+    r"acquisition|announcing|ipo)(?:$|[-_/])",
+    re.I,
+)
 
 
 def plan(discovery: WebsiteDiscoveryResult, *, policy: CrawlPolicy) -> list[CrawlTarget]:
@@ -49,46 +67,35 @@ def plan(discovery: WebsiteDiscoveryResult, *, policy: CrawlPolicy) -> list[Craw
 def _round_robin_allocate(
     ordered: list[DiscoveredPage], *, policy: CrawlPolicy
 ) -> list[CrawlTarget]:
-    # Group by category, preserving each group's internal priority order
-    # (already sorted). Categories are then visited in the order their
-    # best (first) remaining page would sort - i.e. the category whose top
-    # page has the best sort_key goes first in each round-robin pass.
+    announcements = [
+        p for p in ordered if p.page_type in _EDITORIAL_TYPES and is_announcement(p.url)
+    ][:_MAX_ANNOUNCEMENTS]
+    chosen = {p.url for p in announcements}
+    # Grouped by category, each group keeping its priority order; categories
+    # are visited in the order their best page sorts.
     groups: dict[PageType, list[DiscoveredPage]] = {}
     for page in ordered:
-        groups.setdefault(page.page_type, []).append(page)
-
+        if page.url not in chosen:
+            groups.setdefault(page.page_type, []).append(page)
     by_best_page = sorted(
-        groups.keys(),
+        groups,
         key=lambda pt: sort_key(
             priority=groups[pt][0].priority,
             discovered_via=groups[pt][0].discovered_via,
             url=groups[pt][0].url,
         ),
     )
-    official = [pt for pt in by_best_page if pt not in _EDITORIAL_TYPES]
+    core = [pt for pt in by_best_page if pt not in _EDITORIAL_TYPES | _LOW_VALUE_TYPES]
     editorial = [pt for pt in by_best_page if pt in _EDITORIAL_TYPES]
+    low_value = [pt for pt in by_best_page if pt in _LOW_VALUE_TYPES]
 
-    selected: list[DiscoveredPage] = []
-    taken_per_category: dict[PageType, int] = dict.fromkeys(groups, 0)
-    cursor_per_category: dict[PageType, int] = dict.fromkeys(groups, 0)
-
-    for category_order in (official, editorial):
-        progressed = True
-        while len(selected) < policy.max_pages and progressed:
-            progressed = False
-            for page_type in category_order:
-                if len(selected) >= policy.max_pages:
-                    break
-                if taken_per_category[page_type] >= policy.per_category_page_cap:
-                    continue
-                cursor = cursor_per_category[page_type]
-                group = groups[page_type]
-                if cursor >= len(group):
-                    continue
-                selected.append(group[cursor])
-                cursor_per_category[page_type] = cursor + 1
-                taken_per_category[page_type] += 1
-                progressed = True
+    allocator = _Allocator(groups, policy)
+    allocator.take(core, rounds=1)
+    allocator.add(announcements)
+    allocator.take(core)
+    allocator.take(editorial)
+    allocator.take(low_value)
+    selected = allocator.selected
 
     return [
         CrawlTarget(
@@ -103,3 +110,40 @@ def _round_robin_allocate(
         )
         for page in selected
     ]
+
+
+def is_announcement(url: str) -> bool:
+    return bool(_ANNOUNCEMENT.search(urlsplit(url).path))
+
+
+class _Allocator:
+    """Round-robin over categories within the page budget and the
+    per-category cap; each call continues where the last one stopped."""
+
+    def __init__(self, groups: dict[PageType, list[DiscoveredPage]], policy: CrawlPolicy) -> None:
+        self._groups = groups
+        self._policy = policy
+        self._cursor: dict[PageType, int] = dict.fromkeys(groups, 0)
+        self.selected: list[DiscoveredPage] = []
+
+    def add(self, pages: list[DiscoveredPage]) -> None:
+        self.selected.extend(pages[: self._room()])
+
+    def take(self, categories: list[PageType], *, rounds: int | None = None) -> None:
+        done = 0
+        progressed = True
+        while progressed and self._room() and (rounds is None or done < rounds):
+            progressed = False
+            for page_type in categories:
+                if not self._room():
+                    break
+                cursor = self._cursor[page_type]
+                if cursor >= min(len(self._groups[page_type]), self._policy.per_category_page_cap):
+                    continue
+                self.selected.append(self._groups[page_type][cursor])
+                self._cursor[page_type] = cursor + 1
+                progressed = True
+            done += 1
+
+    def _room(self) -> int:
+        return max(0, self._policy.max_pages - len(self.selected))
