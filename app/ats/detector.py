@@ -62,6 +62,12 @@ _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 # shard ("wd5") and its token is "<tenant>/<site>". Both are validated here
 # and again by the adapter before any request is built.
 WORKDAY_HOST_SUFFIX = ".myworkdayjobs.com"
+# The same boards are also served from a shared per-shard host:
+#   https://<shard>.myworkdaysite.com/[<locale>/]recruiting/<tenant>/<site>[/job/...]
+# Verified live (2026-11-05: NVIDIA, Adobe, Salesforce, Sysco) to return the
+# identical listing, so such a link maps to the very same board ref, and the
+# adapter keeps reading the tenant's own myworkdayjobs.com host.
+WORKDAY_SITE_HOST_SUFFIX = ".myworkdaysite.com"
 _WORKDAY_SHARD = re.compile(r"^wd[0-9]{1,3}$")
 _WORKDAY_SITE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 _LOCALE = re.compile(r"^[a-z]{2}(?:-[A-Za-z]{2,4})?$")
@@ -109,6 +115,8 @@ def detect_board(url: str) -> BoardRef | None:
     hostname = parts.hostname or ""
     if hostname.endswith(WORKDAY_HOST_SUFFIX):
         return _workday_ref(hostname, parts.path)
+    if hostname.endswith(WORKDAY_SITE_HOST_SUFFIX):
+        return _workday_site_ref(hostname, parts.path)
     if hostname.endswith(ICIMS_HOST_SUFFIX):
         label = hostname[: -len(ICIMS_HOST_SUFFIX)]
         if "." in label or not is_valid_icims_label(label):
@@ -175,3 +183,29 @@ def _extract_token(provider: JobProvider, path: str, query: str) -> str | None:
         values = parse_qs(query).get("for")
         return values[0] if values else None
     return segments[0]
+
+
+def _workday_site_ref(hostname: str, path: str) -> BoardRef | None:
+    shard = hostname[: -len(WORKDAY_SITE_HOST_SUFFIX)]
+    if not is_valid_workday_shard(shard):
+        return None
+    segments = [segment for segment in path.split("/") if segment]
+    if segments and _LOCALE.match(segments[0]):
+        segments = segments[1:]
+    # /recruiting/<tenant>/<site>/... (the career site) or the listing API
+    # /wday/cxs/<tenant>/<site>/jobs on the same host.
+    if segments[:1] == ["recruiting"]:
+        rest = segments[1:]
+    elif segments[:2] == ["wday", "cxs"]:
+        rest = segments[2:]
+    else:
+        return None
+    if len(rest) < 2:
+        return None
+    # A host label is case-insensitive, so the tenant is folded to match the
+    # myworkdayjobs.com form (whose hostname urlsplit already lowercases);
+    # the site keeps its case, as everywhere else.
+    token = f"{rest[0].lower()}/{rest[1]}"
+    if split_workday_token(token) is None:
+        return None
+    return BoardRef(provider=JobProvider.WORKDAY, token=token, region=shard)

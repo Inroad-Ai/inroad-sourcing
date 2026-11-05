@@ -9,6 +9,14 @@ Observed behavior, none of it verified enough to flip a capability flag:
 - `limit` above 20 is a 400, so pages are at most 20 entries.
 - `total` is only meaningful on the first page (offset 0); later pages
   report 0. It may also be capped (a 2000-job board reported exactly 2000).
+- Paging past the end does NOT return an empty page (Adobe, 275 jobs:
+  offset 295 returned 20 entries), so end_of_list_by_empty_page must stay
+  False; the walk ends on page 1's `total`. An unknown site is a 404; a
+  case-swapped site name reached the same board (case-insensitive sites -
+  board_key still keeps case until that is verified). A job posted during
+  a walk can shift a posting onto two pages: the scan is then INCOMPLETE
+  (duplicate_identifier), never a closure. Measured with
+  scripts/validate_ats_provider*.py on 2026-11-05.
 - The listing has no description, employment type or absolute posting
   date ("Posted 30+ Days Ago"). Those come from the per-job detail read
   (GET .../wday/cxs/{tenant}/{site}{externalPath} -> jobPostingInfo:

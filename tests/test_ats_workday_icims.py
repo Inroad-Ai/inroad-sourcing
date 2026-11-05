@@ -744,3 +744,69 @@ async def test_providers_without_detail_reads_are_untouched():
     result = await run.scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
     assert len(run.requests) == 1
     assert result.jobs[0].detail_skipped is False
+
+
+# --- myworkdaysite.com: the same boards on a shared host ----------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://wd5.myworkdaysite.com/recruiting/sysco/syscocareers",
+            ("sysco", "syscocareers", "wd5"),
+        ),
+        (
+            "https://wd5.myworkdaysite.com/en-US/recruiting/nvidia/NVIDIAExternalCareerSite",
+            ("nvidia", "NVIDIAExternalCareerSite", "wd5"),
+        ),
+        (
+            "https://wd5.myworkdaysite.com/recruiting/sysco/syscocareers/job/Houston/Driver_R123",
+            ("sysco", "syscocareers", "wd5"),
+        ),
+        (
+            "https://wd12.myworkdaysite.com/wday/cxs/salesforce/External_Career_Site/jobs",
+            ("salesforce", "External_Career_Site", "wd12"),
+        ),
+        (
+            "https://WD5.myworkdaysite.com/recruiting/Sysco/syscocareers",
+            ("sysco", "syscocareers", "wd5"),
+        ),
+    ],
+)
+def test_detects_myworkdaysite_boards(url, expected):
+    tenant, site, shard = expected
+    assert detect_board(url) == BoardRef(JobProvider.WORKDAY, f"{tenant}/{site}", shard)
+
+
+def test_both_workday_hosts_name_the_same_board():
+    """One board, two addresses: they must not become two boards."""
+    a = detect_board("https://sysco.wd5.myworkdayjobs.com/en-US/syscocareers")
+    b = detect_board("https://wd5.myworkdaysite.com/en-US/recruiting/sysco/syscocareers")
+    assert a == b is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://wd5.myworkdaysite.com/",
+        "https://wd5.myworkdaysite.com/recruiting/sysco",  # no site
+        "https://wd5.myworkdaysite.com/sysco/syscocareers",  # not /recruiting
+        "https://www.myworkdaysite.com/recruiting/sysco/syscocareers",  # not a shard
+        "https://acme.wd5.myworkdaysite.com/recruiting/sysco/careers",  # extra label
+        "https://wd5.myworkdaysite.com/recruiting/sysco/login",  # Workday's route
+        "https://wd5.myworkdaysite.com/recruiting/ev!l/careers",
+        "https://wd5.myworkdaysite.com/recruiting/sysco/en-US",  # a locale is no site
+    ],
+)
+def test_rejects_non_board_myworkdaysite_urls(url):
+    assert detect_board(url) is None
+
+
+def test_a_myworkdaysite_board_is_read_from_the_tenants_own_host():
+    ref = detect_board("https://wd5.myworkdaysite.com/recruiting/sysco/syscocareers")
+    adapter = WorkdayAdapter()
+    assert adapter.allowed_hosts(ref) == frozenset({"sysco.wd5.myworkdayjobs.com"})
+    assert adapter.listing_url(ref) == (
+        "https://sysco.wd5.myworkdayjobs.com/wday/cxs/sysco/syscocareers/jobs"
+    )

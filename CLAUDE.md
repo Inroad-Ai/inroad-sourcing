@@ -206,7 +206,10 @@ the searched roles. Detail reads have their own run-wide allowance
 (`max_total_detail_requests`), never `max_total_requests`, stop
 `detail_min_remaining_seconds` before the deadline, and never fail a scan.
 A job not read this scan is `detail_skipped`: its `DETAIL_COLUMNS` keep
-their stored values unless the listing supplied one (`job_ingest`).
+their stored values unless the listing supplied one (`job_ingest`). Workday
+links on the shared `<shard>.myworkdaysite.com/[locale/]recruiting/<tenant>/<site>`
+host are the same board (verified live) and map to the same ref. Both
+validation scripts probe Workday and iCIMS.
 Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
 
 - **Layering:** crawl (`app/services/website_crawl.py`) reads board links off
@@ -269,6 +272,9 @@ Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
   postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) and resets their
   `content_hash` so an unchanged posting that reappears is rewritten with its
   text. Rows stay. Storage follows open jobs, not every job ever seen.
+  `job_postings_retention_idx` (partial, on `last_seen_at` where text is
+  stored; migration `c9e1f3a5b7d2`, built CONCURRENTLY) keeps the sweep an
+  index scan.
 - **Network:** adapters pass `allowed_hosts` to `SafeFetcher.fetch` - exact
   host, https, port 443, validated on every redirect hop, on top of (never
   instead of) the DNS/IP checks. Hosts are constants in the adapters, never
