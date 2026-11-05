@@ -192,7 +192,7 @@ class FakeBoards:
         self.boards = boards
         self.scanned: list[str] = []
 
-    async def scan_boards(self, refs):
+    async def scan_boards(self, refs, prefer=None):
         now = datetime.now(UTC)
         out = {}
         for ref in dict.fromkeys(refs):

@@ -38,6 +38,7 @@ from app.domain.job_board import (
 )
 from app.domain.llm import LLMCallBudget
 from app.domain.olostep import OlostepCallBudget
+from app.jobs.described_jobs import DbDescribedJobs
 from app.llm.gemini_provider import GeminiProvider
 from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
@@ -139,7 +140,7 @@ def _open_web_reader(budget: LLMCallBudget) -> OpenWebReader | None:
 def _scanner() -> JobIngestionService:
     """Looked up at call time, like _client, so the local worker can swap in
     a fixture."""
-    return JobIngestionService(policy=PROOF_POLICY)
+    return JobIngestionService(policy=PROOF_POLICY, described=DbDescribedJobs(_sessions))
 
 
 def _page_fetcher() -> SafeFetcher:

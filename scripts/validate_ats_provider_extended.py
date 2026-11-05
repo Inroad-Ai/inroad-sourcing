@@ -44,6 +44,13 @@ requests); only aggregate facts are printed - never job text. Do not point
     uv run python scripts/validate_ats_provider_extended.py greenhouse gitlab
     uv run python scripts/validate_ats_provider_extended.py lever palantir --stability
     uv run python scripts/validate_ats_provider_extended.py ashby <board> --cache-dir /tmp/ats
+    uv run python scripts/validate_ats_provider_extended.py workday adobe/external_experienced \
+        --region wd5
+    uv run python scripts/validate_ats_provider_extended.py icims careers-rambus
+
+Workday is read the way the service reads it: its listing is a POST (the
+query is cached with the URL), walked 20 at a time up to MAX_WORKDAY_PAGES;
+iCIMS listing pages are HTML, parsed by the adapter's own parse_listing.
 
 Use only boards you are comfortable probing; they are public, unauthenticated
 endpoints and this is the same traffic the service would send."""
@@ -56,6 +63,8 @@ import collections
 import gzip
 import hashlib
 import json
+import re
+import secrets
 import sys
 import time
 from dataclasses import dataclass
@@ -67,8 +76,9 @@ from urllib.parse import quote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.ats import normalize  # noqa: E402
-from app.ats.base import JobBoardAdapter, ScanContext  # noqa: E402
+from app.ats.base import JobBoardAdapter, ScanAbort, ScanContext  # noqa: E402
 from app.ats.capabilities import ProviderCapabilities  # noqa: E402
+from app.ats.icims import job_posting_ld, parse_listing  # noqa: E402
 from app.ats.registry import default_adapters  # noqa: E402
 from app.domain.budget import JobBoardBudget  # noqa: E402
 from app.domain.job_board import (  # noqa: E402
@@ -99,6 +109,9 @@ ALL_CAPABILITIES = ProviderCapabilities(
 REPO_ROOT = Path(__file__).resolve().parents[1]
 USABLE_STATES = ("ok", "empty")
 MAX_LEVER_PAGES = 30  # a validation walk, bounded independently of production's 20
+MAX_WORKDAY_PAGES = 30  # 600 postings at Workday's 20 per page
+MAX_ICIMS_PAGES = 30
+_ICIMS_NEXT = re.compile(r"""<link\b[^>]*\brel\s*=\s*["']next["']""", re.I)
 
 
 class StopProbe(Exception):
@@ -113,6 +126,9 @@ class Capture:
     final_url: str | None
     body: bytes
     error: str | None = None  # a FetchError reason
+    # The JSON body of a POST (Workday's listing query); None for a GET.
+    # Replay matches on it, so each Workday page is served its own capture.
+    request_body: bytes | None = None
 
     @property
     def payload(self) -> Any:
@@ -122,8 +138,11 @@ class Capture:
             return None
 
 
-def cache_key(url: str, repeat: int = 0) -> str:
-    """File stem of a cached response; the analysis script reads the same files."""
+def cache_key(url: str, repeat: int = 0, body: bytes | None = None) -> str:
+    """File stem of a cached response; the analysis script reads the same files.
+    A POST's body is part of its identity (every Workday page shares one URL)."""
+    if body is not None:
+        url = f"{url}#{hashlib.sha1(body).hexdigest()}"
     return f"{hashlib.sha1(url.encode()).hexdigest()[:20]}.{repeat}"
 
 
@@ -153,27 +172,53 @@ class Prober:
     async def aclose(self) -> None:
         await self._fetcher.aclose()
 
-    def _cache_path(self, url: str, repeat: int) -> Path | None:
-        return None if self._cache_dir is None else self._cache_dir / cache_key(url, repeat)
+    def _cache_path(self, url: str, repeat: int, body: bytes | None = None) -> Path | None:
+        return None if self._cache_dir is None else self._cache_dir / cache_key(url, repeat, body)
 
     async def get(
         self, adapter: JobBoardAdapter, ref: BoardRef, url: str, repeat: int = 0
     ) -> Capture:
-        cached = self._cache_path(url, repeat)
+        return await self._capture(adapter, ref, url, repeat, None)
+
+    async def post(
+        self, adapter: JobBoardAdapter, ref: BoardRef, url: str, query: dict[str, Any]
+    ) -> Capture:
+        """A POST of `query`, serialized exactly as the adapter serializes it
+        (app.ats.base._post_json), so a replay of the real adapter matches."""
+        body = json.dumps(query, separators=(",", ":")).encode()
+        return await self._capture(adapter, ref, url, 0, body)
+
+    async def _capture(
+        self,
+        adapter: JobBoardAdapter,
+        ref: BoardRef,
+        url: str,
+        repeat: int,
+        json_body: bytes | None,
+    ) -> Capture:
+        cached = self._cache_path(url, repeat, json_body)
         if cached is not None and cached.with_suffix(cached.suffix + ".json").exists():
             meta = json.loads(cached.with_suffix(cached.suffix + ".json").read_text())
-            capture = Capture(**meta, body=cached.with_suffix(cached.suffix + ".body").read_bytes())
+            capture = Capture(
+                **meta,
+                body=cached.with_suffix(cached.suffix + ".body").read_bytes(),
+                request_body=json_body,
+            )
         else:
-            capture = await self._fetch(adapter, ref, url)
+            capture = await self._fetch(adapter, ref, url, json_body)
             if cached is not None and capture.error is None:
                 cached.parent.mkdir(parents=True, exist_ok=True)
-                meta = {k: v for k, v in capture.__dict__.items() if k != "body"}
+                meta = {
+                    k: v for k, v in capture.__dict__.items() if k not in ("body", "request_body")
+                }
                 cached.with_suffix(cached.suffix + ".json").write_text(json.dumps(meta))
                 cached.with_suffix(cached.suffix + ".body").write_bytes(capture.body)
         self.captures.append(capture)
         return capture
 
-    async def _fetch(self, adapter: JobBoardAdapter, ref: BoardRef, url: str) -> Capture:
+    async def _fetch(
+        self, adapter: JobBoardAdapter, ref: BoardRef, url: str, json_body: bytes | None = None
+    ) -> Capture:
         if max(self.requests, self.http_requests) >= self._max_requests:
             raise StopProbe(f"request cap ({self._max_requests}) reached")
         wait = self._interval - (time.monotonic() - self._last)
@@ -183,14 +228,24 @@ class Prober:
         self.requests += 1
         try:
             response = await self._fetcher.fetch(
-                url, budget=self._budget, allowed_hosts=adapter.allowed_hosts(ref)
+                url,
+                budget=self._budget,
+                allowed_hosts=adapter.allowed_hosts(ref),
+                json_body=json_body,
             )
         except FetchError as exc:
-            return Capture(url, None, None, None, b"", error=exc.reason.value)
+            return Capture(
+                url, None, None, None, b"", error=exc.reason.value, request_body=json_body
+            )
         if response.status_code == 429 or response.status_code >= 500:
             raise StopProbe(f"{response.status_code} from {urlsplit(url).hostname} - stopping")
         return Capture(
-            url, response.status_code, response.content_type, response.url, response.body
+            url,
+            response.status_code,
+            response.content_type,
+            response.url,
+            response.body,
+            request_body=json_body,
         )
 
 
@@ -317,7 +372,22 @@ _LISTING_KEY = {
     JobProvider.WORKABLE: "jobs",
     JobProvider.SMARTRECRUITERS: "content",
     JobProvider.RECRUITEE: "offers",
+    JobProvider.WORKDAY: "jobPostings",
 }
+
+
+def icims_cards(capture: Capture) -> list[dict[str, Any]] | None:
+    """The job cards on a captured iCIMS listing page, parsed by the adapter's
+    own parser; None when the page is no listing at all."""
+    host = urlsplit(capture.url).hostname or ""
+    try:
+        return parse_listing(capture.body.decode("utf-8", errors="replace"), host)
+    except ScanAbort:
+        return None
+
+
+def icims_has_next(capture: Capture) -> bool:
+    return bool(_ICIMS_NEXT.search(capture.body.decode("utf-8", errors="replace")))
 
 
 def listing_state(provider: JobProvider, capture: Capture) -> str:
@@ -331,6 +401,8 @@ def listing_state(provider: JobProvider, capture: Capture) -> str:
     # provider-specific key.
     if provider is JobProvider.LEVER:
         entries = payload if isinstance(payload, list) else None
+    elif provider is JobProvider.ICIMS:
+        entries = icims_cards(capture)
     else:
         entries = payload.get(_LISTING_KEY[provider]) if isinstance(payload, dict) else None
         entries = entries if isinstance(entries, list) else None
@@ -358,10 +430,12 @@ async def replay(
     capabilities: ProviderCapabilities | None,
     policy: JobBoardPolicy,
 ) -> dict[str, Any]:
-    by_url = {c.url: c for c in captures if c.status is not None}
+    # Keyed by URL and request body: every Workday listing page is a POST to
+    # the same URL, told apart only by its query.
+    by_key = {(c.url, c.request_body or b""): c for c in captures if c.status is not None}
 
     def handler(request: Any) -> Any:
-        capture = by_url.get(str(request.url))
+        capture = by_key.get((str(request.url), request.content or b""))
         if capture is None:
             return streaming_response(404, content=b"not captured")
         # Serve what the wire carries: providers gzip (the fetcher asks for
@@ -854,6 +928,192 @@ async def probe_recruitee(
     return facts
 
 
+def _workday_query(offset: int, limit: int = 20) -> dict[str, Any]:
+    # Same keys, order and page size as app.ats.workday, so replay matches.
+    return {"appliedFacets": {}, "limit": limit, "offset": offset, "searchText": ""}
+
+
+def _refused(exc: ScanAbort) -> dict[str, Any]:
+    return {"listing_state": "fetch_failed", "status": None, "fetch_error": exc.reason.value}
+
+
+async def probe_workday(
+    prober: Prober, adapter: JobBoardAdapter, ref: BoardRef, args: Any
+) -> dict[str, Any]:
+    try:
+        url = adapter.listing_url(ref)
+    except ScanAbort as exc:  # a token the adapter refuses: nothing is sent
+        return _refused(exc)
+    first = await prober.post(adapter, ref, url, _workday_query(0))
+    if (failed := unusable_listing(ref.provider, first)) is not None:
+        return failed
+    total = first.payload.get("total")
+    entries: list[Any] = list(first.payload["jobPostings"])
+    walk = [first]
+    later_totals: list[Any] = []
+    # total_field_verified: walk the listing and compare with page 1's total.
+    while isinstance(total, int) and len(entries) < total and len(walk) < MAX_WORKDAY_PAGES:
+        page = await prober.post(adapter, ref, url, _workday_query(len(entries)))
+        walk.append(page)
+        if listing_state(ref.provider, page) not in USABLE_STATES:
+            break
+        later_totals.append(page.payload.get("total"))
+        got = page.payload["jobPostings"]
+        if not got:
+            break
+        entries.extend(got)
+    complete = isinstance(total, int) and len(entries) >= total
+    facts: dict[str, Any] = {
+        "listing_state": listing_state(ref.provider, first),
+        "entries": len(entries),
+        "total_on_first_page": total,
+        "later_page_totals": value_counts(later_totals),
+        "walk": {
+            "pages": len(walk),
+            "complete": complete,
+            "stopped_at_page_cap": not complete and len(walk) >= MAX_WORKDAY_PAGES,
+        },
+    }
+    ids = [adapter._entry_id(e) if isinstance(e, dict) else None for e in entries]
+    facts["ids"] = id_facts(ids)
+    facts["duplicate_ids"] = len([i for i in ids if i]) - len({i for i in ids if i})
+    facts["location_counts_not_places"] = sum(
+        1 for e in entries if isinstance(e, dict) and "Location" in str(e.get("locationsText"))
+    )
+    if complete:
+        # end_of_list_by_empty_page: one page past the end.
+        past = await prober.post(adapter, ref, url, _workday_query(len(entries) + 20))
+        past_entries = past.payload.get("jobPostings") if isinstance(past.payload, dict) else None
+        facts["past_end_page"] = {
+            "status": past.status,
+            "entries": len(past_entries) if isinstance(past_entries, list) else None,
+        }
+    # MAX_PAGE_SIZE in app/ats/workday.py rests on this being refused.
+    over = await prober.post(adapter, ref, url, _workday_query(0, limit=21))
+    facts["limit_21_status"] = over.status if over.error is None else over.error
+    # empty_listing_authoritative: an unknown site on the same tenant.
+    tenant = ref.token.split("/", 1)[0]
+    missing = BoardRef(ref.provider, f"{tenant}/nonexistent-{secrets.token_hex(6)}", ref.region)
+    gone = await prober.post(adapter, missing, adapter.listing_url(missing), _workday_query(0))
+    facts["nonexistent_site"] = {
+        "status": gone.status,
+        "listing_state": listing_state(ref.provider, gone),
+    }
+    facts["detail_sample"] = await _detail_sample(
+        prober, adapter, ref, entries, lambda c: _workday_detail_fields(c.payload)
+    )
+    facts["_captures"] = walk
+    return facts
+
+
+def _workday_detail_fields(payload: Any) -> dict[str, Any]:
+    info = payload.get("jobPostingInfo") if isinstance(payload, dict) else None
+    if not isinstance(info, dict):
+        return {"job_posting_info": False}
+    location = info.get("jobRequisitionLocation")
+    country = location.get("country") if isinstance(location, dict) else None
+    return {
+        "job_posting_info": True,
+        "description": bool(info.get("jobDescription")),
+        "start_date_parses": normalize.parse_iso_datetime(info.get("startDate")) is not None,
+        "time_type": info.get("timeType"),
+        "alpha2_country": isinstance(country, dict) and bool(country.get("alpha2Code")),
+    }
+
+
+async def probe_icims(
+    prober: Prober, adapter: JobBoardAdapter, ref: BoardRef, args: Any
+) -> dict[str, Any]:
+    try:
+        first_url = adapter.listing_url(ref, skip=0)
+    except ScanAbort as exc:
+        return _refused(exc)
+    first = await prober.get(adapter, ref, first_url)
+    if (failed := unusable_listing(ref.provider, first)) is not None:
+        return failed
+    walk = [first]
+    while icims_has_next(walk[-1]) and len(walk) < MAX_ICIMS_PAGES:
+        page = await prober.get(adapter, ref, adapter.listing_url(ref, skip=len(walk)))
+        if listing_state(ref.provider, page) not in USABLE_STATES:
+            break
+        walk.append(page)
+    per_page = [icims_cards(page) or [] for page in walk]
+    cards = [card for page in per_page for card in page]
+    ids = [card["id"] for card in cards]
+    facts: dict[str, Any] = {
+        "listing_state": listing_state(ref.provider, first),
+        "entries": len(cards),
+        "pages_read": len(walk),
+        "cards_per_page": [len(page) for page in per_page],
+        # end_of_list: the last page read carries no rel="next".
+        "last_page_has_no_next": not icims_has_next(walk[-1]),
+        "ids": id_facts(ids),
+        "duplicate_ids_across_pages": len(ids) - len(set(ids)),
+        "fields_present_on_every_card": {
+            field: all(card.get(field) for card in cards)
+            for field in ("title", "location", "category")
+        },
+    }
+    # What a page past the end returns: empty, an error, or a repeat?
+    past = await prober.get(adapter, ref, adapter.listing_url(ref, skip=len(walk) + 5))
+    past_cards = icims_cards(past) if past.status == 200 else None
+    facts["past_end_page"] = {
+        "status": past.status if past.error is None else past.error,
+        "cards": None if past_cards is None else len(past_cards),
+        "repeats_seen_ids": bool(past_cards) and bool({c["id"] for c in past_cards} & set(ids)),
+    }
+    # empty_listing_authoritative: a portal that does not exist.
+    missing = BoardRef(ref.provider, f"careers-nonexistent-{secrets.token_hex(6)}", ref.region)
+    gone = await prober.get(adapter, missing, adapter.listing_url(missing, skip=0))
+    facts["nonexistent_portal"] = {
+        "status": gone.status,
+        "fetch_error": gone.error,
+        "listing_state": listing_state(ref.provider, gone),
+    }
+    facts["detail_sample"] = await _detail_sample(
+        prober, adapter, ref, cards, lambda c: _icims_detail_fields(c)
+    )
+    facts["_captures"] = walk
+    return facts
+
+
+def _icims_detail_fields(capture: Capture) -> dict[str, Any]:
+    posting = job_posting_ld(capture.body.decode("utf-8", errors="replace"))
+    if posting is None:
+        return {"job_posting_ld": False}
+    location = posting.get("jobLocation")
+    first = location[0] if isinstance(location, list) and location else location
+    address = first.get("address") if isinstance(first, dict) else None
+    return {
+        "job_posting_ld": True,
+        "description": bool(posting.get("description")),
+        "date_posted_parses": normalize.parse_iso_datetime(posting.get("datePosted")) is not None,
+        "employment_type": posting.get("employmentType"),
+        "address_country": isinstance(address, dict) and bool(address.get("addressCountry")),
+        "job_location_type": posting.get("jobLocationType"),
+    }
+
+
+async def _detail_sample(
+    prober: Prober,
+    adapter: JobBoardAdapter,
+    ref: BoardRef,
+    entries: list[Any],
+    read: Any,
+) -> dict[str, Any] | None:
+    """One job's detail, read the way the adapter reads it (its own URL
+    builder): which fields the service's detail parsing will find."""
+    for entry in entries:
+        url = adapter._detail_url(ref, entry) if isinstance(entry, dict) else None
+        if url is None:
+            continue
+        capture = await prober.get(adapter, ref, url)
+        if capture.status != 200:
+            return {"status": capture.status if capture.error is None else capture.error}
+        return {"status": 200, **read(capture)}
+    return None
+
+
 PROBES = {
     JobProvider.GREENHOUSE: probe_greenhouse,
     JobProvider.LEVER: probe_lever,
@@ -861,12 +1121,14 @@ PROBES = {
     JobProvider.SMARTRECRUITERS: probe_smartrecruiters,
     JobProvider.WORKABLE: probe_workable,
     JobProvider.RECRUITEE: probe_recruitee,
+    JobProvider.WORKDAY: probe_workday,
+    JobProvider.ICIMS: probe_icims,
 }
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("provider", choices=[p.value for p in JobProvider])
+    parser.add_argument("provider", choices=[p.value for p in PROBES])
     parser.add_argument("token")
     parser.add_argument("--region", default=GLOBAL_REGION)
     parser.add_argument(

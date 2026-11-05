@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from app.ats.registry import default_adapters
-from app.domain.job_board import JobProvider
+from app.domain.job_board import BoardRef, JobProvider
 from app.domain.website_discovery import DiscoveryFailureReason
 from app.net.fetcher import FetchedResponse, FetchError
 from tests.ats_helpers import (
@@ -64,8 +64,33 @@ REFS = {
     JobProvider.SMARTRECRUITERS: ACME_SMARTRECRUITERS,
     JobProvider.WORKABLE: ACME_WORKABLE,
     JobProvider.RECRUITEE: ACME_RECRUITEE,
+    JobProvider.WORKDAY: BoardRef(JobProvider.WORKDAY, "acme/AcmeCareers", "wd5"),
+    JobProvider.ICIMS: BoardRef(JobProvider.ICIMS, "careers-acme"),
 }
 JOBS = 3
+IC_HOST = "careers-acme.icims.com"
+
+
+def workday_posting(i: int) -> dict:
+    return {
+        "title": f"Engineer {i}",
+        "externalPath": f"/job/US-CA-Santa-Clara/Engineer-{i}_JR{i}",
+        "locationsText": "US, CA, Santa Clara",
+        "bulletFields": [f"JR{i}"],
+    }
+
+
+def icims_card_html(i: int) -> str:
+    return (
+        f'<li class="iCIMS_JobCardItem"><span>Job Locations</span><span>US-CA-San Jose</span>'
+        f'<a href="https://{IC_HOST}/jobs/{i}/engineer-{i}/job?in_iframe=1" class="iCIMS_Anchor">'
+        f"<h3>Engineer {i}</h3></a></li>"
+    )
+
+
+def icims_page_html(count: int) -> str:
+    cards = "".join(icims_card_html(i) for i in range(1, count + 1))
+    return f'<html><body><ul class="iCIMS_JobsTable">{cards}</ul></body></html>'
 
 
 def payload_for(provider: JobProvider, count: int = JOBS):
@@ -81,6 +106,12 @@ def payload_for(provider: JobProvider, count: int = JOBS):
         return workable_account([workable_job(f"CODE{i}") for i in range(1, count + 1)])
     if provider is JobProvider.RECRUITEE:
         return recruitee_payload([recruitee_offer(i) for i in range(1, count + 1)])
+    if provider is JobProvider.WORKDAY:
+        return {"total": count, "jobPostings": [workday_posting(i) for i in range(1, count + 1)]}
+    if provider is JobProvider.ICIMS:
+        # The committed script's probe hands iCIMS pages over already parsed.
+        cards = [{"id": str(i), "title": f"Engineer {i}"} for i in range(1, count + 1)]
+        return {"cards": cards, "has_next": False}
     ids = [f"{i:08d}-1111-1111-1111-111111111111" for i in range(1, count + 1)]
     return {"jobs": [ashby_job(i) for i in ids]}
 
@@ -103,12 +134,18 @@ EXPECTED_STATE = {
     "empty": "empty",
     "ok": "ok",
 }
-PROVIDERS = pytest.mark.parametrize("provider", list(JobProvider), ids=lambda p: p.value)
+# Both scripts cover every provider.
+assert set(committed.FACTS) == set(extended.PROBES) == set(JobProvider)
+PROVIDERS = pytest.mark.parametrize("provider", list(extended.PROBES), ids=lambda p: p.value)
 SCENARIO = pytest.mark.parametrize("scenario", list(SCENARIOS))
 
 
-def body_for(provider: JobProvider, scenario: str) -> tuple[object, bytes]:
+def body_for(provider: JobProvider, scenario: str, *, html: bool = False) -> tuple[object, bytes]:
+    """`html`: serve iCIMS as the wire carries it (the extended script parses
+    pages itself); otherwise as the committed script's probe returns it."""
     status, body = SCENARIOS[scenario]
+    if html and provider is JobProvider.ICIMS and body in ("OK", "EMPTY"):
+        return status, icims_page_html(JOBS if body == "OK" else 0).encode()
     if body == "OK":
         body = json.dumps(payload_for(provider)).encode()
     elif body == "EMPTY":
@@ -117,6 +154,8 @@ def body_for(provider: JobProvider, scenario: str) -> tuple[object, bytes]:
             JobProvider.LEVER: [],
             JobProvider.SMARTRECRUITERS: {"content": [], "totalFound": 0},
             JobProvider.RECRUITEE: {"offers": []},
+            JobProvider.WORKDAY: {"total": 0, "jobPostings": []},
+            JobProvider.ICIMS: {"cards": [], "has_next": False},
         }
         empty = empty_bodies.get(provider, {"jobs": []})  # Ashby and Workable use "jobs"
         body = json.dumps(empty).encode()
@@ -236,9 +275,12 @@ class FakeProber:
         self.captures: list = []
         self.requests = 0
 
+    async def post(self, adapter, ref, url, query):
+        return await self.get(adapter, ref, url)
+
     async def get(self, adapter, ref, url, repeat=0):
         self.requests += 1
-        status, body = body_for(self.provider, self.scenario)
+        status, body = body_for(self.provider, self.scenario, html=True)
         if status == "fetch_failed":
             capture = extended.Capture(url, None, None, None, b"", error="response_too_large")
         else:
@@ -349,7 +391,9 @@ class ScriptedFetcher:
         self.statuses = list(statuses)
         self.calls: list[tuple[str, float]] = []
 
-    async def fetch(self, url, *, budget, allowed_hosts=None, accept_content_types=None):
+    async def fetch(
+        self, url, *, budget, allowed_hosts=None, accept_content_types=None, json_body=None
+    ):
         self.calls.append((url, time.monotonic()))
         status = self.statuses.pop(0) if self.statuses else 200
         if status == "fetch_error":

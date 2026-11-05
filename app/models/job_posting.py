@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Text,
     UniqueConstraint,
@@ -71,4 +72,11 @@ class JobPosting(Base):
         CheckConstraint("missed_scans >= 0", name="job_postings_missed_scans_check"),
         # Also serves the board_id foreign key and "jobs on this board".
         UniqueConstraint("board_id", "external_id", name="job_postings_board_id_external_id_key"),
+        # Description retention (app/db/job_retention.py): only rows that
+        # still hold text, so it stays about as small as the open jobs.
+        Index(
+            "job_postings_retention_idx",
+            "last_seen_at",
+            postgresql_where=text("description_text IS NOT NULL"),
+        ),
     )

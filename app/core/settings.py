@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     # and re-checks this on every run.
     job_index_refresh_enabled: bool = False
     job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
+    # Description retention: clears the full text of postings not seen on
+    # their board for this many days (rows stay). Off: the cron then does
+    # nothing, and re-checks this on every run.
+    job_description_retention_enabled: bool = False
+    job_description_retention_days: int = Field(default=30, ge=7, le=365)
     # The UK register of licensed sponsors (gov.uk, Open Government Licence):
     # a daily download, used only as a "licensed to sponsor" label. Off: the
     # cron then does nothing, and re-checks this on every run.

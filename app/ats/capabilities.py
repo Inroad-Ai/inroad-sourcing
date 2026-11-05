@@ -39,4 +39,6 @@ CAPABILITIES: dict[JobProvider, ProviderCapabilities] = {
     JobProvider.SMARTRECRUITERS: ProviderCapabilities(),
     JobProvider.WORKABLE: ProviderCapabilities(),
     JobProvider.RECRUITEE: ProviderCapabilities(),
+    JobProvider.WORKDAY: ProviderCapabilities(),
+    JobProvider.ICIMS: ProviderCapabilities(),
 }
