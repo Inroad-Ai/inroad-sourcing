@@ -133,21 +133,17 @@ async def test_robots_404_allows_everything_no_spurious_warning() -> None:
     assert not any(w.code.value == "fetch_failed" and "robots" in w.message for w in warnings)
 
 
-async def test_robots_fetch_timeout_allows_and_warns() -> None:
-    async def slow_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/robots.txt":
-            await asyncio.sleep(10)
-        return streaming_response(
-            200,
-            content=b"<html><body><p>hi</p></body></html>",
-            headers={"content-type": "text/html"},
-        )
+async def test_robots_fetch_timeout_blocks_the_site() -> None:
+    """RFC 9309: an unreachable robots.txt means the rules are unknown, so
+    nothing on the site is fetched."""
+    page_requests: list[str] = []
 
     class _SlowTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             await request.aread()
             if request.url.path == "/robots.txt":
                 raise httpx.ReadTimeout("robots timeout", request=request)
+            page_requests.append(request.url.path)
             return streaming_response(
                 200,
                 content=b"<html><body><p>hi</p></body></html>",
@@ -169,8 +165,213 @@ async def test_robots_fetch_timeout_allows_and_warns() -> None:
     finally:
         await fetcher.aclose()
 
+    assert fetched == []
+    assert page_requests == []
+    assert stats.blocked_by_robots == 1
+    assert any("unreachable" in w.message for w in warnings)
+    assert not crawler.robots.is_allowed("/about")
+
+
+def _robots_then_pages(robots, requested: list[str]):
+    """`robots` builds a fresh response per request: the fetcher may retry."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return robots()
+        return streaming_response(
+            200,
+            content=b"<html><body><p>hi</p></body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    return handler
+
+
+@pytest.mark.parametrize("status", [500, 503, 429])
+async def test_robots_5xx_or_429_blocks_the_site(status: int) -> None:
+    requested: list[str] = []
+    crawler, fetcher = _make_crawler(
+        _robots_then_pages(lambda: streaming_response(status), requested),
+        policy=CrawlPolicy(max_depth=0),
+    )
+    try:
+        fetched, stats, warnings = await crawler.crawl([_target("/about"), _target("/team")])
+    finally:
+        await fetcher.aclose()
+
+    assert fetched == []
+    assert set(requested) == {"/robots.txt"}  # only robots.txt, however often retried
+    assert stats.blocked_by_robots == 2
+    assert any("unreachable" in w.message for w in warnings)
+
+
+@pytest.mark.parametrize("status", [401, 403, 410])
+async def test_robots_4xx_means_no_restrictions(status: int) -> None:
+    requested: list[str] = []
+    crawler, fetcher = _make_crawler(
+        _robots_then_pages(lambda: streaming_response(status), requested),
+        policy=CrawlPolicy(max_depth=0),
+    )
+    try:
+        fetched, _, warnings = await crawler.crawl([_target("/about")])
+    finally:
+        await fetcher.aclose()
+
+    assert [d.url for d in fetched] == ["https://acme.com/about"]
+    assert not any(w.code.value == "robots_disallowed" for w in warnings)
+
+
+async def test_robots_served_as_html_is_read_not_failed() -> None:
+    """Many sites answer /robots.txt with an HTML page. It is a 2xx, so it is
+    read: it holds no rules, and the crawl goes ahead."""
+    requested: list[str] = []
+
+    def html_robots() -> httpx.Response:
+        return streaming_response(
+            200,
+            content=b"<html><body>Not found</body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    crawler, fetcher = _make_crawler(
+        _robots_then_pages(html_robots, requested), policy=CrawlPolicy(max_depth=0)
+    )
+    try:
+        fetched, _, warnings = await crawler.crawl([_target("/about")])
+    finally:
+        await fetcher.aclose()
+
     assert len(fetched) == 1
-    assert any(w.code.value == "fetch_failed" for w in warnings)
+    assert warnings == []
+
+
+class _TimedTransport(httpx.AsyncBaseTransport):
+    """Records when each page request starts and how many are in flight."""
+
+    def __init__(self, robots_text: bytes, page_seconds: float = 0.05) -> None:
+        self.robots_text = robots_text
+        self.page_seconds = page_seconds
+        self.starts: list[float] = []
+        self.robots_done_at: float | None = None
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        if request.url.path == "/robots.txt":
+            self.robots_done_at = asyncio.get_running_loop().time()
+            return streaming_response(
+                200, content=self.robots_text, headers={"content-type": "text/plain"}
+            )
+        self.starts.append(asyncio.get_running_loop().time())
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(self.page_seconds)
+        finally:
+            self.in_flight -= 1
+        return streaming_response(
+            200,
+            content=b"<html><body><p>hi</p></body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+
+def _crawler_on(transport: httpx.AsyncBaseTransport, policy: CrawlPolicy):
+    fetcher = SafeFetcher(policy, transport=transport)
+    crawler = ControlledCrawler(
+        policy=policy,
+        root_url="https://acme.com",
+        root_hostname="acme.com",
+        fetcher=fetcher,
+        budget=CrawlBudget(policy),
+    )
+    return crawler, fetcher
+
+
+async def test_crawl_delay_makes_requests_serial_and_spaced() -> None:
+    transport = _TimedTransport(b"User-agent: *\nCrawl-delay: 0.3\n")
+    crawler, fetcher = _crawler_on(transport, CrawlPolicy(max_depth=0))
+    seeds = [_target("/about"), _target("/team"), _target("/careers"), _target("/press")]
+    try:
+        fetched, _, warnings = await crawler.crawl(seeds)
+    finally:
+        await fetcher.aclose()
+
+    assert len(fetched) == 4
+    assert warnings == []
+    assert transport.max_in_flight == 1
+    assert transport.robots_done_at is not None
+    gaps = [
+        b - a
+        for a, b in zip(
+            [transport.robots_done_at, *transport.starts], transport.starts, strict=False
+        )
+    ]
+    # Spaced from the end of the previous request, so each gap is at least
+    # the delay (small tolerance for timer resolution).
+    assert all(gap >= 0.29 for gap in gaps), gaps
+
+
+async def test_crawl_delay_for_our_agent_overrides_the_wildcard_group() -> None:
+    robots = b"User-agent: InroadSourcingBot\nCrawl-delay: 0.3\n\nUser-agent: *\nCrawl-delay: 0\n"
+    transport = _TimedTransport(robots)
+    crawler, fetcher = _crawler_on(transport, CrawlPolicy(max_depth=0))
+    try:
+        await crawler.crawl([_target("/about"), _target("/team")])
+    finally:
+        await fetcher.aclose()
+
+    assert transport.max_in_flight == 1
+    assert transport.starts[1] - transport.starts[0] >= 0.29
+
+
+async def test_without_crawl_delay_requests_still_run_concurrently() -> None:
+    transport = _TimedTransport(b"User-agent: *\nDisallow: /private\n", page_seconds=0.2)
+    crawler, fetcher = _crawler_on(transport, CrawlPolicy(max_depth=0))
+    seeds = [_target("/about"), _target("/team"), _target("/careers")]
+    try:
+        fetched, _, _ = await crawler.crawl(seeds)
+    finally:
+        await fetcher.aclose()
+
+    assert len(fetched) == 3
+    assert transport.max_in_flight == 3  # per_host_concurrency, unchanged
+
+
+async def test_crawl_delay_above_the_limit_skips_the_site() -> None:
+    transport = _TimedTransport(b"User-agent: *\nCrawl-delay: 30\n")
+    crawler, fetcher = _crawler_on(transport, CrawlPolicy(max_depth=0))
+    try:
+        fetched, stats, warnings = await crawler.crawl([_target("/about")])
+    finally:
+        await fetcher.aclose()
+
+    assert fetched == []
+    assert transport.starts == []
+    assert stats.blocked_by_robots == 1
+    assert any("Crawl-delay" in w.message for w in warnings)
+    # Gap-filling reads the same policy, so it is blocked too.
+    assert not crawler.robots.is_allowed("/about")
+
+
+async def test_crawl_delay_never_sleeps_past_the_deadline() -> None:
+    transport = _TimedTransport(b"User-agent: *\nCrawl-delay: 8\n")
+    policy = CrawlPolicy(max_depth=0, overall_timeout_seconds=0.5)
+    crawler, fetcher = _crawler_on(transport, policy)
+    started = asyncio.get_running_loop().time()
+    try:
+        fetched, stats, _ = await crawler.crawl([_target("/about"), _target("/team")])
+    finally:
+        await fetcher.aclose()
+
+    # The delay also follows the robots.txt request, so even the first page
+    # waits, and the wait is cut at the deadline instead of lasting 8s.
+    assert asyncio.get_running_loop().time() - started < 2.0
+    assert fetched == []
+    assert transport.starts == []
+    assert stats.failed_pages == 2
 
 
 async def test_second_hop_link_has_crawled_page_provenance_and_parent() -> None:

@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 
 import httpx
 
 from app.discovery import classifier, homepage_parser
 from app.discovery.prioritizer import priority_for
-from app.discovery.robots_policy import RobotsPolicy
+from app.discovery.robots_policy import MAX_CRAWL_DELAY_SECONDS, RobotsPolicy
 from app.discovery.scope_policy import classify_scope
 from app.discovery.url_normalizer import normalize, resolve
 from app.domain.budget import CrawlBudget, CrawlBudgetExceededError
@@ -41,7 +42,6 @@ from app.net.fetcher import FetchError, SafeFetcher
 logger = logging.getLogger(__name__)
 
 _HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
-_ROBOTS_CONTENT_TYPES = ("text/plain",)
 
 # A per-worker-slot multiple for queue capacity - bounds memory for a huge
 # target list without making producers wait on every single put.
@@ -80,7 +80,9 @@ class ControlledCrawler:
         self._fetcher = fetcher
         self._budget = budget
         self._host_semaphores: dict[str, asyncio.Semaphore] = {}
+        self._last_request_at: dict[str, float] = {}
         self._robots: RobotsPolicy | None = None
+        self._crawl_delay: float | None = None
 
     @property
     def robots(self) -> RobotsPolicy:
@@ -122,36 +124,42 @@ class ControlledCrawler:
 
         robots_url = resolve(self._root_url, "/robots.txt")
         try:
-            response = await self._fetcher.fetch(
-                robots_url, budget=self._budget, accept_content_types=_ROBOTS_CONTENT_TYPES
-            )
-        except (FetchError, CrawlBudgetExceededError) as exc:
+            # No content-type filter: a 2xx robots.txt served as HTML still
+            # has to be read (it parses to no rules), not treated as a failure.
+            response = await self._fetcher.fetch(robots_url, budget=self._budget)
+        except FetchError as exc:
+            policy = RobotsPolicy.for_fetch_failure(exc.reason)
+        except CrawlBudgetExceededError:
+            policy = RobotsPolicy.disallow_all()
+        else:
+            self._last_request_at[self._host_of(robots_url)] = time.monotonic()
+            policy = RobotsPolicy.from_response(response.status_code, response.body)
+
+        if policy.unreachable:
             warnings.append(
                 CrawlWarning(
-                    code=CrawlFailureReason.FETCH_FAILED,
-                    message=f"robots.txt unavailable ({exc}), treating as allow-all",
+                    code=CrawlFailureReason.ROBOTS_DISALLOWED,
+                    message="robots.txt unreachable, site not crawled (RFC 9309)",
                     url=robots_url,
                 )
             )
-            return RobotsPolicy.allow_all()
+            return policy
 
-        if not response.is_success:
-            # A 404 (no robots.txt) or any other non-2xx is treated the
-            # same way: absence or failure never blocks a crawl.
-            return RobotsPolicy.allow_all()
-
-        try:
-            robots_text = response.body.decode("utf-8", errors="replace")
-            return RobotsPolicy.parse(robots_text)
-        except Exception as exc:  # noqa: BLE001 - defense in depth; protego itself never raises
+        delay = policy.crawl_delay
+        if delay is not None and delay > MAX_CRAWL_DELAY_SECONDS:
             warnings.append(
                 CrawlWarning(
-                    code=CrawlFailureReason.UNSUPPORTED_CONTENT,
-                    message=f"robots.txt could not be parsed ({exc}), treating as allow-all",
+                    code=CrawlFailureReason.ROBOTS_DISALLOWED,
+                    message=(
+                        f"robots.txt asks for a {delay:g}s Crawl-delay, above the "
+                        f"{MAX_CRAWL_DELAY_SECONDS:g}s this crawler waits; site not crawled"
+                    ),
                     url=robots_url,
                 )
             )
-            return RobotsPolicy.allow_all()
+            return RobotsPolicy.disallow_all()
+        self._crawl_delay = delay
+        return policy
 
     async def _fetch_batch(
         self, targets: list[CrawlTarget], *, stats: CrawlStats, warnings: list[CrawlWarning]
@@ -212,18 +220,25 @@ class ControlledCrawler:
 
         host = self._host_of(target.url)
         host_semaphore = self._host_semaphores.setdefault(
-            host, asyncio.Semaphore(self._policy.per_host_concurrency)
+            host,
+            asyncio.Semaphore(1 if self._crawl_delay else self._policy.per_host_concurrency),
         )
 
         try:
             async with host_semaphore:
+                await self._wait_for_crawl_delay(host)
                 self._budget.consume_page()
-                response = await asyncio.wait_for(
-                    self._fetcher.fetch(
-                        target.url, budget=self._budget, accept_content_types=_HTML_CONTENT_TYPES
-                    ),
-                    timeout=self._policy.per_page_timeout_seconds,
-                )
+                try:
+                    response = await asyncio.wait_for(
+                        self._fetcher.fetch(
+                            target.url,
+                            budget=self._budget,
+                            accept_content_types=_HTML_CONTENT_TYPES,
+                        ),
+                        timeout=self._policy.per_page_timeout_seconds,
+                    )
+                finally:
+                    self._last_request_at[host] = time.monotonic()
         except (FetchError, CrawlBudgetExceededError, TimeoutError) as exc:
             stats.failed_pages += 1
             warnings.append(
@@ -324,6 +339,19 @@ class ControlledCrawler:
         selected = ordered[: self._policy.second_hop_max_selected]
         stats.second_hop_selected += len(selected)
         return selected
+
+    async def _wait_for_crawl_delay(self, host: str) -> None:
+        """Called holding the host's semaphore, which is size 1 whenever a
+        delay applies, so requests to a host are serial and spaced."""
+        if self._crawl_delay is None:
+            return
+        last = self._last_request_at.get(host)
+        if last is None:
+            return
+        wait = last + self._crawl_delay - time.monotonic()
+        if wait > 0:
+            # Never sleep past the crawl deadline; consume_page then reports it.
+            await asyncio.sleep(min(wait, max(self._budget.remaining_time(), 0.0)))
 
     @staticmethod
     def _host_of(url: str) -> str:

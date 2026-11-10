@@ -56,14 +56,14 @@ async def _run_discovery(handler, domain: str, *, policy: DiscoveryPolicy | None
 # --- Root resolution ordering -----------------------------------------
 
 
-async def test_robots_and_sitemap_derived_from_post_redirect_root():
-    """If the homepage redirects to a different host, robots.txt and the
-    sitemap fallback must be fetched from the NEW host, never the
-    original pre-redirect one."""
-    requested_hosts: list[str] = []
+async def test_robots_read_on_both_hosts_when_the_homepage_moves():
+    """robots.txt of the requested host is read before its homepage; when the
+    homepage lands on a different host, that host's robots.txt is read too,
+    and the sitemap fallback comes from the NEW host."""
+    requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        requested_hosts.append(request.url.host)
+        requested.append(f"{request.url.host}{request.url.path}")
         if request.url.host == "old.example" and request.url.path == "/":
             return streaming_response(301, headers={"location": "https://new.example/"})
         if request.url.host == "new.example" and request.url.path == "/":
@@ -79,11 +79,13 @@ async def test_robots_and_sitemap_derived_from_post_redirect_root():
     result = await _run_discovery(handler, "old.example")
 
     assert result.root_url == "https://new.example/"
-    robots_hosts = {h for h in requested_hosts}
-    assert "new.example" in robots_hosts
-    # robots.txt must never have been requested against the pre-redirect host.
-    old_host_paths = [r for r in requested_hosts if r == "old.example"]
-    assert old_host_paths == ["old.example"]  # only the initial homepage request
+    assert requested == [
+        "old.example/robots.txt",
+        "old.example/",
+        "new.example/",
+        "new.example/robots.txt",
+        "new.example/sitemap.xml",
+    ]
 
 
 # --- Failure isolation ---------------------------------------------------
@@ -93,27 +95,193 @@ async def test_homepage_failure_is_fatal():
     from app.domain.website_discovery import DiscoveryFatalError
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return streaming_response(404)
         return streaming_response(500)
 
     with pytest.raises(DiscoveryFatalError):
         await _run_discovery(handler, "broken.example")
 
 
-async def test_robots_failure_is_a_warning_not_fatal():
+@pytest.mark.parametrize("status", [500, 503, 429])
+async def test_unreachable_robots_fetches_nothing_else(status):
+    """RFC 9309: a 5xx or 429 robots.txt means the rules are unknown, so the
+    homepage is never requested. Not fatal: the result is the root alone."""
+    requested: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return streaming_response(status)
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "example.com")
+    assert set(requested) == {"/robots.txt"}
+    assert [p.url for p in result.pages] == ["https://example.com/"]
+    assert any(w.code == DiscoveryFailureReason.ROBOTS_UNAVAILABLE for w in result.warnings)
+
+
+async def test_robots_network_failure_fetches_nothing_else():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            raise httpx.ConnectTimeout("down", request=request)
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "example.com")
+    assert [p.url for p in result.pages] == ["https://example.com/"]
+    assert any(w.code == DiscoveryFailureReason.ROBOTS_UNAVAILABLE for w in result.warnings)
+
+
+async def test_robots_disallowing_the_homepage_fetches_nothing_else():
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return streaming_response(
+                200,
+                content=b"User-agent: InroadSourcingBot\nDisallow: /\n",
+                headers={"content-type": "text/plain"},
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "example.com")
+    assert requested == ["/robots.txt"]
+    assert [p.url for p in result.pages] == ["https://example.com/"]
+    assert result.stats.requests_made == 1
+    assert any(w.code == DiscoveryFailureReason.ROBOTS_DISALLOWED for w in result.warnings)
+
+
+@pytest.mark.parametrize(
+    "robots",
+    [
+        lambda: streaming_response(403),
+        lambda: streaming_response(
+            200, content=b"<html>not a robots file</html>", headers={"content-type": "text/html"}
+        ),
+    ],
+    ids=["4xx", "html-200"],
+)
+async def test_robots_4xx_or_html_means_no_restrictions(robots):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return robots()
+        if request.url.path == "/":
+            return streaming_response(
+                200, content=_SMALL_STARTUP_HTML, headers={"content-type": "text/html"}
+            )
+        return streaming_response(404)
+
+    result = await _run_discovery(handler, "example.com")
+    assert len(result.pages) >= 1
+
+
+async def test_disallowed_redirect_hop_on_the_same_host_is_not_followed():
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return streaming_response(
+                200,
+                content=b"User-agent: *\nDisallow: /members\n",
+                headers={"content-type": "text/plain"},
+            )
+        if request.url.path == "/":
+            return streaming_response(302, headers={"location": "https://example.com/members/home"})
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "example.com")
+    assert "/members/home" not in requested
+    assert any(
+        w.code == DiscoveryFailureReason.ROBOTS_DISALLOWED
+        and w.url == "https://example.com/members/home"
+        for w in result.warnings
+    )
+
+
+async def test_landing_host_robots_disallowing_the_landing_page_stops_there():
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(f"{request.url.host}{request.url.path}")
+        if request.url.host == "old.example" and request.url.path == "/robots.txt":
+            return streaming_response(404)
+        if request.url.host == "old.example" and request.url.path == "/":
+            return streaming_response(301, headers={"location": "https://new.example/"})
+        if request.url.host == "new.example" and request.url.path == "/":
+            return streaming_response(
+                200,
+                content=b"<html><title>New</title></html>",
+                headers={"content-type": "text/html"},
+            )
+        if request.url.host == "new.example" and request.url.path == "/robots.txt":
+            return streaming_response(
+                200, content=b"User-agent: *\nDisallow: /\n", headers={"content-type": "text/plain"}
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "old.example")
+    assert "new.example/sitemap.xml" not in requested
+    assert [p.url for p in result.pages] == ["https://new.example/"]  # no homepage links used
+    assert any(w.code == DiscoveryFailureReason.ROBOTS_DISALLOWED for w in result.warnings)
+
+
+async def test_disallowed_sitemaps_are_skipped():
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
         if request.url.path == "/":
             return streaming_response(
                 200, content=_SMALL_STARTUP_HTML, headers={"content-type": "text/html"}
             )
         if request.url.path == "/robots.txt":
-            return streaming_response(500)
-        if request.url.path == "/sitemap.xml":
-            return streaming_response(404)
+            return streaming_response(
+                200,
+                content=(
+                    b"User-agent: *\nDisallow: /private/\n"
+                    b"Sitemap: https://example.com/private/sitemap.xml\n"
+                    b"Sitemap: https://example.com/public.xml\n"
+                ),
+                headers={"content-type": "text/plain"},
+            )
+        if request.url.path == "/public.xml":
+            return streaming_response(
+                200, content=_SAAS_SITEMAP, headers={"content-type": "application/xml"}
+            )
         raise AssertionError(f"unexpected request: {request.url}")
 
     result = await _run_discovery(handler, "example.com")
-    assert any(w.source and w.source.value == "robots" for w in result.warnings)
-    assert len(result.pages) >= 1  # homepage candidates still present
+    assert "/private/sitemap.xml" not in requested
+    assert "/public.xml" in requested
+    assert any(
+        w.code == DiscoveryFailureReason.ROBOTS_DISALLOWED
+        and w.url.endswith("/private/sitemap.xml")
+        for w in result.warnings
+    )
+
+
+async def test_disallowed_fallback_sitemap_is_not_guessed():
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/":
+            return streaming_response(
+                200, content=_SMALL_STARTUP_HTML, headers={"content-type": "text/html"}
+            )
+        if request.url.path == "/robots.txt":
+            return streaming_response(
+                200,
+                content=b"User-agent: *\nDisallow: /sitemap.xml\n",
+                headers={"content-type": "text/plain"},
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    result = await _run_discovery(handler, "example.com")
+    assert requested == ["/robots.txt", "/"]
+    assert len(result.pages) >= 1
 
 
 async def test_sitemap_failure_is_a_warning_not_fatal():
@@ -168,9 +336,9 @@ async def test_budget_exhaustion_returns_partial_result_with_limits_hit():
             )
         raise AssertionError(f"unexpected request: {request.url}")
 
-    # max_total_requests=1 means only the homepage fetch succeeds; robots
-    # and sitemap both hit the exhausted budget.
-    policy = DiscoveryPolicy(max_total_requests=1)
+    # max_total_requests=2 covers robots.txt (read first) and the homepage;
+    # the sitemap hits the exhausted budget.
+    policy = DiscoveryPolicy(max_total_requests=2)
     result = await _run_discovery(handler, "saasco.com", policy=policy)
 
     assert len(result.pages) >= 1  # homepage + homepage links still present
@@ -359,6 +527,8 @@ async def test_oversized_homepage_response_is_fatal_not_silently_truncated():
     from app.domain.website_discovery import DiscoveryFatalError
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return streaming_response(404)
         return streaming_response(
             200, content=b"x" * 10_000_000, headers={"content-type": "text/html"}
         )

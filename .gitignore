@@ -10,3 +10,7 @@ venv/
 .DS_Store
 node_modules
 .mutation-backup/
+
+# Raw output of the live validation scripts: real company data, kept out of git.
+docs/ats-validation/evidence/
+docs/signals/validation/evidence/

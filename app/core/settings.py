@@ -98,8 +98,9 @@ class Settings(BaseSettings):
     signal_provider_first_party_enabled: bool = False
     signal_provider_gdelt_enabled: bool = False
     # The reduced discovery a signal run would do for a company with no
-    # registry and no recent research discovery. Off: it does not honour
-    # robots Disallow (docs/signals/DESIGN.md 15.3 gate 7).
+    # registry and no recent research discovery. Off until DESIGN.md 15.3's
+    # gates are recorded; its robots Disallow handling (gate 7) is website
+    # discovery's.
     signal_discovery_fallback_enabled: bool = False
     # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
     # Off: the cron then does nothing, and re-checks this on every run.

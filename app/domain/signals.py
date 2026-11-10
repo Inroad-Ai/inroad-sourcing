@@ -334,6 +334,8 @@ _FETCH_FAILURE_CODES: dict[DiscoveryFailureReason, SignalFailureCode] = {
     DiscoveryFailureReason.UNSUPPORTED_CONTENT: SignalFailureCode.UNSUPPORTED_CONTENT,
     DiscoveryFailureReason.MALFORMED_HTML: SignalFailureCode.MALFORMED_CONTENT,
     DiscoveryFailureReason.MALFORMED_ROBOTS: SignalFailureCode.MALFORMED_CONTENT,
+    DiscoveryFailureReason.ROBOTS_DISALLOWED: SignalFailureCode.ROBOTS_DISALLOWED,
+    DiscoveryFailureReason.ROBOTS_UNAVAILABLE: SignalFailureCode.ROBOTS_UNAVAILABLE,
     DiscoveryFailureReason.MALFORMED_SITEMAP: SignalFailureCode.MALFORMED_CONTENT,
     DiscoveryFailureReason.SITEMAP_LIMIT_REACHED: SignalFailureCode.ITEM_LIMIT_REACHED,
     DiscoveryFailureReason.DISCOVERY_BUDGET_EXHAUSTED: SignalFailureCode.BUDGET_EXHAUSTED,
