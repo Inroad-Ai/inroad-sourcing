@@ -1,5 +1,9 @@
 # ATS provider validation report - Greenhouse, Lever, Ashby
 
+> The raw evidence files this report cites (`evidence/`) are not kept in the public
+> repository: they held real companies' crawl output. The counts and conclusions below
+> are the record; rerun the scripts named here to regenerate the files locally.
+
 | | |
 |---|---|
 | Date | 2026-10-20, live requests 13:53-14:05 UTC |

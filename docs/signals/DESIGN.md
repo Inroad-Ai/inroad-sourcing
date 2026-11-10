@@ -1409,7 +1409,8 @@ location list (a comma) or a sentence about hiring is `no_company`, not a
 name.
 
 Measured on the September 2026 thread through the official API
-(`docs/signals/validation/evidence/hn-parser-2026-09.json`, counts only):
+(`docs/signals/validation/evidence/hn-parser-2026-09.json`, counts only; the
+evidence files cited in this document are generated locally and not committed):
 248 live posts, 227 `parsed` (91.5%), 8 `no_company`, 13 `no_header`;
 86.7% of posts carry a link and 16.5% a recognized ATS board. Reviewing all
 227 names by hand found one wrong ("NYC", a location in the company slot).
