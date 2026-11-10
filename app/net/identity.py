@@ -7,4 +7,6 @@ and another for robots policy evaluation."""
 from __future__ import annotations
 
 CRAWLER_PRODUCT_TOKEN = "InroadSourcingBot"
-CRAWLER_USER_AGENT = f"{CRAWLER_PRODUCT_TOKEN}/1.0 (+https://inroad.ai/bot)"
+# The page a site owner lands on from their logs: what the bot is and how it behaves.
+CRAWLER_INFO_URL = "https://github.com/Inroad-Ai/inroad-sourcing#crawling-and-data-policy"
+CRAWLER_USER_AGENT = f"{CRAWLER_PRODUCT_TOKEN}/1.0 (+{CRAWLER_INFO_URL})"
