@@ -132,24 +132,31 @@ keypair with `uv run python scripts/generate_service_keypair.py` in
 ## Crawling and data policy
 
 - **Identity.** `SafeFetcher` sends
-  `User-Agent: InroadSourcingBot/1.0 (+https://inroad.ai/bot)`; robots
-  rules are matched against `InroadSourcingBot` (`app/net/identity.py`).
-- **robots.txt in the research crawl.** Fetched once per crawl and parsed
-  with protego: user-agent group selection, Allow/Disallow longest match,
-  `*` and `$` patterns. A disallowed path is skipped. A missing,
-  unreachable, non-2xx (including 5xx) or unparseable `robots.txt` is
-  treated as allow-all. `Crawl-delay` is **not** honoured; politeness is a
-  per-host concurrency of 3 plus the per-run limits (30 pages, 60 requests,
-  depth 2 by default, `app/domain/website_crawl.py`).
-- **robots.txt in website discovery.** Discovery reads `robots.txt` only for
-  `Sitemap:` lines. The homepage and sitemaps are fetched without checking
-  `Disallow`.
+  `User-Agent: InroadSourcingBot/1.0 (+https://github.com/Inroad-Ai/inroad-sourcing#crawling-and-data-policy)`,
+  which links to this section; robots rules are matched against
+  `InroadSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
+  disallow `InroadSourcingBot` (or `*`) in your `robots.txt`.
+- **robots.txt status codes (RFC 9309).** A 2xx `robots.txt` is parsed with
+  protego (user-agent groups, Allow/Disallow longest match, `*` and `$`). A
+  4xx other than 429 means no restrictions. A 5xx, a 429 or a network
+  failure means the rules are unknown, so the site is not fetched
+  (`app/discovery/robots_policy.py`).
+- **Website discovery** reads the domain's `robots.txt` before its homepage,
+  checks same-host redirect hops against it, and reads the landing host's
+  `robots.txt` too when the homepage redirects to another host. A homepage
+  it disallows is not fetched and the run fails. Sitemaps on that host are
+  skipped when disallowed.
+- **Research crawl.** Every page is checked against `robots.txt` before it
+  is fetched. `Crawl-delay` is honoured: requests to the host become serial,
+  spaced by the delay. A site asking for more than 10 seconds is not crawled.
+  Otherwise politeness is a per-host concurrency of 3 plus the per-run limits
+  (30 pages, 60 requests, depth 2, 60 seconds; `app/domain/website_crawl.py`).
 - **Stricter paths.** People collection reads `robots.txt` first and treats
   no answer as a full disallow. Olostep gap-filling and HN matching check
   `robots.txt` before fetching a page. Signal pages honour `noindex`,
   `noarchive`, `nosnippet` and `nofollow` from meta robots and
-  `X-Robots-Tag`. The signal discovery fallback does not honour `Disallow`,
-  which is why it stays off.
+  `X-Robots-Tag`. The signal discovery fallback goes through website
+  discovery, so it follows the rules above; it stays off by default.
 - **Network safety.** Website and ATS traffic goes through `SafeFetcher`
   (`app/net/fetcher.py`): every resolved IP is checked against private,
   loopback, link-local and metadata ranges before connecting, redirects
@@ -314,10 +321,10 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Known gaps
 
-- Crawl politeness: `Crawl-delay` is ignored, a 5xx `robots.txt` is
-  allow-all, and discovery does not check `Disallow` (see above).
-- The bot page the user agent points to (`https://inroad.ai/bot`) is
-  recorded in `docs/signals/` as not existing yet.
+- `Crawl-delay` is honoured by the research crawl only. People, signal and
+  discovery requests are a handful per site and are not paced by it.
+- The user agent points to this README; there is no dedicated bot page on an
+  Inroad domain yet.
 - Every ATS completeness capability in `app/ats/capabilities.py` is
   `False`, so jobs are added and refreshed but never closed.
 - No jobs read endpoint; openings are only exposed through the dossier.
