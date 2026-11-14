@@ -1335,7 +1335,7 @@ no observations, so it records the attempt only.
   signals are excluded unless `include_invalidated=true`; their history is
   kept either way.
 
-## 19. Hacker News hiring posts (in progress)
+## 19. Hacker News hiring posts
 
 Status: **slices 1-9 built - the parser (`app/signals/hn.py`, offline
 `scripts/measure_hn_parser.py`), the reader (`app/services/hn_client.py`,
@@ -1734,3 +1734,95 @@ in what the feed read.
 | 7 | Retiring signals: deleted posts, edits whose final decision no longer makes the claim | built |
 | 8 | Live validation end to end on a disposable database, reviewed by hand | done |
 | 9 | Read side: dated by the thread's month (45-day window), HN coverage in `/v1/company-signals` | built |
+| 10 | Job stories (`/v0/jobstories`), below | built, validated live 2026-11-14 |
+
+### Funding index (2026-11-14)
+
+`funding_rounds` merges funding signals, from any provider, into one row
+per round (`app/domain/funding.py`, `app/db/funding_rounds.py`,
+`app/services/funding_index.py`). Same company, dates within 45 days, and
+amounts within 20% when both are stated make one round. The stage and
+US-dollar amount come only from the report's words. The round's date is
+the best-dated report's, the earliest among equals. Built by
+`refresh_funding_index` (minutes 11 and 41, fixed job id, off unless
+`FUNDING_INDEX_ENABLED`), from a stored position, so it is safe to repeat.
+`funding_round_sources.signal_id` is a plain id: no table outside the
+signal tables references them. A round reads only while an active signal
+reports it. `GET /v1/funding-rounds` (signals read scope) returns rounds
+newest first, each with its sources and the company's open roles from the
+job index (up to 20, in discovery's posting shape).
+
+### Investor portfolios (2026-11-14)
+
+inroad-docs `proposals/investor-portfolios-2026-11-14.md`. Investors'
+own portfolio pages, read weekly, give investor-backed companies with their
+websites:
+- **Registry and readers.** `app/domain/investors.py` is a reviewed list:
+  each investor's page and reader, robots.txt checked when added.
+  `app/discovery/portfolio_page.py` has the two readers:
+  - `links`: the deepest container holding at least 60% of the page's
+    outbound links (the grid, not the footer);
+  - `script`: objects with a name and a website in the page's own script
+    bundle.
+
+  Platform and social hosts are never companies. A "sold or closed" word
+  ("EXITED", "acq. by") drops a card, unless it is on 80% or more of the
+  cards (template text: venturesouq.com).
+- **Reads** (`app/services/portfolio_intake.py`, `portfolio_entries`,
+  `investor_reads`):
+  - robots.txt first;
+  - the first read is the baseline, with investment dates unknown;
+  - a later entry is new, and starts a funding round dated "observed";
+  - an entry is gone after two complete reads a week apart lack it;
+  - a read under half the last count is "suspect" and changes nothing.
+- **Company sites.** Before reading a company's home and careers pages,
+  its own homepage redirect is followed once (`site_domain`: alan.eu is
+  alan.com). The job boards found are scanned into the job index under
+  that domain.
+- **Reads out.** `GET /v1/company-backers?domain=` (signals read scope),
+  and `backed_by` on funding rounds. A label only: it never changes a
+  match.
+- **Schedule.** `intake_portfolios`, daily at 04:23, fixed job id, off
+  unless `PORTFOLIO_INTAKE_ENABLED`. `scripts/run_portfolio_intake_once.py`
+  runs it by hand.
+
+### Job stories (2026-11-14)
+
+HN's own job posts, placed by YC companies and titled "Acme (YC W25) Is
+Hiring a Founding Engineer": a founder's present-tense statement, with a
+link. Part of the inroad-docs proposal `hiring-intent-2026-11-07.md`
+(phase 1).
+
+- **Reading.** `/v0/jobstories.json` lists about the last two months (31
+  stories on 2026-11-14, one every two days or so). Every run reads the list
+  and every story on it (`HnClient.job_story_ids`, `job_posts`): about 32
+  requests, so an edit or a deletion is seen within a run. Same host pin,
+  budget and stopping rules as the thread.
+- **Parsing** (`hn.parse_job_post`). Only a live `job` item with a title.
+  The company is what the title names before "is hiring"
+  (`_company_name`, so "(YC W25)" is stripped and role-like names refused);
+  a title without "is hiring" is `no_header` and never matched. Links: the
+  story's own `url` first, then links in its text.
+- **Recording.** The same recorder, matcher and tables as thread posts;
+  provider `hn_hiring`, source kind `community_post`. The claim is dated by
+  the day it was posted (`relative_to_publication`, day precision: "is
+  hiring" is said of then), so it takes the `hiring_announcement` window.
+  Its rule version is `hn-job-v1` (`hn_claims.JOB_STORY`), never the
+  thread's, so neither retires the other's claims. A story the API reports
+  deleted retires its signals; one that only drops off the list is old, not
+  gone.
+- **Schedule.** `intake_hn_jobs`, every 3 hours at minute 47, fixed job id
+  `hn-job-intake`, off unless `HN_JOB_INTAKE_ENABLED` (default `false`).
+  `scripts/run_hn_job_intake_once.py` runs it by hand.
+- **Live run, 2026-11-14** (dev database): 31 stories, 32 requests; 10
+  resolved, 19 rejected, 2 ambiguous. All 10 checked by hand against the
+  story and the site: none wrong. Of the rejections, 13 link only to YC's
+  own company pages and 4 only to an ATS board, neither of which can name
+  the company's site; 2 are named differently on their site than their
+  domain suggests ("Autonomous" on atg.science, "Zettascale" on zscc.ai)
+  and the leading-words rule refuses them, as designed.
+- **Not done.** Launch HN posts: measured at one in the week of front-page
+  stories the API lists, found only by reading about 600 items a day, for
+  the weakest kind of evidence; left out. YC company pages (13 of 31
+  stories link only there) name the company's website and would resolve
+  most of the rejections; reading them is a new host and a scope decision.

@@ -184,11 +184,14 @@ _MAX_FIELD = 120
 
 
 def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
-    """One ATS-restricted query per role: board postings name the employer
-    in their URL, so they resolve without guessing. Deterministic, so equal
-    requests share the search cache.
+    """ATS-restricted queries, one per (role, work mode), up to `limit`:
+    board postings name the employer in their URL, so they resolve without
+    guessing. Deterministic, so equal requests share the search cache.
 
-    Each query takes the next of the person's work modes in turn, worded as
+    The first round gives each role the next work mode in turn; then each
+    role's other modes follow. One query per role left a remote-and-relocation
+    profile with a single search of 10 hits, mostly elsewhere (2026-11-14:
+    3 of 4 test profiles matched nothing). Modes are worded as
     the 2026-10-31 live test found best (scripts/probe_query_wording.py):
     remote asks for postings open anywhere or in the country, onsite asks for
     the city or country with no skill (skills there returned nothing),
@@ -197,18 +200,24 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     city = request.locations[0] if request.locations else None
     country = request.locations[1] if len(request.locations) > 1 else None
     modes = _modes(request)
-    queries = []
-    for index, role in enumerate(request.roles[:limit]):
-        mode = modes[index % len(modes)]
+    roles = list(request.roles)
+    first = [(index, modes[index % len(modes)]) for index in range(len(roles))]
+    rest = [
+        (index, mode) for index in range(len(roles)) for mode in modes if (index, mode) not in first
+    ]
+    queries: list[str] = []
+    for count, (index, mode) in enumerate([*first, *rest][:limit]):
         place, skill_count = _place(mode, city, country, request.relocation_places)
         chosen = (
             request.role_skills[index]
             if index < len(request.role_skills) and request.role_skills[index]
-            else _rotate(request.keywords, start=index, count=skill_count)
+            else _rotate(request.keywords, start=count, count=skill_count)
         )
         skills = " ".join(chosen[:skill_count])
-        parts = [f'"{role}"', skills, place, _ATS_QUERY]
-        queries.append(" ".join(part for part in parts if part).strip())
+        parts = [f'"{roles[index]}"', skills, place, _ATS_QUERY]
+        query = " ".join(part for part in parts if part).strip()
+        if query not in queries:
+            queries.append(query)
     return queries
 
 

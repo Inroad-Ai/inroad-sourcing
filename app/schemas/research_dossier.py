@@ -89,6 +89,10 @@ class DossierJobOpening(BaseModel):
     contacts: list[DossierPostingContact] = Field(default_factory=list)
     # Technologies the posting names (app/discovery/posting_skills.py).
     skills: list[str] = Field(default_factory=list)
+    # What the posting's own text says about a visa or relocation help
+    # (app/discovery/visa_statement.py): offered, not_offered or not_stated.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class DossierHiring(BaseModel):

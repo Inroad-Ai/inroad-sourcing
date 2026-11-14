@@ -110,7 +110,8 @@ def country_name(code: str) -> str | None:
 def country_code(value: object) -> str | None:
     """An ISO code, a country name, a location ending in one ("Lahore,
     Pakistan", "Remote - United Kingdom"), or a hub city whose name alone
-    names one country ("Amsterdam"). None otherwise: other cities are not
+    names one country ("Amsterdam"), or failing those the last country a
+    longer text names ("USA Remote"). None otherwise: other cities are not
     guessed."""
     if not isinstance(value, str):
         return None
@@ -124,4 +125,29 @@ def country_code(value: object) -> str | None:
         code = _BY_NAME.get(part.strip().lower())
         if code:
             return code
-    return None
+    return _last_named(text)
+
+
+# Inside a longer location ("USA Remote", "San Mateo, CA United States",
+# "Remote - US"). "America" alone is left out: "Latin America" is not the US.
+_NOT_IN_TEXT = frozenset({"america"})
+_IN_TEXT = re.compile(
+    r"(?<![\w.])("
+    + "|".join(
+        re.escape(name)
+        for name in sorted(_BY_NAME, key=len, reverse=True)
+        if name not in _NOT_IN_TEXT
+    )
+    + r")(?![\w])",
+    re.I,
+)
+# Upper case only, and only codes no word or US state shares: "CA" is California.
+_CODES = {"US": "US", "USA": "US", "UK": "GB", "UAE": "AE", "KSA": "SA"}
+_CODES_IN_TEXT = re.compile(r"(?<![\w.])(" + "|".join(_CODES) + r")(?![\w])")
+
+
+def _last_named(text: str) -> str | None:
+    """The country named last in `text` (a location ends with its country)."""
+    found = [(m.start(), _BY_NAME[m.group(1).lower()]) for m in _IN_TEXT.finditer(text)]
+    found += [(m.start(), _CODES[m.group(1)]) for m in _CODES_IN_TEXT.finditer(text)]
+    return max(found)[1] if found else None
