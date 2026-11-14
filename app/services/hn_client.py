@@ -1,4 +1,5 @@
-"""Reads the Hacker News hiring thread from the official API
+"""Reads Hacker News hiring posts - the monthly thread and job stories - from
+the official API
 (DESIGN.md section 19). Every request goes through SafeFetcher, pinned to
 the API host, charged to the caller's budget and bounded by its deadline.
 Nothing here decides which posts to read or stores anything: the intake
@@ -22,12 +23,16 @@ from app.net.fetcher import FetchError, SafeFetcher
 from app.signals.hn import (
     HIRING_THREAD_AUTHOR,
     HN_API_HOST,
+    HnItem,
     HnParseError,
     HnPost,
     HnThread,
     hiring_thread_month,
     item_url,
+    job_stories_url,
     parse_item,
+    parse_item_ids,
+    parse_job_post,
     parse_post,
     parse_submissions,
     user_url,
@@ -97,6 +102,32 @@ class HnClient:
         on the final pass). Stops starting requests at the first failure
         that would repeat - budget, deadline, rate limit, network - and
         reports the rest as unfetched rather than failing the whole batch."""
+        batch = await self._read(
+            item_ids, budget, lambda item: parse_post(item, thread_id=thread.item.id)
+        )
+        _log_batch(batch, budget, thread_id=thread.item.id)
+        return batch
+
+    async def job_story_ids(self, budget: FeedBudget) -> tuple[int, ...]:
+        """The job stories HN lists now, newest first (it keeps about the last
+        two months: 31 on 2026-11-14)."""
+        async with self._fetcher() as fetcher:
+            body = await self._get(fetcher, job_stories_url(), budget)
+        return _parsed(lambda: parse_item_ids(body))
+
+    async def job_posts(self, item_ids: Sequence[int], budget: FeedBudget) -> PostBatch:
+        """Reads job stories as posts, with the same stopping rules as
+        `posts`."""
+        batch = await self._read(item_ids, budget, parse_job_post)
+        _log_batch(batch, budget, thread_id=None)
+        return batch
+
+    async def _read(
+        self,
+        item_ids: Sequence[int],
+        budget: FeedBudget,
+        as_post: Callable[[HnItem], HnPost | None],
+    ) -> PostBatch:
         wanted = list(dict.fromkeys(item_ids))[: self._policy.max_posts_per_run]
         bodies: dict[int, bytes] = {}
         stopped_by: SignalFailureCode | None = None
@@ -116,33 +147,17 @@ class HnClient:
 
             await asyncio.gather(*(read(item_id) for item_id in wanted))
 
-        posts, removed, skipped = _classify(thread, bodies)
+        posts, removed, skipped = _classify(bodies, as_post)
         unfetched = tuple(dict.fromkeys(i for i in item_ids if i not in bodies))
         if stopped_by is None and unfetched:
             stopped_by = SignalFailureCode.ITEM_LIMIT_REACHED
-        batch = PostBatch(
+        return PostBatch(
             posts=posts,
             removed=removed,
             skipped=skipped,
             unfetched=unfetched,
             stopped_by=stopped_by,
         )
-        logger.info(
-            "signals.hn.posts_read",
-            extra={
-                "extra_fields": {
-                    "thread_id": thread.item.id,
-                    "requested": len(wanted),
-                    "posts": len(batch.posts),
-                    "removed": len(batch.removed),
-                    "skipped": len(batch.skipped),
-                    "unfetched": len(batch.unfetched),
-                    "stopped_by": stopped_by.value if stopped_by else None,
-                    "requests_made": budget.requests_made,
-                }
-            },
-        )
-        return batch
 
     async def _thread(
         self, fetcher: SafeFetcher, item_id: int, budget: FeedBudget
@@ -189,7 +204,7 @@ def _parsed(parse: Callable[[], T]) -> T:
 
 
 def _classify(
-    thread: HnThread, bodies: dict[int, bytes]
+    bodies: dict[int, bytes], as_post: Callable[[HnItem], HnPost | None]
 ) -> tuple[tuple[HnPost, ...], tuple[int, ...], tuple[int, ...]]:
     """(posts, removed ids, skipped ids)."""
     posts: list[HnPost] = []
@@ -204,10 +219,27 @@ def _classify(
         if item is None or not item.is_live:
             removed.append(item_id)
             continue
-        post = parse_post(item, thread_id=thread.item.id)
+        post = as_post(item)
         # An answer for a different id than asked is not trusted as either.
         if post is None or post.item_id != item_id:
             skipped.append(item_id)
         else:
             posts.append(post)
     return tuple(posts), tuple(removed), tuple(skipped)
+
+
+def _log_batch(batch: PostBatch, budget: FeedBudget, *, thread_id: int | None) -> None:
+    logger.info(
+        "signals.hn.posts_read",
+        extra={
+            "extra_fields": {
+                "thread_id": thread_id,
+                "posts": len(batch.posts),
+                "removed": len(batch.removed),
+                "skipped": len(batch.skipped),
+                "unfetched": len(batch.unfetched),
+                "stopped_by": batch.stopped_by.value if batch.stopped_by else None,
+                "requests_made": budget.requests_made,
+            }
+        },
+    )

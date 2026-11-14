@@ -44,8 +44,56 @@ async def index_candidates(
         prefer_country="GB" if uk_move and not (request.remote or request.onsite) else home,
         limit=MAX_INDEX_CANDIDATES,
         uk_sponsors_first=uk_move,
+        places=place_filter(request, home),
     )
     return [_candidate(row) for row in rows]
+
+
+def _codes(codes: str) -> frozenset[str]:
+    return frozenset(codes.split(" "))
+
+
+# Relocation regions inroad-api names (its match_discovery._REGION_SEARCH_NAMES),
+# with the same countries as its match_fit.
+_REGIONS = {
+    "europe": _codes(
+        "AL AD AT BY BE BA BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT MD MC ME "
+        "NL MK NO PL PT RO SM RS SK SI ES SE CH UA GB VA XK"
+    ),
+    "middle east": _codes("AE SA QA KW BH OM JO LB IL IQ IR SY YE PS EG TR"),
+}
+
+
+def place_filter(request: DiscoveryRequest, home: str | None) -> job_reads.PlaceFilter | None:
+    """Where an index posting must be for this person: home (onsite), a
+    relocation destination, or remote and open to them. None when anywhere
+    goes - a relocation with no destination named - or nothing is known.
+    The fit check in inroad-api still has the last word; this only keeps
+    postings in Kraków from taking a Dubai profile's slots (2026-11-14)."""
+    if request.relocation and not request.relocation_places:
+        return None
+    countries: set[str] = set()
+    names: list[str] = []
+    if request.onsite or not (request.remote or request.relocation):
+        if home:
+            countries.add(home)
+        names += list(request.locations)
+    if request.relocation:
+        for place in request.relocation_places:
+            region = _REGIONS.get(place.strip().lower())
+            code = country_code(place)
+            if region is not None:
+                countries |= region
+            elif code is not None:
+                countries.add(code)
+            else:
+                return None  # a place this cannot read: not narrowed
+            names.append(place)
+    if not (countries or names or request.remote):
+        return None
+    return job_reads.PlaceFilter(
+        countries=frozenset(countries), names=tuple(names), remote=request.remote, home=home
+    )
 
 
 def _relocating_to_uk(request: DiscoveryRequest) -> bool:

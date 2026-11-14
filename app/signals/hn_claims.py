@@ -1,9 +1,15 @@
 """What a Hacker News hiring post becomes in the signal model (DESIGN.md
 section 19): a source item, the company it mentions, and - only once that
-mention is resolved to a domain - a hiring claim about that domain. Pure."""
+mention is resolved to a domain - a hiring claim about that domain. Pure.
+
+Two kinds of post, each with its own rule version so neither ever retires
+the other's claims: a "Who is hiring?" thread post, dated by the month its
+thread names, and a job story, whose title ("Acme Is Hiring ...") is a
+present-tense statement dated by when it was posted."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from app.domain.signal_identity import Mention, MentionLink, Resolution, ResolutionStatus
@@ -27,13 +33,22 @@ from app.domain.signals import (
 )
 from app.signals.hn import HN_SITE_HOST, HnPost, HnThread
 
-# Stored with the evidence: the post's header is what makes it a claim.
-HIRING_POST_RULE = "hn.hiring_thread.post_header"
-# The rules that turn a post into a claim, stored on every HN signal. Only a
-# revision read under the same version can retire a claim (DESIGN.md
-# section 9), so a change here never silently invalidates older signals.
+
+@dataclass(frozen=True)
+class ClaimRule:
+    """`version` is stored on every signal the rule makes; only a revision
+    read under the same version can retire one (DESIGN.md section 9).
+    `rule` is stored with the evidence: what makes the text a claim."""
+
+    version: str
+    rule: str
+
+
 # v2: the claim is dated by its thread's month (`thread_month`).
 HIRING_CLAIM_VERSION = "hn-header-v2"
+HIRING_POST_RULE = "hn.hiring_thread.post_header"
+THREAD_POST = ClaimRule(HIRING_CLAIM_VERSION, HIRING_POST_RULE)
+JOB_STORY = ClaimRule("hn-job-v1", "hn.job_story.title")
 
 
 def post_url(item_id: int) -> str:
@@ -82,19 +97,46 @@ def mention_of(post: HnPost) -> Mention | None:
     )
 
 
+def thread_event_date(post: HnPost, thread: HnThread) -> EventDate:
+    """A thread post's date: the month its own thread is for. Raises
+    ValueError for a post of another thread."""
+    if post.thread_id != thread.item.id or thread.item.title is None:
+        raise ValueError("a hiring claim is dated by the post's own thread")
+    return EventDate(
+        start=thread.month,
+        precision=DatePrecision.MONTH,
+        basis=EventDateBasis.THREAD_MONTH,
+        evidence=thread.item.title,
+    )
+
+
+def job_event_date(post: HnPost) -> EventDate | None:
+    """A job story's date: the day it was posted, since "is hiring" is said
+    of then. None when the API gave no time."""
+    if post.posted_at is None:
+        return None
+    return EventDate(
+        start=post.posted_at.date(),
+        precision=DatePrecision.DAY,
+        basis=EventDateBasis.RELATIVE_TO_PUBLICATION,
+        evidence=post.header,
+    )
+
+
 def hiring_claim(
-    post: HnPost, thread: HnThread, source: SourceItem, resolution: Resolution
+    post: HnPost,
+    event_date: EventDate,
+    rule: ClaimRule,
+    source: SourceItem,
+    resolution: Resolution,
 ) -> SignalCandidate:
     """The post's claim that the company it names is hiring, about the domain
-    `resolution` resolved that name to, dated by the month its thread is
-    for. Raises ValueError for any decision other than a resolution: a name
-    alone never becomes a domain."""
+    `resolution` resolved that name to. Raises ValueError for any decision
+    other than a resolution: a name alone never becomes a domain."""
     if resolution.status is not ResolutionStatus.RESOLVED or resolution.domain is None:
         raise ValueError("a hiring claim needs a resolved domain")
     if post.company_name is None:
         raise ValueError("a hiring claim needs the company the post names")
-    if post.thread_id != thread.item.id or thread.item.title is None:
-        raise ValueError("a hiring claim is dated by the post's own thread")
     return SignalCandidate(
         domain=resolution.domain,
         signal_type=SignalType.HIRING_ANNOUNCEMENT,
@@ -107,18 +149,13 @@ def hiring_claim(
         ),
         source=source,
         title=post.header,
-        classifier_version=HIRING_CLAIM_VERSION,
-        event_date=EventDate(
-            start=thread.month,
-            precision=DatePrecision.MONTH,
-            basis=EventDateBasis.THREAD_MONTH,
-            evidence=thread.item.title,
-        ),
+        classifier_version=rule.version,
+        event_date=event_date,
         evidence=(
             EvidenceExcerpt(
                 text=post.header,
                 kind=EvidenceKind.BODY_TEXT,
-                matched_rule=HIRING_POST_RULE,
+                matched_rule=rule.rule,
                 revision_hash=source.revision_hash,
             ),
         ),

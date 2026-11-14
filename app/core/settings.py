@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
     # Off: the cron then does nothing, and re-checks this on every run.
     hn_intake_enabled: bool = False
+    # Hacker News job stories (DESIGN.md section 19, "Job stories"). Same rules.
+    hn_job_intake_enabled: bool = False
+    # Funding index: funding signals merged into rounds (app/services/funding_index.py).
+    funding_index_enabled: bool = False
+    # Investor portfolio pages read weekly (app/services/portfolio_intake.py).
+    portfolio_intake_enabled: bool = False
     # Job index refresh: re-scans boards whose owner discovery proved, so
     # matches can answer from job_postings. Off: the cron then does nothing,
     # and re-checks this on every run.

@@ -60,7 +60,10 @@ from app.jobs import collect_company_people as people_job  # noqa: E402
 from app.jobs import collect_company_signals as signals_job  # noqa: E402
 from app.jobs import discover_companies as discovery_job  # noqa: E402
 from app.jobs import hn_intake as hn_intake_job  # noqa: E402
+from app.jobs import hn_job_intake as hn_job_intake_job  # noqa: E402
 from app.jobs import job_description_retention as job_description_retention_job  # noqa: E402
+from app.jobs import portfolio_intake as portfolio_intake_job  # noqa: E402
+from app.jobs import refresh_funding_index as funding_index_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
@@ -96,6 +99,9 @@ ALLOWED_FLAGS = frozenset(
         # Validated end to end (docs/signals/DESIGN.md section 19): reads the
         # public HN API and company homepages, robots.txt first.
         "hn_intake_enabled",
+        "hn_job_intake_enabled",
+        "funding_index_enabled",
+        "portfolio_intake_enabled",
         # Re-scans boards discovery proved (public ATS APIs only).
         "job_index_refresh_enabled",
         # Clears descriptions of postings unseen for the retention window.
@@ -277,6 +283,9 @@ def build_worker(
                 run_at_startup=False,
             ),
             hn_intake_job.cron_job(),
+            hn_job_intake_job.cron_job(),
+            funding_index_job.cron_job(),
+            portfolio_intake_job.cron_job(),
             refresh_job_index_job.cron_job(),
             job_description_retention_job.cron_job(),
             uk_register_job.cron_job(),
@@ -422,6 +431,7 @@ async def main(argv: list[str] | None = None) -> int:
             ("signals", settings.signal_collection_enabled),
             ("people", settings.people_collection_enabled),
             ("hn", settings.hn_intake_enabled),
+            ("hn-jobs", settings.hn_job_intake_enabled),
         )
         if on
     ]

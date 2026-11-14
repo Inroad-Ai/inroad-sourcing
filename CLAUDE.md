@@ -387,8 +387,18 @@ needs section 15's gates (retention, the bot page, the runtime role).
 DATABASE_URL - point it at a disposable database. The cron's fixed `job_id` is what keeps it to one run
 at a time: never remove it.
 
+- Job stories (`/v0/jobstories`, "Acme (YC W25) Is Hiring ...") are read by
+  their own cron (`app/jobs/hn_job_intake.py`, `app/services/hn_job_intake.py`,
+  off unless `HN_JOB_INTAKE_ENABLED`) through the same recorder and matcher;
+  their claims carry `hn_claims.JOB_STORY` (`hn-job-v1`) and are dated by the
+  day posted. DESIGN.md section 19, "Job stories".
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.
+- Investor portfolios (DESIGN.md section 19, "Investor portfolios"): only
+  investors in `app/domain/investors.py`, each added after its robots.txt
+  is checked; their own pages only, never an aggregator. Facts kept:
+  company name, website and first and last seen. Off unless
+  `PORTFOLIO_INTAKE_ENABLED`.
 - Only `whoishiring`'s "Who is hiring?" threads and their live top-level
   comments. "Who wants to be hired?" is never read, and a poster's
   username is never kept.

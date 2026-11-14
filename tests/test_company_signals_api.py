@@ -42,10 +42,11 @@ from app.domain.signals import (
     SignalType,
 )
 from app.main import app
-from app.services import signal_api
+from app.services import funding_index, signal_api
 from app.services.gdelt_signals import GdeltRequest, GdeltSignalProvider
 from app.services.hn_ingest import HnPostRecorder
 from app.signals.hn import parse_item, parse_post
+from app.signals.hn_claims import thread_event_date
 from tests.a03_helpers import Issuer, MemoryRedis, trusted
 from tests.hn_helpers import StubMatcher, decision, hn_thread, savepoint_sessions
 from tests.signal_db_helpers import (
@@ -501,7 +502,9 @@ async def _seed_hn(db_session, domain: str, month: date) -> None:
         matcher=StubMatcher(decision(ResolutionStatus.RESOLVED, domain)),
         sessions=savepoint_sessions(db_session),
     )
-    await recorder.record(post, thread, FeedBudget(max_requests=1, deadline_seconds=5.0))
+    await recorder.record(
+        post, thread_event_date(post, thread), FeedBudget(max_requests=1, deadline_seconds=5.0)
+    )
 
 
 async def test_the_current_only_query_matches_the_currency_assessment(client, db_session):
@@ -896,3 +899,41 @@ async def test_the_feed_rereads_from_a_time(client, db_session):
 async def test_bad_feed_parameters_are_rejected(client, params):
     response = await client.get("/v1/company-signals/feed", params=params)
     assert response.status_code == 422
+
+
+async def test_funding_rounds_are_read_with_the_signals_read_scope(client, db_session):
+    domain = fresh_domain()
+    await _seed_first_party(
+        db_session, domain, "news/series-b", at=ago(3), title=f"{domain} raises $40M Series B"
+    )
+    await funding_index.refresh(savepoint_sessions(db_session))
+
+    ok = await client.get("/v1/funding-rounds", headers=bearer(OTHER, "signals:read"))
+    assert ok.status_code == 200
+    (round_,) = [item for item in ok.json()["items"] if item["domain"] == domain]
+    assert (round_["stage"], round_["amount_usd"]) == ("Series B", 40_000_000)
+    assert round_["sources"][0]["provider"] == "first_party"
+    no_scope = await client.get("/v1/funding-rounds", headers=bearer(OTHER, "signals:collect"))
+    assert no_scope.json()["error"]["code"] == "insufficient_scope"
+
+
+async def test_company_backers_name_the_investors_listing_a_company(client, db_session):
+    from app.db import portfolio as portfolio_db
+    from app.discovery.portfolio_page import PortfolioEntry
+
+    domain = fresh_domain()
+    await portfolio_db.apply_read(
+        db_session,
+        slug="sarmayacar",
+        entries=[PortfolioEntry(name=None, url=f"https://{domain}/", domain=domain)],
+        now=datetime.now(UTC),
+    )
+    response = await client.get(
+        "/v1/company-backers",
+        params=[("domain", domain), ("domain", "nobody.example")],
+        headers=bearer(OTHER, "signals:read"),
+    )
+    assert response.status_code == 200
+    items = {item["domain"]: item["backers"] for item in response.json()["items"]}
+    assert [b["name"] for b in items[domain]] == ["Sarmayacar"]
+    assert items["nobody.example"] == []

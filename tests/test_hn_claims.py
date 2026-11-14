@@ -34,10 +34,12 @@ from app.signals.hn import HnPost, parse_item, parse_post
 from app.signals.hn_claims import (
     HIRING_CLAIM_VERSION,
     HIRING_POST_RULE,
+    THREAD_POST,
     hiring_claim,
     mention_of,
     post_url,
     source_of,
+    thread_event_date,
 )
 from tests.hn_helpers import hn_thread
 
@@ -129,7 +131,9 @@ def test_a_resolved_post_claims_its_company_is_hiring():
     the_post = post()
     source = source_of(the_post, observed_at=OBSERVED)
     assert source is not None
-    claim = hiring_claim(the_post, THREAD, source, decision())
+    claim = hiring_claim(
+        the_post, thread_event_date(the_post, THREAD), THREAD_POST, source, decision()
+    )
 
     assert (claim.domain, claim.signal_type) == ("acme.com", SignalType.HIRING_ANNOUNCEMENT)
     assert claim.identity.publisher_relation is PublisherRelation.THIRD_PARTY
@@ -167,7 +171,7 @@ def test_only_a_resolved_domain_becomes_a_claim(unresolved):
     source = source_of(the_post, observed_at=OBSERVED)
     assert source is not None
     with pytest.raises(ValueError):
-        hiring_claim(the_post, THREAD, source, unresolved)
+        hiring_claim(the_post, thread_event_date(the_post, THREAD), THREAD_POST, source, unresolved)
 
 
 def test_a_claim_is_dated_only_by_its_own_thread():
@@ -175,7 +179,7 @@ def test_a_claim_is_dated_only_by_its_own_thread():
     source = source_of(the_post, observed_at=OBSERVED)
     assert source is not None
     with pytest.raises(ValueError):
-        hiring_claim(the_post, hn_thread(THREAD_ID + 1, SEPTEMBER), source, decision())
+        thread_event_date(the_post, hn_thread(THREAD_ID + 1, SEPTEMBER))
 
 
 def test_a_post_cannot_predate_its_threads_month():
@@ -184,4 +188,6 @@ def test_a_post_cannot_predate_its_threads_month():
     assert source is not None
     october = hn_thread(THREAD_ID, "Ask HN: Who is hiring? (October 2026)")
     with pytest.raises(InvalidSignalError, match="^invalid_event_date:"):
-        hiring_claim(the_post, october, source, decision())
+        hiring_claim(
+            the_post, thread_event_date(the_post, october), THREAD_POST, source, decision()
+        )

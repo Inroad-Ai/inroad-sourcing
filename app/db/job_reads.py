@@ -7,15 +7,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
+from app.models.portfolio import PortfolioEntry
 from app.models.uk_sponsor import UkLicensedSponsor
 
 # A company with more listed roles than this is summarized by its counts.
@@ -153,12 +155,15 @@ async def index_postings(
     prefer_country: str | None,
     limit: int,
     uk_sponsors_first: bool = False,
+    places: PlaceFilter | None = None,
 ) -> list[IndexPostingRow]:
     """Open postings seen since `seen_since` whose title contains every term
     of at least one role, on boards tied to exactly one domain. With
     `uk_sponsors_first`, companies on the UK sponsor register lead; then
     those in the requested country, remote ones when the request is remote,
-    those naming the location, and the most recently seen."""
+    those naming the location, and the most recently seen. With `places`,
+    only postings the person could take: in a country or naming a place
+    they gave, or remote and not tied to another country."""
     role_matches = [
         and_(*(JobPosting.title.ilike(f"%{_like(term)}%") for term in terms))
         for terms in title_terms
@@ -182,9 +187,24 @@ async def index_postings(
         .where(UkLicensedSponsor.name_keys.contains(pg_array([domain_key])))
         .exists()
     )
+    # Investor-backed companies (their own portfolio pages) are offered first
+    # among equally placed postings: funded, so likely to answer. Which
+    # postings are considered, never how a match scores.
+    backed = (
+        select(PortfolioEntry.id)
+        .where(
+            or_(
+                PortfolioEntry.domain == DomainJobBoard.domain,
+                PortfolioEntry.site_domain == DomainJobBoard.domain,
+            ),
+            PortfolioEntry.gone_at.is_(None),
+        )
+        .exists()
+    )
     rank = [
         case((on_register, 0), else_=1) if uk_sponsors_first else None,
         case((JobPosting.country == prefer_country, 0), else_=1) if prefer_country else None,
+        case((backed, 0), else_=1),
         case((JobPosting.workplace_type == "remote", 0), else_=1) if prefer_remote else None,
         case((location_text.ilike(f"%{_like(prefer_location)}%"), 0), else_=1)
         if prefer_location
@@ -214,11 +234,37 @@ async def index_postings(
             JobPosting.last_seen_at >= seen_since,
             JobPosting.board_id.in_(single_owner),
             or_(*role_matches),
+            *([_in_places(places, location_text)] if places else []),
         )
         .order_by(*(r for r in rank if r is not None), JobPosting.last_seen_at.desc())
         .limit(limit)
     )
     return [IndexPostingRow(**row._asdict()) for row in rows.all()]
+
+
+@dataclass(frozen=True)
+class PlaceFilter:
+    countries: frozenset[str]  # ISO codes the person can work in onsite
+    names: tuple[str, ...]  # place names a posting's locations may name
+    remote: bool
+    home: str | None  # a remote posting tied to a country must be tied to this one
+
+
+def _in_places(places: PlaceFilter, location_text: Any) -> Any:
+    options: list[Any] = []
+    if places.countries:
+        options.append(JobPosting.country.in_(sorted(places.countries)))
+    options += [location_text.ilike(f"%{_like(name)}%") for name in places.names if name]
+    if places.remote:
+        remote = or_(JobPosting.workplace_type == "remote", location_text.ilike("%remote%"))
+        if places.home is None:
+            options.append(remote)
+        else:
+            tied_elsewhere = and_(
+                JobPosting.country.is_not(None), JobPosting.country != places.home
+            )
+            options.append(and_(remote, not_(tied_elsewhere)))
+    return or_(*options) if options else true()
 
 
 def _like(value: str) -> str:

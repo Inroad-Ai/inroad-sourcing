@@ -120,7 +120,7 @@ def test_refresh_runs_one_at_a_time():
     assert job.unique and job.job_id == refresh_job_index.JOB_ID
 
 
-async def test_postings_in_the_requested_country_come_first(db_session):
+async def test_only_postings_in_the_persons_places_are_offered(db_session):
     far = await _board(db_session, "far-ix", ["far-ix.com"])
     near = await _board(db_session, "near-ix", ["near-ix.com"])
     await _posting(db_session, far, "1", "Data Analyst", country="US")
@@ -133,7 +133,9 @@ async def test_postings_in_the_requested_country_come_first(db_session):
         now=NOW,
     )
     ours = [c.domain for c in found if c.domain and c.domain.endswith("-ix.com")]
-    assert ours[:2] == ["near-ix.com", "far-ix.com"]
+    # An onsite posting in the US cannot fit someone in Dubai: it would only
+    # take a slot from one that can (2026-11-14).
+    assert ours == ["near-ix.com"]
 
 
 async def test_licensed_uk_sponsors_lead_for_a_move_to_the_uk(db_session):
@@ -165,3 +167,73 @@ async def test_licensed_uk_sponsors_lead_for_a_move_to_the_uk(db_session):
     )
     ours = [c.domain for c in found if c.domain in ("plainix.com", "sponsorix.co.uk")]
     assert ours == ["plainix.com", "sponsorix.co.uk"]
+
+
+async def test_a_remote_posting_tied_to_another_country_is_not_offered(db_session):
+    home = await _board(db_session, "pkremote-ix", ["pkremote-ix.com"])
+    us = await _board(db_session, "usremote-ix", ["usremote-ix.com"])
+    anywhere = await _board(db_session, "anyremote-ix", ["anyremote-ix.com"])
+    await _posting(db_session, home, "1", "Backend Engineer", country="PK", workplace_type="remote")
+    await _posting(db_session, us, "1", "Backend Engineer", country="US", workplace_type="remote")
+    await _posting(db_session, anywhere, "1", "Backend Engineer", workplace_type="remote")
+    request = DiscoveryRequest(
+        roles=("Backend Engineer",), locations=("Lahore", "Pakistan"), remote=True
+    )
+    found = await index_candidates(db_session, request, now=NOW)
+    ours = {c.domain for c in found if c.domain and c.domain.endswith("remote-ix.com")}
+    assert ours == {"pkremote-ix.com", "anyremote-ix.com"}
+
+
+async def test_a_move_to_anywhere_is_not_narrowed(db_session):
+    far = await _board(db_session, "movefar-ix", ["movefar-ix.com"])
+    await _posting(db_session, far, "1", "Site Reliability Lead", country="JP")
+    request = DiscoveryRequest(
+        roles=("Site Reliability Lead",),
+        locations=("Dubai", "United Arab Emirates"),
+        relocation=True,
+    )
+    found = await index_candidates(db_session, request, now=NOW)
+    assert "movefar-ix.com" in {c.domain for c in found}
+
+
+async def test_a_move_to_a_region_offers_postings_in_its_countries(db_session):
+    berlin = await _board(db_session, "regionde-ix", ["regionde-ix.com"])
+    tokyo = await _board(db_session, "regionjp-ix", ["regionjp-ix.com"])
+    await _posting(db_session, berlin, "1", "Integration Engineer", country="DE")
+    await _posting(db_session, tokyo, "1", "Integration Engineer", country="JP")
+    request = DiscoveryRequest(
+        roles=("Integration Engineer",),
+        locations=("Lahore", "Pakistan"),
+        relocation=True,
+        relocation_places=("Europe", "UAE"),
+    )
+    found = await index_candidates(db_session, request, now=NOW)
+    ours = {c.domain for c in found if c.domain and c.domain.startswith("region")}
+    assert ours == {"regionde-ix.com"}
+
+
+async def test_an_investor_backed_company_is_offered_first_among_equals(db_session):
+    from app.db import portfolio as portfolio_db
+    from app.discovery.portfolio_page import PortfolioEntry
+
+    plain = await _board(db_session, "plainbk-ix", ["plainbk-ix.com"])
+    backed = await _board(db_session, "backedbk-ix", ["backedbk-ix.com"])
+    await _posting(db_session, plain, "1", "Quantum Firmware Engineer", country="DE")
+    await _posting(
+        db_session, backed, "1", "Quantum Firmware Engineer", country="DE",
+        seen=NOW - timedelta(hours=3),
+    )  # fmt: skip
+    await portfolio_db.apply_read(
+        db_session,
+        slug="seedcamp",
+        entries=[
+            PortfolioEntry(name=None, url="https://backedbk-ix.com/", domain="backedbk-ix.com")
+        ],
+        now=NOW,
+    )
+    request = DiscoveryRequest(
+        roles=("Quantum Firmware Engineer",), locations=("Berlin", "Germany"), onsite=True
+    )
+    found = await index_candidates(db_session, request, now=NOW)
+    ours = [c.domain for c in found if c.domain and c.domain.endswith("bk-ix.com")]
+    assert ours == ["backedbk-ix.com", "plainbk-ix.com"]

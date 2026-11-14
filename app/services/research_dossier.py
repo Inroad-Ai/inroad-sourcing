@@ -23,6 +23,7 @@ from app.db import job_reads
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
+from app.discovery import visa_statement
 from app.discovery.posting_contacts import posting_contacts
 from app.discovery.posting_skills import posting_skills
 from app.domain.extraction import FactType
@@ -143,6 +144,8 @@ async def get_research_dossier(
                 for contact in posting_contacts(post.description_text, domain=run.domain)
             ],
             skills=posting_skills(post.description_text),
+            visa_sponsorship=visa_statement.visa_sponsorship(post.description_text).value,
+            relocation_support=visa_statement.relocation_support(post.description_text).value,
         )
         for post in postings
     ]

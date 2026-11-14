@@ -32,6 +32,7 @@ HIRING = 100
 WANTS = 101
 FREELANCER = 102
 USER_PATH = f"/v0/user/{HIRING_THREAD_AUTHOR}.json"
+JOB_STORIES_PATH = "/v0/jobstories.json"
 _ITEM_PATH = re.compile(r"^/v0/item/(\d+)\.json$")
 
 
@@ -48,6 +49,14 @@ def comment(item_id: int, text: str = "Acme | Engineer | Remote", **fields: Any)
         "text": text,
         **fields,
     }
+
+
+def job(item_id: int, title: str, url: str | None = None, **fields: Any) -> dict[str, Any]:
+    """A job story as the API returns it: posted on 2026-11-10."""
+    payload = {"id": item_id, "type": "job", "by": "founder", "time": 1794312000, "title": title}
+    if url is not None:
+        payload["url"] = url
+    return {**payload, **fields}
 
 
 def threads() -> dict[int, Any]:
@@ -67,8 +76,10 @@ class FakeHnApi(httpx.AsyncBaseTransport):
         items: dict[int, Any] | None = None,
         *,
         submitted: list[int] | None = None,
+        job_stories: list[int] | None = None,
         overrides: dict[str, httpx.Response] | None = None,
     ) -> None:
+        self.job_stories = job_stories or []
         self.items = items if items is not None else threads()
         self.submitted = submitted if submitted is not None else [WANTS, HIRING, FREELANCER]
         self.overrides = overrides or {}
@@ -95,6 +106,8 @@ class FakeHnApi(httpx.AsyncBaseTransport):
             return streaming_response(
                 override.status_code, content=override.content, headers=override.headers
             )
+        if path == JOB_STORIES_PATH:
+            return json_answer(self.job_stories)
         if path == USER_PATH:
             return json_answer({"id": HIRING_THREAD_AUTHOR, "submitted": self.submitted})
         match = _ITEM_PATH.match(path)
