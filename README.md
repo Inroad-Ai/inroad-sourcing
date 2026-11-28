@@ -71,6 +71,7 @@ refuse work, and never admit a request without a verified token.
 | Job index refresh | Re-scans boards that discovery proved | `JOB_INDEX_REFRESH_ENABLED` |
 | Description retention | Daily: clears description text of postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) | `JOB_DESCRIPTION_RETENTION_ENABLED` |
 | UK sponsor register | Daily gov.uk CSV download (Open Government Licence v3.0), used only as a "licensed to sponsor" label | `UK_SPONSOR_REGISTER_ENABLED` |
+| Register discovery | Raw company leads into `register_discoveries` from SEC EDGAR Form D (weekly), Ireland CRO, Singapore ACRA, Canada Corporations and UK Companies House (monthly), GitHub organisations (weekly) and Bluesky hiring posts (every 15 minutes). Leads only: no website or board is looked up yet | `SEC_EDGAR_INTAKE_ENABLED`, `IRELAND_CRO_INTAKE_ENABLED`, `SINGAPORE_ACRA_INTAKE_ENABLED`, `CANADA_CORPORATIONS_INTAKE_ENABLED`, `UK_COMPANIES_HOUSE_INTAKE_ENABLED` (+ `UK_COMPANIES_HOUSE_API_KEY`), `GITHUB_ORG_INTAKE_ENABLED` (+ `GITHUB_TOKEN`), `BLUESKY_INTAKE_ENABLED`; `SEC_EDGAR_USER_AGENT` |
 
 The worker (`arq app.jobs.worker.WorkerSettings`) runs the
 `research_company`, `discover_companies`, `collect_company_people` and

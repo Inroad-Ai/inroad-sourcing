@@ -20,7 +20,7 @@ JOB_TIMEOUT_SECONDS = 300
 async def sec_edgar_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.sec_edgar_intake_enabled:
         return
-    fetcher = SafeFetcher(API_POLICY, user_agent=settings.sec_edgar_user_agent)
+    fetcher = SafeFetcher(API_POLICY, extra_headers={"User-Agent": settings.sec_edgar_user_agent})
     try:
         outcome = await sec_edgar_intake.run(
             fetcher=fetcher, policy=API_POLICY, store=store_entries

@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from app.domain.register_discovery import RegisterEntry
+from app.domain.register_discovery import RegisterEntry, company_host
 from app.services import bluesky_intake
 from app.signals import bluesky
 
@@ -47,9 +47,9 @@ def test_parse_event_ignores_other_and_malformed(data):
 def test_hiring_classifier_and_hosts():
     assert bluesky.is_hiring_post("Hiring for our FIRST ENGINEER")
     assert not bluesky.is_hiring_post("lunch was good")
-    assert bluesky.company_host("https://www.acme.dev/jobs") == "acme.dev"
-    assert bluesky.company_host("https://bsky.app/profile/x") is None
-    assert bluesky.company_host("https://jobs.linkedin.com/x") is None
+    assert company_host("https://www.acme.dev/jobs") == "acme.dev"
+    assert company_host("https://bsky.app/profile/x") is None
+    assert company_host("https://jobs.linkedin.com/x") is None
 
 
 class _Conn:

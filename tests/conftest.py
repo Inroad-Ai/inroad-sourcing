@@ -48,6 +48,8 @@ def _llm_provider_is_anthropic(monkeypatch):
     monkeypatch.setattr(pg_settings, "anthropic_api_key", "")
     monkeypatch.setattr(pg_settings, "groq_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "modelscope_api_key", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "uk_companies_house_api_key", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "github_token", SecretStr(""))
     # Every collector flag at its default (off), as in CI: a test that needs
     # one on sets it itself. A local .env must not change what tests see.
     for flag in (
@@ -67,6 +69,8 @@ def _llm_provider_is_anthropic(monkeypatch):
         "singapore_acra_intake_enabled",
         "canada_corporations_intake_enabled",
         "bluesky_intake_enabled",
+        "uk_companies_house_intake_enabled",
+        "github_org_intake_enabled",
         "people_collection_enabled",
         "people_provider_first_party_enabled",
         "people_read_enabled",

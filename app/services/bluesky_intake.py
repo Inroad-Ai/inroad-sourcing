@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect as ws_connect
 
-from app.domain.register_discovery import RegisterEntry, RegisterSource
+from app.domain.register_discovery import RegisterEntry, RegisterSource, company_host
 from app.services.register_intake import Store
 from app.signals import bluesky
 
@@ -69,7 +69,7 @@ async def _read(connection: Any, found: dict[str, RegisterEntry], state: dict[st
         if bluesky.is_hiring_post(event.text):
             state["hiring"] += 1
             for link in event.links:
-                host = bluesky.company_host(link)
+                host = company_host(link)
                 if host:
                     found.setdefault(host, to_entry(host))
         if state["events"] >= MAX_EVENTS:
