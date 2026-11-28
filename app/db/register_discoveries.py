@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import asdict
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.register_discovery import RegisterEntry
+from app.models.register_discovery import RegisterDiscovery
+
+_CHUNK = 1000  # 7 columns per row stays far under asyncpg's bind limit
+
+
+async def insert_batch(db: AsyncSession, entries: list[RegisterEntry]) -> int:
+    """New leads only; a repeat of (source, external_id) is skipped.
+    Returns how many rows were new. Does not commit."""
+    inserted = 0
+    for start in range(0, len(entries), _CHUNK):
+        values = [asdict(e) for e in entries[start : start + _CHUNK]]
+        stmt = (
+            pg_insert(RegisterDiscovery)
+            .values(values)
+            .on_conflict_do_nothing(constraint="register_discoveries_source_ext_key")
+            .returning(RegisterDiscovery.id)
+        )
+        inserted += len((await db.execute(stmt)).all())
+    return inserted
+
+
+async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[RegisterDiscovery]:
+    """Oldest unprocessed rows of one source. SKIP LOCKED keeps two workers
+    from claiming the same row."""
+    stmt = (
+        select(RegisterDiscovery)
+        .where(RegisterDiscovery.processed.is_(False), RegisterDiscovery.source == source)
+        .order_by(RegisterDiscovery.discovered_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def mark_processed(db: AsyncSession, id: uuid.UUID, domain: str | None) -> None:
+    await db.execute(
+        update(RegisterDiscovery)
+        .where(RegisterDiscovery.id == id)
+        .values(processed=True, processed_at=func.now(), domain=domain)
+    )

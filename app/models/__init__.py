@@ -1,4 +1,5 @@
 from app.models.base import Base
+from app.models.bluesky_intake_state import BlueskyIntakeState
 from app.models.company_discovery_run import CompanyDiscoveryRun
 from app.models.company_signal import CompanySignal
 from app.models.contact_channel import ContactChannel
@@ -23,6 +24,7 @@ from app.models.person_affiliation import PersonAffiliation
 from app.models.person_listing_absence import PersonListingAbsence
 from app.models.person_role import PersonRole
 from app.models.portfolio import InvestorRead, PortfolioEntry
+from app.models.register_discovery import RegisterDiscovery
 from app.models.research_run import ResearchRun
 from app.models.signal_collection_state import SignalCollectionState
 from app.models.signal_evidence import SignalEvidence
@@ -41,6 +43,7 @@ from app.models.uk_sponsor import UkLicensedSponsor
 
 __all__ = [
     "Base",
+    "BlueskyIntakeState",
     "CompanyDiscoveryRun",
     "CompanySignal",
     "ContactChannel",
@@ -68,6 +71,7 @@ __all__ = [
     "PersonAffiliation",
     "PersonListingAbsence",
     "PersonRole",
+    "RegisterDiscovery",
     "ResearchRun",
     "SignalCollectionState",
     "SignalEvidence",
