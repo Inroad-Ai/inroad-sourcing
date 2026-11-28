@@ -11,6 +11,8 @@ from arq.connections import RedisSettings
 
 from app.core.logging import configure_logging
 from app.core.settings import settings
+from app.jobs.bluesky_intake import cron_job as bluesky_intake_cron
+from app.jobs.canada_corporations_intake import cron_job as canada_corporations_intake_cron
 from app.jobs.collect_company_people import (
     JOB_MAX_TRIES,
     JOB_TIMEOUT_SECONDS,
@@ -29,6 +31,7 @@ from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEE
 from app.jobs.discover_companies import discover_companies, recover_discovery_runs
 from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
+from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
 from app.jobs.job_description_retention import cron_job as job_description_retention_cron
 from app.jobs.portfolio_intake import cron_job as portfolio_intake_cron
 from app.jobs.refresh_funding_index import cron_job as refresh_funding_index_cron
@@ -38,6 +41,8 @@ from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
 from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
 from app.jobs.research_company import recover_research_runs, research_company
+from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
+from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -104,6 +109,13 @@ class WorkerSettings:
         job_description_retention_cron(),
         # UK sponsor register: does nothing unless UK_SPONSOR_REGISTER_ENABLED.
         refresh_uk_sponsor_register_cron(),
+        # Company registers and Bluesky: each does nothing unless its
+        # *_INTAKE_ENABLED flag is on.
+        sec_edgar_intake_cron(),
+        ireland_cro_intake_cron(),
+        singapore_acra_intake_cron(),
+        canada_corporations_intake_cron(),
+        bluesky_intake_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

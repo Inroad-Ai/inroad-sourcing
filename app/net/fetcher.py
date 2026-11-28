@@ -89,7 +89,11 @@ class FetchedResponse:
 
 class SafeFetcher:
     def __init__(
-        self, policy: FetchPolicy, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        policy: FetchPolicy,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        user_agent: str | None = None,
     ) -> None:
         self._policy = policy
         # Optional on the policy (not part of FetchPolicy, so every existing
@@ -113,7 +117,8 @@ class SafeFetcher:
             # English; sites that key language off the URL are handled at
             # discovery (app/discovery/locale_filter.py).
             headers={
-                "User-Agent": USER_AGENT,
+                # SEC EDGAR asks callers to identify themselves.
+                "User-Agent": user_agent or USER_AGENT,
                 "Accept-Encoding": "gzip",
                 "Accept-Language": "en-US,en;q=0.9",
             },
