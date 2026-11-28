@@ -93,7 +93,7 @@ class SafeFetcher:
         policy: FetchPolicy,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
-        user_agent: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self._policy = policy
         # Optional on the policy (not part of FetchPolicy, so every existing
@@ -117,10 +117,12 @@ class SafeFetcher:
             # English; sites that key language off the URL are handled at
             # discovery (app/discovery/locale_filter.py).
             headers={
-                # SEC EDGAR asks callers to identify themselves.
-                "User-Agent": user_agent or USER_AGENT,
+                "User-Agent": USER_AGENT,
                 "Accept-Encoding": "gzip",
                 "Accept-Language": "en-US,en;q=0.9",
+                # Keyed or identifying sources (auth, User-Agent). Sent on
+                # every hop, so callers pin allowed_hosts to the one host.
+                **(extra_headers or {}),
             },
         )
 
