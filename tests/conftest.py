@@ -70,6 +70,7 @@ def _llm_provider_is_anthropic(monkeypatch):
         "canada_corporations_intake_enabled",
         "bluesky_intake_enabled",
         "uk_companies_house_intake_enabled",
+        "nl_ind_register_enabled",
         "github_org_intake_enabled",
         "people_collection_enabled",
         "people_provider_first_party_enabled",
