@@ -133,6 +133,7 @@ class Settings(BaseSettings):
     canada_corporations_intake_enabled: bool = False
     bluesky_intake_enabled: bool = False
     uk_companies_house_intake_enabled: bool = False
+    nl_ind_register_enabled: bool = False
     github_org_intake_enabled: bool = False
     # Keys for the two keyed sources. SecretStr: never logged or echoed.
     uk_companies_house_api_key: SecretStr = SecretStr("")

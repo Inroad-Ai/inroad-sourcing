@@ -16,6 +16,7 @@ class RegisterSource(StrEnum):
     BLUESKY = "bluesky"
     UK_COMPANIES_HOUSE = "uk_companies_house"
     GITHUB_ORG = "github_org"
+    NL_IND = "nl_ind"
 
 
 @dataclass(frozen=True)
