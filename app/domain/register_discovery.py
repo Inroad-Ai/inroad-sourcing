@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
+from urllib.parse import urlsplit
 
 
 class RegisterSource(StrEnum):
@@ -39,3 +40,40 @@ _TECH_STEMS = ("software", "technolog", "digital", "cloud", "cyber", "robot", "a
 def looks_like_tech(name: str) -> bool:
     words = [w.strip(".,&()'\"").lower() for w in name.replace("-", " ").split()]
     return any(w in _TECH_WORDS or w.startswith(_TECH_STEMS) for w in words)
+
+
+# Hosts that are never a company's own site.
+_NOT_COMPANY_HOSTS = frozenset(
+    {
+        "bsky.app",
+        "bsky.social",
+        "twitter.com",
+        "x.com",
+        "linkedin.com",
+        "github.com",
+        "github.io",
+        "youtube.com",
+        "youtu.be",
+        "instagram.com",
+        "facebook.com",
+        "medium.com",
+        "substack.com",
+        "t.co",
+        "bit.ly",
+        "lnkd.in",
+        "indeed.com",
+        "glassdoor.com",
+        "npmjs.com",
+        "pypi.org",
+    }
+)
+
+
+def company_host(url: str) -> str | None:
+    """The link's host when it could be a company site, else None."""
+    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    if not host or "." not in host:
+        return None
+    if host in _NOT_COMPANY_HOSTS or any(host.endswith("." + h) for h in _NOT_COMPANY_HOSTS):
+        return None
+    return host

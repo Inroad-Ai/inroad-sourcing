@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 JETSTREAM_URL = "wss://jetstream2.us-east.bsky.network/subscribe"
 JETSTREAM_HOST = "jetstream2.us-east.bsky.network"
@@ -30,28 +29,6 @@ HIRING_KEYWORDS = (
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
 _MAX_TEXT = 3000
 _MAX_LINKS = 5
-# Hosts that are never a company's own site.
-_NOT_COMPANY_HOSTS = frozenset(
-    {
-        "bsky.app",
-        "bsky.social",
-        "twitter.com",
-        "x.com",
-        "linkedin.com",
-        "github.com",
-        "youtube.com",
-        "youtu.be",
-        "instagram.com",
-        "facebook.com",
-        "medium.com",
-        "substack.com",
-        "t.co",
-        "bit.ly",
-        "lnkd.in",
-        "indeed.com",
-        "glassdoor.com",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -74,16 +51,6 @@ def extract_links(text: str) -> list[str]:
         if url not in seen:
             seen.append(url)
     return seen[:_MAX_LINKS]
-
-
-def company_host(url: str) -> str | None:
-    """The link's host when it could be a company site, else None."""
-    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
-    if not host or "." not in host:
-        return None
-    if host in _NOT_COMPANY_HOSTS or any(host.endswith("." + h) for h in _NOT_COMPANY_HOSTS):
-        return None
-    return host
 
 
 def parse_event(data: bytes | str) -> BlueskyEvent | None:
