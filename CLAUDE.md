@@ -476,6 +476,18 @@ contract.
   `app/discovery/uk_sponsor_register.ATTRIBUTION`). Two fixed gov.uk hosts
   only. It names organisations, never domains: use it as a label for UK
   postings matched by name keys, never as proof of an offer or an identity.
+- **Register discovery** (`register_discoveries`, one cron per source, each
+  off unless its `*_INTAKE_ENABLED` flag is set and re-checked every run):
+  SEC EDGAR Form D, Ireland CRO and Singapore ACRA (open-data portals),
+  Canada Corporations (bulk CSV), UK Companies House (key), GitHub
+  organisations (token) and Bluesky Jetstream. Each is a pure parser in
+  `app/discovery/` (Bluesky: `app/signals/`), a service over `SafeFetcher`
+  pinned to one host with `allowed_hosts`, and a cron with a fixed job id.
+  Keyed sources pass their header through `SafeFetcher(extra_headers=)`;
+  keys are `SecretStr` and never logged. A row is a lead, not a verified
+  company: no domain is guessed from a name. Bluesky keeps only company
+  link hosts from hiring posts, never the post text or the author, and
+  writes no signal.
 
 ## Structured LLM providers
 
