@@ -125,6 +125,15 @@ class Settings(BaseSettings):
     # a daily download, used only as a "licensed to sponsor" label. Off: the
     # cron then does nothing, and re-checks this on every run.
     uk_sponsor_register_enabled: bool = False
+    # Company-register intakes. Each is off by default; its cron then does
+    # nothing, and re-checks the flag on every run.
+    sec_edgar_intake_enabled: bool = False
+    ireland_cro_intake_enabled: bool = False
+    singapore_acra_intake_enabled: bool = False
+    canada_corporations_intake_enabled: bool = False
+    bluesky_intake_enabled: bool = False
+    # SEC asks every caller to identify itself: set a contact you own.
+    sec_edgar_user_agent: str = "Inroad/1.0 (talhaatif573@gmail.com)"
     # Company discovery's open-web search for onsite requests, read by the
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.
