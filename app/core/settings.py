@@ -132,6 +132,11 @@ class Settings(BaseSettings):
     singapore_acra_intake_enabled: bool = False
     canada_corporations_intake_enabled: bool = False
     bluesky_intake_enabled: bool = False
+    uk_companies_house_intake_enabled: bool = False
+    github_org_intake_enabled: bool = False
+    # Keys for the two keyed sources. SecretStr: never logged or echoed.
+    uk_companies_house_api_key: SecretStr = SecretStr("")
+    github_token: SecretStr = SecretStr("")
     # SEC asks every caller to identify itself: set a contact you own.
     sec_edgar_user_agent: str = "Inroad/1.0 (talhaatif573@gmail.com)"
     # Company discovery's open-web search for onsite requests, read by the

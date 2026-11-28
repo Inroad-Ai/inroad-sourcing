@@ -29,6 +29,7 @@ from app.jobs.collect_company_signals import (
 from app.jobs.discover_companies import JOB_TIMEOUT_SECONDS as DISCOVERY_JOB_TIMEOUT_SECONDS
 from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEEP_MINUTES
 from app.jobs.discover_companies import discover_companies, recover_discovery_runs
+from app.jobs.github_org_intake import cron_job as github_org_intake_cron
 from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
 from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
@@ -43,6 +44,7 @@ from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_M
 from app.jobs.research_company import recover_research_runs, research_company
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
+from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -116,6 +118,8 @@ class WorkerSettings:
         singapore_acra_intake_cron(),
         canada_corporations_intake_cron(),
         bluesky_intake_cron(),
+        uk_companies_house_intake_cron(),
+        github_org_intake_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
