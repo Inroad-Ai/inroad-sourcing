@@ -92,7 +92,7 @@ async def test_edgar_intake_sends_user_agent_dedupes_and_caps_requests():
         return _json(_edgar_body("Acme Software LLC"))  # same filing for every query
 
     store = _Store()
-    fetcher = _fetcher(handler, user_agent="Inroad/1.0 (test@example.com)")
+    fetcher = _fetcher(handler, extra_headers={"User-Agent": "Inroad/1.0 (test@example.com)"})
     outcome = await sec_edgar_intake.run(
         fetcher=fetcher, policy=API_POLICY, store=store, today=date(2026, 11, 28), sleep=_no_sleep
     )
