@@ -113,7 +113,11 @@ class DiscoveryPolicy:
     max_concurrent_searches: int = 4
     search_cache_ttl_seconds: int = 6 * 3600
     resolution_cache_ttl_seconds: int = 7 * 24 * 3600
-    deadline_seconds: float = 90.0
+    # Room for the first wave of searches (Olostep cuts them off at 30 s), one
+    # retry wave, then proof.
+    deadline_seconds: float = 150.0
+    # A provider that timed out on a burst often answers once it is over.
+    retry_failed_queries: bool = True
     # Candidates read and proven per run: each costs a board scan, and a
     # name search plus site pages when the board does not name its owner.
     max_candidates_to_prove: int = 24
@@ -123,8 +127,10 @@ class DiscoveryPolicy:
     max_name_searches: int = 3
     max_open_web_name_searches: int = 4
     # Per candidate, from finding its board to proving its domain: past it
-    # the candidate is dropped rather than holding the match back.
-    proof_timeout_seconds: float = 12.0
+    # the candidate is dropped rather than holding the match back. A name
+    # search is part of it and took 11-15 s on 2026-11-29, so 12 s dropped
+    # candidates whose lookup had succeeded.
+    proof_timeout_seconds: float = 30.0
     # Open-web search (no ATS site filter) for onsite requests, read by a
     # model, and the model calls one run may spend on it and on careers
     # pages. Used only when the job is given a model (flag-gated).

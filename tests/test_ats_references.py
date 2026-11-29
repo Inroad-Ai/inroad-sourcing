@@ -77,6 +77,13 @@ def test_site_link_is_used_when_no_careers_page_links_the_board():
     assert board.source is BoardDiscoverySource.SITE_LINK
 
 
+def test_a_careers_page_listing_other_companies_jobs_names_no_board_of_its_own():
+    page = "".join(link(f"https://jobs.ashbyhq.com/customer{n}/{n}") for n in range(6))
+    careers = document("https://acme.com/jobs", PageType.JOBS, page)
+
+    assert boards_from_documents([careers]) == []
+
+
 def test_ignores_non_html_lookalike_hosts_and_unrelated_links():
     docs = [
         document("https://acme.com/a", PageType.CAREERS, link("https://evil-lever.co/acme")),

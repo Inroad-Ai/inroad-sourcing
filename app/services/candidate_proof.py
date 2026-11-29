@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import Protocol, TypeVar
@@ -314,7 +315,7 @@ class CandidateProof:
         for domain in domains[:_MAX_DOMAINS_PER_NAME]:
             for url, page, is_careers in await self._pages.site_pages(domain):
                 refs = sorted(
-                    board_identity.site_board_refs(page, url),
+                    board_identity.own_board_refs(page, url),
                     key=lambda r: (r.provider.value, r.token),
                 )
                 if refs:
@@ -394,7 +395,7 @@ class CandidateProof:
 
         for domain in (await self._name_domains(candidate))[:_MAX_DOMAINS_PER_NAME]:
             for url, html, is_careers in await self._pages.site_pages(domain):
-                if ref in board_identity.site_board_refs(html, url):
+                if ref in board_identity.own_board_refs(html, url):
                     return replace(
                         candidate,
                         domain=domain,
@@ -436,6 +437,13 @@ def _choose_posting(
         for job in scan.jobs:
             if job.external_id == candidate.posting_id:
                 return job
+        # Search results lag the board: the hit's posting is often gone while
+        # the company still lists matching roles, so those prove it instead
+        # (2026-11-29: 7 of 8 "unreadable" boards, one with 738 postings).
+    matching = [job for job in scan.jobs if relevant_title(job.title, roles)]
+    if not matching:
+        if candidate.posting_id is None:
+            return RejectReason.NO_MATCHING_POSTING
         # Only a complete listing proves absence; a partial one may have
         # missed the posting.
         return (
@@ -443,10 +451,25 @@ def _choose_posting(
             if scan.outcome is ScanOutcome.COMPLETE
             else RejectReason.BOARD_UNREADABLE
         )
-    matching = [job for job in scan.jobs if relevant_title(job.title, roles)]
-    if not matching:
-        return RejectReason.NO_MATCHING_POSTING
-    return max(matching, key=lambda job: job.posted_at.timestamp() if job.posted_at else 0.0)
+    return max(
+        matching,
+        key=lambda job: (
+            _role_words_in(job.title, roles),
+            job.posted_at.timestamp() if job.posted_at else 0.0,
+        ),
+    )
+
+
+def _role_words_in(title: str, roles: tuple[str, ...]) -> int:
+    """Most words of any one searched role that the title contains: relevant_title
+    accepts a single shared word, so "Analytics Engineer" is relevant to "Backend
+    Engineer" but "Backend Engineer, Payments" is the closer posting."""
+    title_words = set(re.findall(r"[a-z0-9+#]+", title.lower()))
+    best = 0
+    for role in roles:
+        words = {w for w in re.findall(r"[a-z0-9+#]+", role.lower()) if len(w) > 2}
+        best = max(best, len(words & title_words))
+    return best
 
 
 _MAX_ALTERNATIVES = 8

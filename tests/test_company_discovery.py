@@ -33,13 +33,13 @@ from app.domain.company_discovery import (
     Resolution,
 )
 from app.domain.job_board import BoardScan, ScanOutcome, ScanReason
-from app.domain.olostep import OlostepAuthError, OlostepCallBudget, SearchHit
+from app.domain.olostep import OlostepAuthError, OlostepCallBudget, OlostepUnavailable, SearchHit
 from app.jobs import discover_companies as job
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
 from app.services import company_discovery_api
-from app.services.company_discovery import CompanyDiscoveryService
+from app.services.company_discovery import CompanyDiscoveryService, DiscoveryProviderUnavailable
 from tests.test_research_ownership import API, INTEL, as_, client, code, pool  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -67,6 +67,31 @@ async def test_ats_hits_name_the_employer_and_board():
         roles=ROLES,
     )
     assert (lever.company_name, lever.role_titles) == ("Linear", ["Senior Backend Engineer"])
+
+
+async def test_a_greenhouse_embed_link_names_the_board_in_its_query_not_embed():
+    # job-boards.greenhouse.io/embed/job_app?for=careem&token=<job>: read as the
+    # board "embed" on 2026-11-29, which does not exist, so Careem was dropped.
+    c = candidate_from_hit(
+        SearchHit(
+            "https://job-boards.greenhouse.io/embed/job_app?for=careem&token=4803615101",
+            "Job Application for Software Engineer at Careem",
+        ),
+        query_index=0,
+        roles=ROLES,
+    )
+
+    assert (c.ats_provider, c.ats_token) == ("greenhouse", "careem")
+
+
+async def test_an_embed_link_without_a_board_is_not_a_company():
+    rejected = candidate_from_hit(
+        SearchHit("https://job-boards.greenhouse.io/embed/job_app?token=1", "Software Engineer"),
+        query_index=0,
+        roles=ROLES,
+    )
+
+    assert rejected is RejectReason.UNIDENTIFIED_EMPLOYER
 
 
 async def test_job_board_titles_and_first_party_careers_pages():
@@ -188,12 +213,14 @@ def _job(external_id, title, *, locations=("Remote",), links=(), description=Non
 class FakeBoards:
     """token -> jobs on a complete listing; "fail" for an unreadable board."""
 
-    def __init__(self, boards):
+    def __init__(self, boards, *, incomplete=False):
         self.boards = boards
+        self.incomplete = incomplete
         self.scanned: list[str] = []
 
     async def scan_boards(self, refs, prefer=None):
         now = datetime.now(UTC)
+        outcome = ScanOutcome.INCOMPLETE if self.incomplete else ScanOutcome.COMPLETE
         out = {}
         for ref in dict.fromkeys(refs):
             self.scanned.append(ref.token)
@@ -201,7 +228,7 @@ class FakeBoards:
             out[ref] = (
                 BoardScan.failed(ref, now, ScanReason.BOARD_NOT_FOUND)
                 if jobs == "fail"
-                else BoardScan(ref=ref, observed_at=now, outcome=ScanOutcome.COMPLETE, jobs=jobs)
+                else BoardScan(ref=ref, observed_at=now, outcome=outcome, jobs=jobs)
             )
         return out
 
@@ -331,7 +358,7 @@ async def test_unproven_closed_unreadable_and_unmatched_candidates_are_rejected(
     ]
     boards = FakeBoards(
         {
-            "gone": [_job("1", "Backend Engineer")],
+            "gone": [_job("1", "Account Executive")],
             "broken": "fail",
             "salesonly": [_job("1", "Account Executive")],
             "nameless": [_job("1", "Backend Engineer")],
@@ -350,6 +377,43 @@ async def test_unproven_closed_unreadable_and_unmatched_candidates_are_rejected(
         "no_matching_posting": 1,
         "unproven": 1,
     }
+
+
+async def test_a_gone_posting_falls_back_to_the_boards_closest_matching_role():
+    hit = SearchHit("https://boards.greenhouse.io/acme/jobs/9", "Backend Engineer at Acme")
+    boards = FakeBoards(
+        {
+            "acme": [
+                _job("1", "Data Engineer"),
+                _job("2", "Backend Engineer, Payments"),
+                _job("3", "Account Executive"),
+            ]
+        },
+        incomplete=True,
+    )
+    service, _ = _service(
+        {'"Backend Engineer"': [hit]}, known={("greenhouse", "acme"): "acme.com"}, boards=boards
+    )
+
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+
+    [candidate] = result.candidates
+    assert candidate.domain == "acme.com"
+    assert candidate.posting.external_id == "2"
+    assert "board_unreadable" not in result.rejected
+
+
+async def test_a_gone_posting_on_an_incomplete_board_with_nothing_else_is_not_confirmed():
+    hit = SearchHit("https://boards.greenhouse.io/acme/jobs/9", "Backend Engineer at Acme")
+    boards = FakeBoards({"acme": [_job("3", "Account Executive")]}, incomplete=True)
+    service, _ = _service(
+        {'"Backend Engineer"': [hit]}, known={("greenhouse", "acme"): "acme.com"}, boards=boards
+    )
+
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+
+    assert result.candidates == []
+    assert result.rejected == {"board_unreadable": 1}
 
 
 async def test_a_company_found_by_name_is_proven_through_the_board_its_site_links():
@@ -374,6 +438,26 @@ async def test_a_company_found_by_name_is_proven_through_the_board_its_site_link
     assert (acme.domain, acme.resolution) == ("acme.com", Resolution.CAREERS_PAGE_LINK)
     assert acme.proof_url == "https://acme.com/careers"
     assert acme.posting.title == "Backend Engineer"
+
+
+async def test_a_jobs_page_listing_other_companies_does_not_prove_ownership():
+    hit = SearchHit(
+        "https://www.linkedin.com/jobs/view/1", "Acme hiring Backend Engineer in Berlin | LinkedIn"
+    )
+    listed = ["job-boards.greenhouse.io/acme"] + [f"jobs.ashbyhq.com/customer{n}" for n in range(5)]
+    pages = FakePages(
+        sites={"acme.com": [("https://acme.com/jobs", _links(*listed), True)]},
+    )
+    service, _ = _service(
+        {'"Backend Engineer"': [hit], '"Acme"': [SearchHit("https://acme.com/")]},
+        boards=FakeBoards({"acme": [_job("1", "Backend Engineer")]}),
+        pages=pages,
+    )
+
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+
+    assert result.candidates == []
+    assert result.rejected == {"unproven": 1}
 
 
 async def test_unreadable_search_links_are_proven_by_their_title_name():
@@ -451,6 +535,114 @@ async def test_budget_stops_searching_without_failing():
     assert result.rejected["unproven"] >= 1
     assert "budget spent" in result.warnings[0]
     assert "budget_spent" in {t.get("outcome") for t in result.timings}
+
+
+class _TimingOut(FakeSearch):
+    """Olostep's gateway timing out on the searches in `failing` (all, if None)."""
+
+    def __init__(self, budget, answers, failing=None):
+        super().__init__(budget, answers)
+        self.failing = failing
+
+    async def search(self, query):
+        self.budget.reserve()
+        self.queries.append(query)
+        if self.failing is None or self.queries.index(query) in self.failing:
+            raise OlostepUnavailable("http_504")
+        return _HITS
+
+
+def _two_role_request():
+    return DiscoveryRequest(roles=("Backend Engineer", "Platform Engineer"))
+
+
+async def test_every_search_failing_is_a_provider_failure_not_an_empty_result():
+    service, _ = _service({})
+    service._search = _TimingOut(OlostepCallBudget(8), {})
+
+    with pytest.raises(DiscoveryProviderUnavailable):
+        await service.run(_two_role_request())
+    # Each of the two searches was tried twice.
+    assert service.usage.failures == 4
+
+
+class _TimesOutOnce(FakeSearch):
+    """Olostep timing out on a burst, then answering the same search."""
+
+    def __init__(self, budget, answers):
+        super().__init__(budget, answers)
+        self.attempts: dict[str, int] = {}
+
+    async def search(self, query):
+        self.budget.reserve()
+        self.queries.append(query)
+        self.attempts[query] = self.attempts.get(query, 0) + 1
+        if self.attempts[query] == 1:
+            raise OlostepUnavailable("http_504")
+        return _HITS
+
+
+async def test_searches_that_timed_out_are_retried_once_and_their_results_used():
+    service, _ = _service(
+        {}, boards=FakeBoards(_BOARDS), known={("greenhouse", "acme"): "acme.com"}
+    )
+    search = _TimesOutOnce(OlostepCallBudget(8), {})
+    service._search = search
+
+    result = await service.run(_two_role_request())
+
+    assert result.candidates, "the retry should have found the companies"
+    assert not any("searches failed" in warning for warning in result.warnings)
+    searches = list(dict.fromkeys(search.queries))[:2]
+    assert [search.attempts[query] for query in searches] == [2, 2]
+
+
+async def test_a_search_is_retried_only_once():
+    service, _ = _service({})
+    search = _TimingOut(OlostepCallBudget(8), {})
+    service._search = search
+
+    with pytest.raises(DiscoveryProviderUnavailable):
+        await service.run(_two_role_request())
+
+    assert len(search.queries) == 4  # two searches, each tried twice
+
+
+async def test_some_searches_failing_still_completes_and_says_so():
+    service, _ = _service(
+        {}, boards=FakeBoards(_BOARDS), known={("greenhouse", "acme"): "acme.com"}
+    )
+    service._search = _TimingOut(OlostepCallBudget(8), {}, failing={0})
+
+    result = await service.run(_two_role_request())
+
+    assert "1 of 2 searches failed" in result.warnings
+    assert service.usage.failures == 2
+
+
+async def test_failed_searches_do_not_hide_candidates_the_index_already_had():
+    indexed = Candidate(
+        source=CandidateSource.INDEX,
+        company_name=None,
+        domain="indexed.com",
+        resolution=Resolution.KNOWN_BOARD,
+        ats_provider="ashby",
+        ats_token="indexed",
+        posting_id="1",
+        posting=_job("1", "Backend Engineer"),
+        evidence=[HitEvidence(url="https://x/1", title=None, snippet=None, query_index=-1)],
+    )
+
+    async def index(request):
+        return [indexed]
+
+    service, _ = _service({}, index=index)
+    service._search = _TimingOut(OlostepCallBudget(8), {})
+
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+
+    assert [c.domain for c in result.candidates] == ["indexed.com"]
+    assert "1 of 1 searches failed" in result.warnings
 
 
 async def test_cache_hits_spend_no_budget():
@@ -607,6 +799,18 @@ async def test_job_records_provider_refusal(sessions, monkeypatch):
     monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
     monkeypatch.setattr(job, "_client", lambda budget: _Closing(Refusing(budget, {})))
     run = await _pending(sessions, "d-2")
+    await job.discover_companies({}, str(run.id))
+    await sessions.refresh(run)
+    assert (run.status, run.error_code) == ("failed", "provider_unavailable")
+
+
+async def test_job_records_a_search_outage_as_provider_unavailable(sessions, monkeypatch):
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "company_discovery_enabled", True)
+    monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
+    monkeypatch.setattr(job, "_client", lambda budget: _Closing(_TimingOut(budget, {})))
+    run = await _pending(sessions, "d-3")
     await job.discover_companies({}, str(run.id))
     await sessions.refresh(run)
     assert (run.status, run.error_code) == ("failed", "provider_unavailable")

@@ -123,6 +123,19 @@ def site_board_refs(page_html: str, base_url: str) -> set[BoardRef]:
     return refs
 
 
+# More distinct boards than one company runs: the page lists other companies'
+# jobs (customers, portfolio, a jobs aggregator). getcargo.ai/jobs linked 340
+# boards on 2026-11-29 and was recorded as owning every one of them.
+MAX_OWN_BOARDS_PER_PAGE = 4
+
+
+def own_board_refs(page_html: str, base_url: str) -> set[BoardRef]:
+    """The boards a page can prove belong to its own company: none when it names
+    more than MAX_OWN_BOARDS_PER_PAGE."""
+    refs = site_board_refs(page_html, base_url)
+    return refs if len(refs) <= MAX_OWN_BOARDS_PER_PAGE else set()
+
+
 def posting_link_domains(links: tuple[str, ...], company_name: str | None) -> list[str]:
     """Domains a posting links that match the company's name, most-linked
     first."""

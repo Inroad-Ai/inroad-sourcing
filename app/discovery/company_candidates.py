@@ -288,6 +288,11 @@ def candidate_from_hit(
         if not segments:
             return RejectReason.UNIDENTIFIED_EMPLOYER
         token = segments[0]
+        if provider == "greenhouse" and token == "embed":
+            # boards.greenhouse.io/embed/job_app?for=<board>&token=<job>: the board is in the query.
+            token = (parse_qs(parts.query).get("for") or [""])[0]
+            if not token:
+                return RejectReason.UNIDENTIFIED_EMPLOYER
         if _is_aggregator(token):
             return RejectReason.AGGREGATOR
         posting = posting_id(provider, hit.url)
