@@ -32,7 +32,9 @@ from app.net.containment import HostContainedTransport
 logger = logging.getLogger(__name__)
 usage_logger = logging.getLogger("app.olostep.usage")
 
-_RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+# 504 is not retried: Olostep answers it after its own ~30s upstream timeout
+# ("retry later"), so an immediate retry waits another 30s and spends budget.
+_RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503})
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
@@ -85,16 +87,22 @@ class OlostepClient:
 
     async def search(self, query: str) -> list[SearchHit]:
         body = await self._post("/searches", {"query": query})
-        # result.json_content is a JSON-encoded string (inroad-api's client
-        # documents this as the live shape).
-        raw = (body.get("result") or {}).get("json_content")
-        if not raw:
+        result = body.get("result") or {}
+        # `links` is the documented field. json_content is null on a normal
+        # search (the result is hosted instead) and only inline with zero data
+        # retention, so it is the fallback, not the source.
+        links = result.get("links")
+        if links is None:
+            raw = result.get("json_content")
+            if not raw:
+                return []
+            try:
+                parsed = json.loads(raw) if isinstance(raw, str) else raw
+            except json.JSONDecodeError:
+                raise OlostepRejected("search returned malformed JSON") from None
+            links = parsed.get("links", []) if isinstance(parsed, dict) else []
+        if not isinstance(links, list):
             return []
-        try:
-            parsed = json.loads(raw) if isinstance(raw, str) else raw
-        except json.JSONDecodeError:
-            raise OlostepRejected("search returned malformed JSON") from None
-        links = parsed.get("links", []) if isinstance(parsed, dict) else []
         return [
             SearchHit(
                 url=link["url"],
@@ -149,6 +157,8 @@ class OlostepClient:
         self._log(operation, status, None)
         if status in _RETRYABLE_STATUSES:
             raise _Retryable(f"http_{status}")
+        if status == 504:
+            raise OlostepUnavailable("http_504")
         if status in (401, 403):
             raise OlostepAuthError(f"http_{status}")
         if not 200 <= status < 300:

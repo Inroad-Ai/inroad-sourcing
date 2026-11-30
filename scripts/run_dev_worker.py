@@ -321,7 +321,7 @@ class MockBoards:
     """Network-free board scans for acceptance tests: every board lists one
     fixture posting per common role, in Berlin and remote worldwide."""
 
-    async def scan_boards(self, refs: Any) -> dict[BoardRef, BoardScan]:
+    async def scan_boards(self, refs: Any, *, prefer: Any = None) -> dict[BoardRef, BoardScan]:
         now = datetime.now(UTC)
         return {
             ref: BoardScan(

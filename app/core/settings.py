@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     # the Olostep key above, never one of inroad-api's. The research caller
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
-    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
+    company_discovery_max_calls_per_run: int = Field(default=12, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND

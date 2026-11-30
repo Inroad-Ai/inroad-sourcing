@@ -14,6 +14,7 @@ from app.ats.normalize import build_job, description_links
 from app.discovery.board_identity import (
     board_page_url,
     declared_site,
+    own_board_refs,
     posting_link_domains,
     site_board_refs,
 )
@@ -55,6 +56,18 @@ def test_company_pages_link_or_embed_their_boards():
         (JobProvider.LEVER, "anavationllc"),
         (JobProvider.GREENHOUSE, "gomotive"),
     }
+
+
+def test_a_page_listing_many_companies_boards_proves_none_of_them():
+    # getcargo.ai/jobs, 2026-11-29: customers' jobs, 340 boards, all recorded as Cargo's.
+    page = "".join(f'<a href="https://jobs.ashbyhq.com/customer{n}/job">x</a>' for n in range(5))
+    assert len(site_board_refs(page, "https://acme.com/jobs")) == 5
+    assert own_board_refs(page, "https://acme.com/jobs") == set()
+
+
+def test_a_company_with_a_few_boards_keeps_them():
+    page = "".join(f'<a href="https://jobs.lever.co/acme-{n}">x</a>' for n in range(4))
+    assert len(own_board_refs(page, "https://acme.com/careers")) == 4
 
 
 def test_a_posting_proves_only_a_site_whose_name_matches():

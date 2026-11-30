@@ -73,7 +73,8 @@ class DiscoveryCache(Protocol):
 
 
 class DiscoveryProviderUnavailable(Exception):
-    """The search provider refused the credential: nothing can be found."""
+    """The search provider refused the credential, or every search failed:
+    nothing can be found, and saying "no matches" would be a lie."""
 
 
 class CompanyDiscoveryService:
@@ -101,6 +102,7 @@ class CompanyDiscoveryService:
         self.usage = DiscoveryUsage(max_calls=budget.max_calls)
         self._rejected: dict[str, int] = {}
         self._warnings: list[str] = []
+        self._query_failures = 0
         self.timings = StageTimings()
         self._in_flight = asyncio.Semaphore(policy.max_concurrent_searches)
         self._names_searched: dict[bool, int] = {False: 0, True: 0}
@@ -140,9 +142,11 @@ class CompanyDiscoveryService:
         hits_seen = 0
         with self.timings.stage("queries", count=len(queries)):
             results = await asyncio.gather(
-                *(self._cached_search(query, kind="query") for query in queries)
+                *(self._search_with_outcome(query, kind="query") for query in queries)
             )
-            for index, hits in enumerate(results):
+            results = await self._retry_failed(queries, results)
+            self._query_failures = sum(1 for _, outcome in results if outcome == "failed")
+            for index, (hits, _outcome) in enumerate(results):
                 if hits is None:
                     continue  # budget spent before this query ran
                 for hit in hits[: self._policy.max_hits_per_query]:
@@ -152,6 +156,12 @@ class CompanyDiscoveryService:
                         self._reject(parsed)
                         continue
                     _merge(found, _key(parsed), parsed)
+
+        if queries and self._query_failures == len(queries) and not found:
+            open_web_task.cancel()
+            raise DiscoveryProviderUnavailable
+        if self._query_failures:
+            self._warnings.append(f"{self._query_failures} of {len(queries)} searches failed")
 
         for candidate in await open_web_task:
             _merge(found, _key(candidate), candidate)
@@ -234,9 +244,32 @@ class CompanyDiscoveryService:
 
     async def _cached_search(self, query: str, *, kind: str) -> list[SearchHit] | None:
         """None: the budget is spent. A failed search is an empty one."""
+        hits, _outcome = await self._search_with_outcome(query, kind=kind)
+        return hits
+
+    async def _search_with_outcome(
+        self, query: str, *, kind: str
+    ) -> tuple[list[SearchHit] | None, str]:
         with self.timings.stage("search", kind=kind) as timing:
             hits, timing["outcome"] = await self._search_once(query, kind=kind)
-            return hits
+            return hits, timing["outcome"]
+
+    async def _retry_failed(
+        self, queries: list[str], results: list[tuple[list[SearchHit] | None, str]]
+    ) -> list[tuple[list[SearchHit] | None, str]]:
+        """One more try, together, for the searches that failed: Olostep timed
+        out on all four of a burst on 2026-11-29 and answered three of the same
+        four one at a time."""
+        failed = [i for i, (_, outcome) in enumerate(results) if outcome == "failed"]
+        if not failed or not self._policy.retry_failed_queries:
+            return results
+        retried = await asyncio.gather(
+            *(self._search_with_outcome(queries[i], kind="query") for i in failed)
+        )
+        merged = list(results)
+        for index, result in zip(failed, retried, strict=True):
+            merged[index] = result
+        return merged
 
     async def _search_once(self, query: str, *, kind: str) -> tuple[list[SearchHit] | None, str]:
         key = f"sourcing:discovery:{kind}:{hashlib.sha256(query.encode()).hexdigest()}"
@@ -257,6 +290,8 @@ class CompanyDiscoveryService:
             raise DiscoveryProviderUnavailable from None
         except OlostepError as exc:
             self.usage.failures += 1
+            if kind == "query":
+                self._query_failures += 1
             logger.warning("discovery.search_failed", extra={"extra_fields": {"error": str(exc)}})
             return [], "failed"
         if kind in ("query", "open_web"):
