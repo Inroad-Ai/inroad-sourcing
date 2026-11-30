@@ -99,7 +99,7 @@ _CATALOG: tuple[DomainQuery, ...] = (
     ),
     DomainQuery(
         "fast-growing-teams",
-        "Fast-growing teams (10+ open jobs)",
+        "Companies with 10+ hiring signals",
         _SIGNAL,
         {"signal": "open_jobs", "threshold": 10},
     ),
@@ -108,7 +108,7 @@ _CATALOG: tuple[DomainQuery, ...] = (
     ),
     DomainQuery(
         "new-jobs-this-week",
-        "Companies with new job postings this week",
+        "Companies hiring this week",
         _SIGNAL,
         {"signal": "new_jobs", "days": 7},
     ),
