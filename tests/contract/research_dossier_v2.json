@@ -74,7 +74,7 @@
   },
   "partial_failures": [],
   "usage": [
-    {"provider": "llm", "operation": "extraction", "requests": 6, "retries": 1, "max_requests": null, "input_tokens": 7800, "output_tokens": 900, "cache_hits": null, "source": "provider_budget"},
-    {"provider": "olostep", "operation": "gap_fill", "requests": 1, "max_requests": 4, "input_tokens": null, "output_tokens": null, "cache_hits": 0, "source": "provider_budget"}
+    {"provider": "llm", "operation": "extraction", "requests": 6, "retries": 1, "max_requests": null, "input_tokens": 7800, "output_tokens": 900, "cache_hits": null, "failures": null, "searches": null, "scrapes": null, "refused_count": null, "source": "provider_budget"},
+    {"provider": "olostep", "operation": "gap_fill", "requests": 1, "max_requests": 4, "input_tokens": null, "output_tokens": null, "cache_hits": 0, "failures": 0, "searches": 1, "scrapes": 0, "refused_count": 0, "source": "provider_budget"}
   ]
 }

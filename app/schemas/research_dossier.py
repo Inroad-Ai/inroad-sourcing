@@ -139,6 +139,11 @@ class ProviderUsage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_hits: int | None = None
+    # Provider-call detail, set where the provider reports it (Olostep).
+    failures: int | None = None
+    searches: int | None = None
+    scrapes: int | None = None
+    refused_count: int | None = None
     # "provider_budget" (every billed request counted) or "task_results".
     source: str | None = None
 
