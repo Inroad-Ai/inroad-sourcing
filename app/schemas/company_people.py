@@ -106,6 +106,20 @@ class PersonView(_Strict):
 
 
 class Coverage(_Strict):
+    """What the last collection attempt for one provider did. Consumers map
+    these to user-facing states, so the values are a contract.
+
+    `last_attempt_outcome` (PeopleProviderOutcome, recorded values only):
+      - "succeeded": every candidate page was read; zero people means pages
+        were read and nobody is listed.
+      - "no_sources": no candidate page passed revalidation; nothing was read.
+      - "partial": some pages were read, some failed.
+      - "failed": the attempt could not look (see `last_failure_code`).
+      - None: never attempted.
+    `last_failure_code` is a PeopleFailureCode when the attempt was partial or
+    failed, else None.
+    """
+
     provider: str
     last_attempt_at: datetime | None = None
     last_attempt_outcome: str | None = None
