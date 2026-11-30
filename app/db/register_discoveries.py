@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict
+from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -50,6 +51,23 @@ async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDi
         .order_by(RegisterDiscovery.discovered_at)
         .limit(limit)
         .with_for_update(skip_locked=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def feed(
+    db: AsyncSession, *, source: str, since: datetime, limit: int
+) -> list[RegisterDiscovery]:
+    """Newest leads of one source that have a resolved domain."""
+    stmt = (
+        select(RegisterDiscovery)
+        .where(
+            RegisterDiscovery.source == source,
+            RegisterDiscovery.domain.is_not(None),
+            RegisterDiscovery.discovered_at >= since,
+        )
+        .order_by(RegisterDiscovery.discovered_at.desc())
+        .limit(limit)
     )
     return list((await db.scalars(stmt)).all())
 
