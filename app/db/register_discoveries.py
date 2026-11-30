@@ -54,6 +54,17 @@ async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDi
     return list((await db.scalars(stmt)).all())
 
 
+async def resolved_leads(db: AsyncSession, limit: int) -> list[tuple[str, str]]:
+    """(domain, company name) of the newest leads that have a domain."""
+    stmt = (
+        select(RegisterDiscovery.domain, RegisterDiscovery.company_name)
+        .where(RegisterDiscovery.domain.is_not(None))
+        .order_by(RegisterDiscovery.discovered_at.desc())
+        .limit(limit)
+    )
+    return [(domain, name) for domain, name in (await db.execute(stmt)).all() if domain]
+
+
 async def mark_processed(db: AsyncSession, id: uuid.UUID, domain: str | None) -> None:
     await db.execute(
         update(RegisterDiscovery)
