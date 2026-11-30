@@ -42,6 +42,18 @@ async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[R
     return list((await db.scalars(stmt)).all())
 
 
+async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDiscovery]:
+    """Oldest unprocessed rows across every source."""
+    stmt = (
+        select(RegisterDiscovery)
+        .where(RegisterDiscovery.processed.is_(False))
+        .order_by(RegisterDiscovery.discovered_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
 async def mark_processed(db: AsyncSession, id: uuid.UUID, domain: str | None) -> None:
     await db.execute(
         update(RegisterDiscovery)
