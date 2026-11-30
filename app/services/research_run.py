@@ -10,6 +10,7 @@ from datetime import timedelta
 from enum import StrEnum
 from uuid import UUID
 
+from arq import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.caller_quota import (
@@ -116,8 +117,10 @@ async def start_research_run(
     domain: str,
     request_id: str,
     max_age_seconds: int | None = None,
+    redis: ArqRedis | None = None,
 ) -> CompanyResearchResult:
-    """`caller` is the verified A-03 identity; nothing in the request body
+    """`redis`: the queue to enqueue on; a worker passes its own, as it has
+    no shared pool. `caller` is the verified A-03 identity; nothing in the request body
     can name a different owner. Idempotent per (caller, request_id). With
     `max_age_seconds`, a fresh or in-flight run of the caller's for the same
     domain is returned instead of starting another (`reused=True`)."""
@@ -172,7 +175,7 @@ async def start_research_run(
         return _to_result(run)
 
     logger.info("research.accepted", extra={"extra_fields": {**fields, "deduplicated": False}})
-    return _to_result(await _dispatch(db, run))
+    return _to_result(await _dispatch(db, run, redis))
 
 
 async def get_research_run(
@@ -271,7 +274,9 @@ async def retry_research_run(
     return _to_result(await _dispatch(db, reset))
 
 
-async def _dispatch(db: AsyncSession, run: ResearchRun) -> ResearchRun:
+async def _dispatch(
+    db: AsyncSession, run: ResearchRun, redis: ArqRedis | None = None
+) -> ResearchRun:
     """The run is committed before the job exists, so a worker can never see
     a job for a run that is not there. If the enqueue fails the run is
     failed `dispatch_failed` (retryable); if even that write fails, the
@@ -279,7 +284,7 @@ async def _dispatch(db: AsyncSession, run: ResearchRun) -> ResearchRun:
     whose run was already failed finds nothing to claim."""
     run_id, attempt = run.id, run.attempt
     try:
-        await get_redis_pool().enqueue_job(
+        await (redis or get_redis_pool()).enqueue_job(
             RESEARCH_JOB_NAME, str(run_id), _job_id=research_job_id(run_id, attempt)
         )
     except Exception:

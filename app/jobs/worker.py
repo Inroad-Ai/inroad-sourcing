@@ -39,6 +39,7 @@ from app.jobs.portfolio_intake import cron_job as portfolio_intake_cron
 from app.jobs.refresh_funding_index import cron_job as refresh_funding_index_cron
 from app.jobs.refresh_job_index import cron_job as refresh_job_index_cron
 from app.jobs.refresh_uk_sponsor_register import cron_job as refresh_uk_sponsor_register_cron
+from app.jobs.register_processing import cron_job as register_processing_cron
 from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
 from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
@@ -121,6 +122,7 @@ class WorkerSettings:
         bluesky_intake_cron(),
         uk_companies_house_intake_cron(),
         github_org_intake_cron(),
+        register_processing_cron(),
         nl_ind_intake_cron(),
     ]
     on_startup = _on_startup
