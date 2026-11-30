@@ -359,6 +359,9 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "company_discovery_runs",
             # The UK register of licensed sponsors, a visa-evidence label.
             "uk_licensed_sponsors",
+            # Register discovery leads (c3a7e19d5b42) and the Bluesky cursor (d8f1b6a24c97).
+            "register_discoveries",
+            "bluesky_intake_state",
             "people_page_revisions",
             "people_pages",
             "people_provider_attempts",
