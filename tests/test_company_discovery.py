@@ -802,6 +802,9 @@ async def test_job_records_provider_refusal(sessions, monkeypatch):
     await job.discover_companies({}, str(run.id))
     await sessions.refresh(run)
     assert (run.status, run.error_code) == ("failed", "provider_unavailable")
+    # The failed run still reports what it spent.
+    assert run.result["usage"]["provider"] == "olostep"
+    assert company_discovery_api.to_result(run).usage["max_calls"] > 0
 
 
 async def test_job_records_a_search_outage_as_provider_unavailable(sessions, monkeypatch):

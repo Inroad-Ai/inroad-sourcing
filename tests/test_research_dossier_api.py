@@ -42,7 +42,10 @@ def _fact(run_id, fact_type, value, extractor, key=None) -> StructuredFact:
     )
 
 
-def _crawl_summary(domain: str) -> dict:
+_AUGMENTATION = {"provider": "olostep", "calls": 2, "max_calls": 4, "cache_hits": 0}
+
+
+def _crawl_summary(domain: str, augmentation: dict | None = None) -> dict:
     now = datetime.now(UTC)
     return crawl_result_db.to_summary_dict(
         WebsiteCrawlResult(
@@ -53,7 +56,7 @@ def _crawl_summary(domain: str) -> dict:
             completed_at=now,
             stats=CrawlStats(requests_made=7),
             warnings=[],
-            augmentation={"provider": "olostep", "calls": 2, "max_calls": 4, "cache_hits": 0},
+            augmentation=augmentation or _AUGMENTATION,
         )
     )
 
@@ -68,6 +71,7 @@ async def _completed(
     facts=(),
     summary=None,
     careers_openings=None,
+    augmentation=None,
 ):
     run_id = (await create(c, API, request_id, domain=domain)).json()["id"]
     run_uuid = uuid.UUID(run_id)
@@ -98,7 +102,7 @@ async def _completed(
         db_session,
         claim=claim,
         discovery_result=None,
-        crawl_summary=_crawl_summary(domain),
+        crawl_summary=_crawl_summary(domain, augmentation),
         extraction_summary=summary,
         jobs_summary=None,
         careers_openings=careers_openings,
@@ -269,6 +273,68 @@ async def test_an_extractor_cut_off_by_the_deadline_is_not_reported_as_nothing_f
             "message": "extraction stopped at its deadline; results are partial",
         }
     ]
+
+
+async def test_olostep_gap_fill_failures_are_a_partial_failure_with_usage(
+    pool,  # noqa: F811
+    db_session,
+):
+    augmentation = {
+        **_AUGMENTATION,
+        "searches": 1,
+        "scrapes": 1,
+        "failures": 2,
+        "refused": ["robots: https://acme.com/team"],
+    }
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap", augmentation=augmentation)
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == [
+        {
+            "stage": "augmentation:olostep",
+            "code": "gap_fill_failed",
+            "message": "2 outside web lookups failed",
+        }
+    ]
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert (usage["failures"], usage["searches"], usage["scrapes"], usage["refused_count"]) == (
+        2,
+        1,
+        1,
+        1,
+    )
+    assert "robots" not in json.dumps(body["partial_failures"])
+
+
+async def test_olostep_refusals_alone_are_not_a_partial_failure(pool, db_session):  # noqa: F811
+    augmentation = {**_AUGMENTATION, "failures": 0, "refused": ["robots: https://acme.com/team"]}
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap-refused", augmentation=augmentation)
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == []
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert usage["refused_count"] == 1
+
+
+async def test_a_clean_olostep_gap_fill_reports_no_failure(pool, db_session):  # noqa: F811
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap-ok")
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == []
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert usage["failures"] is None and usage["refused_count"] == 0
+
+
+async def test_no_board_reason_does_not_name_a_fixed_provider_list():
+    from app.domain.research_dossier import openings_coverage
+
+    result = openings_coverage(
+        boards=0, ingestion_ran=True, scans_failed=0, openings=0, careers_page_openings=0
+    )
+    assert result.reason == "no supported job board is linked from the company's site"
 
 
 async def test_missing_pages_are_not_researched_not_negative(pool, db_session):  # noqa: F811

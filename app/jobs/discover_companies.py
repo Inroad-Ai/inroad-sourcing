@@ -204,14 +204,14 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
             result = await service.run(_request(claim.request))
         result.usage.llm_calls = llm_budget.calls
     except DiscoveryProviderUnavailable:
-        await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE)
+        await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE, _usage_only(service, budget))
         return
     except TimeoutError:
-        await fail(DiscoveryErrorCode.DEADLINE_EXCEEDED)
+        await fail(DiscoveryErrorCode.DEADLINE_EXCEEDED, _usage_only(service, budget))
         return
     except Exception:
         logger.exception("discovery.failed", extra={"extra_fields": {"run": run_id}})
-        await fail(DiscoveryErrorCode.UNEXPECTED_ERROR)
+        await fail(DiscoveryErrorCode.UNEXPECTED_ERROR, _usage_only(service, budget))
         raise
     finally:
         await client.aclose()
@@ -235,6 +235,13 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
             }
         },
     )
+
+
+def _usage_only(service: CompanyDiscoveryService, budget: OlostepCallBudget) -> dict[str, Any]:
+    """What a failed run still spent, so the failure reads as 'the provider
+    refused' or 'every search failed' rather than as nothing."""
+    service.usage.calls = budget.calls
+    return {"usage": service.usage.to_dict()}
 
 
 async def recover_discovery_runs(ctx: dict[str, Any]) -> None:

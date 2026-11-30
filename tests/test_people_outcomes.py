@@ -188,3 +188,13 @@ def test_verdicts(built, status, code):
 def test_one_report_per_provider():
     with pytest.raises(ValueError):
         derive_people_verdict([report(OUT.DISABLED), report(OUT.DISABLED)])
+
+
+def test_recorded_outcomes_the_api_maps_to_user_states_are_pinned():
+    # inroad-api reads Coverage.last_attempt_outcome by these exact strings:
+    # "no_sources" (no page found) vs "succeeded" (pages read; zero people
+    # means nobody listed). Renaming any of them breaks that mapping.
+    from app.models.people_collection_state import RECORDED_OUTCOMES
+
+    assert set(RECORDED_OUTCOMES) == {"succeeded", "no_sources", "partial", "failed"}
+    assert OUT.NO_SOURCES.value == "no_sources" and OUT.SUCCEEDED.value == "succeeded"

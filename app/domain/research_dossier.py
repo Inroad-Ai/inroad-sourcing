@@ -193,7 +193,7 @@ def openings_coverage(
     if boards == 0:
         return Coverage(
             CoverageStatus.NOT_RESEARCHED,
-            "no supported job board (Greenhouse, Lever, Ashby) is linked from the company's site",
+            "no supported job board is linked from the company's site",
         )
     if scans_failed and scans_failed >= boards:
         return Coverage(

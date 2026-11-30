@@ -267,7 +267,7 @@ async def get_research_dossier(
             for doc in sorted(documents, key=lambda doc: (doc.depth, doc.final_url))
         ],
         coverage=coverage,
-        partial_failures=_partial_failures(warnings, jobs_summary),
+        partial_failures=_partial_failures(warnings, jobs_summary, run.crawl_summary),
         usage=_usage(summary, run.crawl_summary, jobs_summary),
     )
 
@@ -332,7 +332,9 @@ def _leader(fact: DossierFact) -> DossierLeader:
 
 
 def _partial_failures(
-    warnings: list[dict[str, Any]], jobs_summary: dict[str, Any] | None
+    warnings: list[dict[str, Any]],
+    jobs_summary: dict[str, Any] | None,
+    crawl: dict[str, Any] | None = None,
 ) -> list[PartialFailure]:
     failures: dict[tuple[str, str], PartialFailure] = {}
     for warning in warnings:
@@ -355,7 +357,23 @@ def _partial_failures(
                 (stage, code),
                 PartialFailure(stage=stage, code=code, message="a job board could not be read"),
             )
+    gap_fill = _gap_fill_failure((crawl or {}).get("augmentation"))
+    if gap_fill is not None:
+        failures.setdefault((gap_fill.stage, gap_fill.code), gap_fill)
     return list(failures.values())
+
+
+def _gap_fill_failure(augmentation: dict[str, Any] | None) -> PartialFailure | None:
+    """Olostep gap-fill lookups that failed. Pages skipped on purpose (robots,
+    budget) are harmless and only show in the usage counters."""
+    failed = (augmentation or {}).get("failures") or 0
+    if not failed:
+        return None
+    return PartialFailure(
+        stage="augmentation:olostep",
+        code="gap_fill_failed",
+        message=f"{failed} outside web lookup{'s' if failed != 1 else ''} failed",
+    )
 
 
 def _usage(
@@ -393,6 +411,10 @@ def _usage(
                 requests=augmentation.get("calls", 0),
                 max_requests=augmentation.get("max_calls"),
                 cache_hits=augmentation.get("cache_hits"),
+                failures=augmentation.get("failures"),
+                searches=augmentation.get("searches"),
+                scrapes=augmentation.get("scrapes"),
+                refused_count=len(augmentation.get("refused") or []),
                 source="provider_budget",
             )
         )
