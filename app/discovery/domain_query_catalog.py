@@ -104,7 +104,10 @@ _CATALOG: tuple[DomainQuery, ...] = (
         {"signal": "open_jobs", "threshold": 10},
     ),
     DomainQuery(
-        "new-sec-form-d", "New SEC Form D filers", _SIGNAL, {"source": "sec_edgar", "days": 90}
+        "new-sec-form-d",
+        "US startups that just filed to raise funding",
+        _SIGNAL,
+        {"source": "sec_edgar", "days": 90},
     ),
     DomainQuery(
         "new-jobs-this-week",
@@ -114,7 +117,7 @@ _CATALOG: tuple[DomainQuery, ...] = (
     ),
     DomainQuery(
         "found-on-bluesky",
-        "Recently discovered on Bluesky",
+        "Companies recently spotted on Bluesky",
         _SIGNAL,
         {"source": "bluesky", "days": 30},
     ),
@@ -162,7 +165,7 @@ _CATALOG: tuple[DomainQuery, ...] = (
     ),
     DomainQuery(
         "nl-sponsors-tech",
-        "NL recognised sponsors in tech",
+        "Netherlands visa sponsors hiring in tech",
         _VISA,
         {"visa": "nl_sponsor", "industry": "tech"},
     ),
@@ -174,7 +177,7 @@ _CATALOG: tuple[DomainQuery, ...] = (
     ),
     DomainQuery(
         "nl-sponsors-developers",
-        "NL sponsors hiring developers",
+        "Netherlands visa sponsors hiring developers",
         _VISA,
         {"visa": "nl_sponsor", "role_keyword": "developer"},
     ),
