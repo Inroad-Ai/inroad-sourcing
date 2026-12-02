@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, not_, or_, select, true
+from sqlalchemy import and_, case, func, not_, or_, select, true, tuple_
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -319,3 +319,74 @@ async def described_external_ids(
         )
     )
     return frozenset(rows.scalars())
+
+
+@dataclass(frozen=True)
+class JobFeedRow:
+    id: UUID
+    domain: str
+    provider: str
+    board_token: str
+    external_id: str
+    title: str
+    source_url: str
+    locations: list[str]
+    workplace_type: str | None
+    department: str | None
+    employment_type: str | None
+    country: str | None
+    posted_at: datetime | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    description_text: str | None
+
+
+# The domain whose site linked the board first: a board reached from two
+# sites still names one company per posting.
+_FEED_DOMAIN = (
+    select(DomainJobBoard.domain)
+    .where(DomainJobBoard.board_id == JobPosting.board_id)
+    .order_by(DomainJobBoard.first_discovered_at, DomainJobBoard.domain)
+    .limit(1)
+    .correlate(JobPosting)
+    .scalar_subquery()
+)
+
+
+async def list_jobs_feed(
+    db: AsyncSession, *, after: tuple[datetime, UUID] | None, limit: int
+) -> list[JobFeedRow]:
+    """Open postings on boards a known domain linked, oldest seen first by
+    (first_seen_at, id), for a consumer that keeps its own position. A
+    closed posting is history, not an opening."""
+    query = (
+        select(
+            JobPosting.id,
+            _FEED_DOMAIN.label("domain"),
+            JobBoard.provider,
+            JobBoard.board_token,
+            JobPosting.external_id,
+            JobPosting.title,
+            JobPosting.source_url,
+            JobPosting.locations,
+            JobPosting.workplace_type,
+            JobPosting.department,
+            JobPosting.employment_type,
+            JobPosting.country,
+            JobPosting.posted_at,
+            JobPosting.first_seen_at,
+            JobPosting.last_seen_at,
+            JobPosting.description_text,
+        )
+        .join(JobBoard, JobBoard.id == JobPosting.board_id)
+        .where(
+            JobPosting.status == "open",
+            select(DomainJobBoard.domain)
+            .where(DomainJobBoard.board_id == JobPosting.board_id)
+            .exists(),
+        )
+    )
+    if after is not None:
+        query = query.where(tuple_(JobPosting.first_seen_at, JobPosting.id) > tuple_(*after))
+    query = query.order_by(JobPosting.first_seen_at, JobPosting.id).limit(limit)
+    return [JobFeedRow(**row._asdict()) for row in (await db.execute(query)).all()]
