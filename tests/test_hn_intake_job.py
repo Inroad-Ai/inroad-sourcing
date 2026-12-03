@@ -5,6 +5,7 @@ one run at a time. No intake really runs here."""
 from __future__ import annotations
 
 import logging
+from inspect import unwrap
 
 from app.core.settings import settings
 from app.jobs import hn_intake as job
@@ -53,7 +54,7 @@ def test_the_flag_defaults_off():
 
 
 def test_the_worker_runs_it_every_three_hours_one_at_a_time():
-    (cron,) = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.intake_hn_hiring]
+    (cron,) = [c for c in WorkerSettings.cron_jobs if unwrap(c.coroutine) is job.intake_hn_hiring]
     assert cron.hour == {0, 3, 6, 9, 12, 15, 18, 21} and cron.minute == job.CRON_MINUTE
     assert (cron.unique, cron.job_id, cron.run_at_startup) == (True, job.JOB_ID, False)
     assert cron.timeout_s == job.JOB_TIMEOUT_SECONDS
@@ -65,7 +66,7 @@ def test_the_local_worker_schedules_the_same_cron():
     from scripts.run_dev_worker import build_worker
 
     worker = build_worker(mock_olostep=True)
-    (local,) = [c for c in worker.cron_jobs if c.coroutine is job.intake_hn_hiring]
+    (local,) = [c for c in worker.cron_jobs if unwrap(c.coroutine) is job.intake_hn_hiring]
     production = job.cron_job()
     assert (local.hour, local.minute, local.job_id, local.unique, local.timeout_s) == (
         production.hour,

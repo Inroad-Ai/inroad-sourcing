@@ -445,6 +445,17 @@ matching (`inroad-docs` `docs/architecture/opportunity-feed.md` 3.1). Same
 and `SERVICE_AUTH_TRUSTED_ISSUERS` its public key. Public fields only, as
 everywhere here.
 
+## Admin endpoints
+
+`/internal/admin/*` (`app/api/internal_admin.py`) serves the admin deployment
+of `inroad-api` only: `admin:read` for stats, failures, sources, company and
+research-run summaries; `admin:write` for pausing, resuming and scanning a
+signal source. Callers come from `ADMIN_READ_CALLERS` / `ADMIN_WRITE_CALLERS`
+(empty by default, so the routes answer 403 until set to `["inroad-admin"]`).
+Write routes require the `Inroad-Admin-Actor` and `Inroad-Admin-Reason`
+headers and log them; nothing about the administrator is stored here. Queries
+live in `app/db/admin_reads.py`, which returns counts and run status only.
+
 ## Database rules
 
 - PostgreSQL only, accessed through SQLAlchemy 2.0 async plus asyncpg.

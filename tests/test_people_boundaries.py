@@ -181,6 +181,8 @@ _PEOPLE_PERSISTENCE = (
     "api/company_people.py",
     "schemas/company_people.py",
     "core/settings.py",
+    # Admin reads: run status and row counts only, never a person's fields.
+    "db/admin_reads.py",
 )
 
 

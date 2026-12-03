@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, func, literal, or_, select, union_all
@@ -36,10 +37,36 @@ async def run_counts(
     return result
 
 
+async def research_usage(
+    db: AsyncSession, *, start_at: datetime, end_at: datetime
+) -> list[tuple[datetime, dict[str, Any] | None, dict[str, Any] | None]]:
+    rows = await db.execute(
+        select(
+            ResearchRun.created_at,
+            ResearchRun.extraction_summary,
+            ResearchRun.crawl_summary,
+        ).where(ResearchRun.created_at >= start_at, ResearchRun.created_at < end_at)
+    )
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
+async def discovery_usage(
+    db: AsyncSession, *, start_at: datetime, end_at: datetime
+) -> list[tuple[datetime, dict[str, Any] | None]]:
+    rows = await db.execute(
+        select(CompanyDiscoveryRun.created_at, CompanyDiscoveryRun.result).where(
+            CompanyDiscoveryRun.created_at >= start_at,
+            CompanyDiscoveryRun.created_at < end_at,
+        )
+    )
+    return [(row[0], row[1]) for row in rows]
+
+
 async def failures(
     db: AsyncSession, *, before: tuple[datetime, UUID] | None, limit: int
 ) -> list[dict]:
     """Return one globally ordered failure feed, including partial collection runs."""
+
     def rows_for(kind: str, model, *, partial: bool = False):
         predicate = model.collection_status == "partial" if partial else model.status == "failed"
         return select(
@@ -54,16 +81,21 @@ async def failures(
 
     # Discovery runs deliberately have no domain; callers still receive their run id.
     discovery = select(
-        CompanyDiscoveryRun.id.label("id"), literal("discovery").label("kind"),
-        literal(None).label("domain"), CompanyDiscoveryRun.status.label("status"),
+        CompanyDiscoveryRun.id.label("id"),
+        literal("discovery").label("kind"),
+        literal(None).label("domain"),
+        CompanyDiscoveryRun.status.label("status"),
         CompanyDiscoveryRun.error_code.label("error_code"),
         CompanyDiscoveryRun.created_at.label("created_at"),
         CompanyDiscoveryRun.completed_at.label("completed_at"),
     ).where(CompanyDiscoveryRun.status == "failed")
     feed = union_all(
-        rows_for("research", ResearchRun), discovery,
-        rows_for("people", PeopleRun), rows_for("signals", SignalRun),
-        rows_for("people", PeopleRun, partial=True), rows_for("signals", SignalRun, partial=True),
+        rows_for("research", ResearchRun),
+        discovery,
+        rows_for("people", PeopleRun),
+        rows_for("signals", SignalRun),
+        rows_for("people", PeopleRun, partial=True),
+        rows_for("signals", SignalRun, partial=True),
     ).subquery()
     query = select(feed).order_by(feed.c.created_at.desc(), feed.c.id.desc())
     if before:
@@ -109,7 +141,9 @@ async def source_rollup(db: AsyncSession) -> dict[str, int]:
 async def paused_source_count(db: AsyncSession) -> int:
     return int(
         await db.scalar(
-            select(func.count()).select_from(SignalSource).where(SignalSource.paused_at.is_not(None))
+            select(func.count())
+            .select_from(SignalSource)
+            .where(SignalSource.paused_at.is_not(None))
         )
         or 0
     )
@@ -150,3 +184,7 @@ async def company_summary(
         or 0
     )
     return (runs[0] if runs else None), runs, people_count, signals_count
+
+
+async def research_run(db: AsyncSession, *, run_id: UUID) -> ResearchRun | None:
+    return await db.scalar(select(ResearchRun).where(ResearchRun.id == run_id))

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import sentry_sdk
 
 from app.core.settings import settings
 
+if TYPE_CHECKING:
+    from sentry_sdk.types import Event, Hint
 
-def _scrub_event(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
+
+def _scrub_event(event: Event, _hint: Hint) -> Event | None:
     event.pop("request", None)
     event.pop("user", None)
     return event

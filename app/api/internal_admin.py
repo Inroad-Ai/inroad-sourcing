@@ -13,13 +13,14 @@ from app.core.settings import settings
 from app.schemas.internal_admin import (
     AdminActionAccepted,
     AdminCompanySummary,
+    AdminResearchRunDetail,
     AdminRunPage,
     AdminSourceActionIn,
     AdminSourceItem,
     AdminSourcePage,
     AdminStats,
 )
-from app.services import internal_admin
+from app.services import internal_admin, internal_admin_research
 
 router = APIRouter(prefix="/internal/admin", tags=["internal-admin"])
 _read = require_service_caller(ServiceScope.ADMIN_READ, lambda: settings.admin_read_callers)
@@ -62,13 +63,18 @@ async def sources(
     )
 
 
-
-
 @router.get("/companies/{domain}", response_model=AdminCompanySummary)
 async def company(
     domain: str, _: object = Depends(_read), db: AsyncSession = Depends(get_db)
 ) -> AdminCompanySummary:
     return await internal_admin.company(db, domain=domain)
+
+
+@router.get("/research-runs/{run_id}", response_model=AdminResearchRunDetail)
+async def research_run(
+    run_id: UUID, _: object = Depends(_read), db: AsyncSession = Depends(get_db)
+) -> AdminResearchRunDetail:
+    return await internal_admin_research.research_run_detail(db, run_id=run_id)
 
 
 @router.post("/sources/{source_id}/pause", response_model=AdminSourceItem)

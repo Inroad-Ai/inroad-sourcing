@@ -429,7 +429,11 @@ def test_the_worker_registers_the_job_without_arq_retries():
     assert people[0].max_tries == 1
     assert people[0].timeout_s == job.JOB_TIMEOUT_SECONDS
     assert job.JOB_TIMEOUT_SECONDS > job.RUN_TIMEOUT_SECONDS + job.CANCELLATION_ALLOWANCE_SECONDS
-    sweeps = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.recover_people_runs]
+    sweeps = [
+        c
+        for c in WorkerSettings.cron_jobs
+        if inspect.unwrap(c.coroutine) is job.recover_people_runs
+    ]
     assert len(sweeps) == 1 and sweeps[0].run_at_startup is False
 
 
