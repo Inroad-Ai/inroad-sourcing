@@ -56,6 +56,7 @@ FACT_CATEGORY: dict[FactType, Category] = {
     FactType.FOUNDED_YEAR: Category.OVERVIEW,
     FactType.MISSION: Category.OVERVIEW,
     FactType.COMPANY_VALUE: Category.OVERVIEW,
+    FactType.COMPANY_SIZE: Category.OVERVIEW,
     FactType.TARGET_CUSTOMER: Category.PRODUCTS,
     FactType.PRODUCT: Category.PRODUCTS,
     FactType.TECHNOLOGY: Category.ENGINEERING,
@@ -149,6 +150,9 @@ class JobAvailability(StrEnum):
     # Open on record but missing from the latest scan: possibly filled.
     # Never treated as closed (closing needs two complete absences).
     NOT_SEEN_IN_LATEST_SCAN = "not_seen_in_latest_scan"
+    # Read off the company's own careers page by the run, when it links no
+    # job board: as current as that run, with no board state behind it.
+    LISTED_ON_CAREERS_PAGE = "listed_on_careers_page"
 
 
 def job_availability(
@@ -165,7 +169,12 @@ def job_availability(
 
 
 def openings_coverage(
-    *, boards: int, ingestion_ran: bool, scans_failed: int, openings: int
+    *,
+    boards: int,
+    ingestion_ran: bool,
+    scans_failed: int,
+    openings: int,
+    careers_page_openings: int = 0,
 ) -> Coverage:
     if openings:
         return Coverage(
@@ -173,12 +182,18 @@ def openings_coverage(
             "listed on the company's own job board, linked from its site",
             openings,
         )
+    if careers_page_openings:
+        return Coverage(
+            CoverageStatus.FOUND_VERIFIED,
+            "listed on the company's own careers page",
+            careers_page_openings,
+        )
     if not ingestion_ran:
         return Coverage(CoverageStatus.NOT_RESEARCHED, "job board ingestion is turned off")
     if boards == 0:
         return Coverage(
             CoverageStatus.NOT_RESEARCHED,
-            "no supported job board (Greenhouse, Lever, Ashby) is linked from the company's site",
+            "no supported job board is linked from the company's site",
         )
     if scans_failed and scans_failed >= boards:
         return Coverage(

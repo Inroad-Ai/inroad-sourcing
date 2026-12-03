@@ -7,6 +7,7 @@
   "researched_at": "2026-10-24T09:01:30Z",
   "company_name": "Acme",
   "homepage_url": "https://acme.com/",
+  "logo_url": "https://acme.com/apple-touch-icon.png",
   "overview": [
     {"fact_type": "company_name", "value": {"text": "Acme"}, "verification": "evidence_verified",
      "extractor": "company_profile", "provider": "gemini", "model": "gemini-3.5-flash-lite",
@@ -42,8 +43,13 @@
        "provider": "greenhouse", "department": "Engineering", "locations": ["Berlin", "Remote"],
        "workplace_type": "remote", "employment_type": "full_time", "posted_at": null,
        "first_seen_at": "2026-10-20T09:00:00Z", "last_seen_at": "2026-10-24T09:01:00Z",
-       "availability": "listed_in_latest_complete_scan",
-       "description_excerpt": "Build the routing service in Rust and Python."},
+       "availability": "listed_in_latest_complete_scan", "country": "DE",
+       "description_excerpt": "Build the routing service in Rust and Python.",
+       "contacts": [{"relation": "reports_to", "name": null, "title": "Head of Platform",
+                     "email": null,
+                     "excerpt": "You will report to our Head of Platform."}],
+       "skills": ["Python", "Rust"],
+       "visa_sponsorship": "not_stated", "relocation_support": "offered"},
       {"title": "Old Role", "url": "https://boards.greenhouse.io/acme/jobs/2",
        "provider": "greenhouse", "department": null, "locations": [], "workplace_type": null,
        "employment_type": null, "posted_at": null,
@@ -68,7 +74,7 @@
   },
   "partial_failures": [],
   "usage": [
-    {"provider": "llm", "operation": "extraction", "requests": 6, "retries": 1, "max_requests": null, "input_tokens": 7800, "output_tokens": 900, "cache_hits": null, "source": "provider_budget"},
-    {"provider": "olostep", "operation": "gap_fill", "requests": 1, "max_requests": 4, "input_tokens": null, "output_tokens": null, "cache_hits": 0, "source": "provider_budget"}
+    {"provider": "llm", "operation": "extraction", "requests": 6, "retries": 1, "max_requests": null, "input_tokens": 7800, "output_tokens": 900, "cache_hits": null, "failures": null, "searches": null, "scrapes": null, "refused_count": null, "source": "provider_budget"},
+    {"provider": "olostep", "operation": "gap_fill", "requests": 1, "max_requests": 4, "input_tokens": null, "output_tokens": null, "cache_hits": 0, "failures": 0, "searches": 1, "scrapes": 0, "refused_count": 0, "source": "provider_budget"}
   ]
 }

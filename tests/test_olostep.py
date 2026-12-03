@@ -127,6 +127,59 @@ async def test_search_parses_the_json_string_result():
     assert json.loads(api.requests[0].content) == {"query": "site:acme.com careers"}
 
 
+async def test_search_reads_the_documented_links_field():
+    reply = httpx.Response(
+        200,
+        json={
+            "result": {
+                "json_content": None,
+                "json_hosted_url": "https://files.olostep.test/search.json",
+                "links": [
+                    {"url": "https://jobs.lever.co/acme/1", "title": "Backend Engineer"},
+                    {"url": "https://jobs.lever.co/acme/2", "description": "Platform"},
+                    {"title": "no url, dropped"},
+                ],
+            }
+        },
+    )
+    api = Api(reply)
+    client = api.client(OlostepCallBudget(4))
+
+    hits = await client.search("backend engineer")
+    await client.aclose()
+
+    assert [hit.url for hit in hits] == [
+        "https://jobs.lever.co/acme/1",
+        "https://jobs.lever.co/acme/2",
+    ]
+    assert hits[0].title == "Backend Engineer"
+    assert hits[1].description == "Platform"
+
+
+async def test_a_search_with_no_links_and_no_content_has_no_hits():
+    api = Api(httpx.Response(200, json={"result": {"json_content": None, "links": []}}))
+    client = api.client(OlostepCallBudget(4))
+
+    assert await client.search("nothing") == []
+    await client.aclose()
+
+
+async def test_a_gateway_timeout_is_not_retried_and_costs_one_call():
+    timeout = httpx.Response(
+        504,
+        json={"code": "upstream_timeout", "detail": "The search provider timed out. Retry later."},
+    )
+    api = Api(timeout, search_reply("https://acme.com/never-read"))
+    budget = OlostepCallBudget(8)
+    client = api.client(budget)
+
+    with pytest.raises(OlostepUnavailable):
+        await client.search("backend engineer")
+    await client.aclose()
+
+    assert (len(api.requests), budget.calls) == (1, 1)
+
+
 async def test_a_spent_budget_sends_nothing():
     api = Api(scrape_reply("x"))
     client = api.client(OlostepCallBudget(0))

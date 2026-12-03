@@ -126,6 +126,17 @@ async def test_first_scan_creates_board_jobs_scan_and_association(db_session):
     assert (link.domain, link.discovery_source) == (DOMAIN, "careers_page_link")
 
 
+@pytest.mark.parametrize("provider", list(JobProvider))
+async def test_every_provider_board_can_be_stored(db_session, provider):
+    # job_boards_provider_check must list every JobProvider, or that
+    # provider's scans fail persist_failed on every run.
+    ref = BoardRef(provider=provider, token="acme")
+    report = await apply(db_session, scan([job("1")], observed_at=T0), ref=ref)
+
+    assert report.status is ApplyStatus.APPLIED
+    assert (await board(db_session, ref)).provider == provider.value
+
+
 async def test_scan_stats_are_recorded_including_skipped_descriptions(db_session):
     await apply(db_session, scan([job("1")], observed_at=T0))
     stats = (await db_session.scalar(select(JobBoardScan))).stats

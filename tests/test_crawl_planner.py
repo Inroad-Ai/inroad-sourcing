@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.crawl.crawl_planner import plan
+import pytest
+
+from app.crawl.crawl_planner import is_announcement, plan
+from app.discovery.prioritizer import priority_for
 from app.domain.website_crawl import CrawlPolicy, CrawlProvenance
 from app.domain.website_discovery import (
     DiscoveredPage,
@@ -124,3 +127,49 @@ def test_deterministic_ordering_across_repeated_calls() -> None:
     first = [t.normalized_url for t in plan(discovery, policy=policy)]
     second = [t.normalized_url for t in plan(discovery, policy=policy)]
     assert first == second
+
+
+def test_a_funding_announcement_is_read_before_second_core_pages_and_docs_come_last() -> None:
+    """infisical.com, 2026-11-05: two /docs pages took slots from /blog/series-b."""
+    pages = [
+        _page(path, page_type, priority=priority_for(page_type))
+        for path, page_type in [
+            ("/", PageType.HOME),
+            ("/about", PageType.ABOUT),
+            ("/platform/a", PageType.PRODUCT),
+            ("/platform/b", PageType.PRODUCT),
+            ("/careers", PageType.CAREERS),
+            ("/customers", PageType.CUSTOMERS),
+            ("/docs", PageType.DOCS),
+            ("/docs/api", PageType.DOCS),
+            ("/blog/series-b", PageType.BLOG),
+            ("/blog/vault-alternatives", PageType.BLOG),
+        ]
+    ]
+
+    seeds = plan(_discovery_result(pages), policy=CrawlPolicy(max_pages=8))
+
+    assert [seed.url.removeprefix("https://acme.com") for seed in seeds] == [
+        "/",
+        "/about",
+        "/platform/a",
+        "/careers",
+        "/customers",
+        "/blog/series-b",
+        "/platform/b",
+        "/blog/vault-alternatives",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "announces"),
+    [
+        ("/blog/series-b", True),
+        ("/news/acme-raises-20m", True),
+        ("/press/acme-acquires-widgets", True),
+        ("/blog/best-practices-for-launching-and-scaling", False),
+        ("/blog/25-000-github-stars", False),
+    ],
+)
+def test_an_announcement_is_known_by_its_slug(path: str, announces: bool) -> None:
+    assert is_announcement(f"https://acme.com{path}") is announces

@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.job_board import (
     DEFAULT_LIFECYCLE_POLICY,
     DEFAULT_PERSISTENCE_POLICY,
+    DETAIL_COLUMNS,
     ApplyReport,
     ApplyStatus,
     BoardDiscoverySource,
@@ -78,6 +79,7 @@ _CONTENT_COLUMNS = (
     "posted_at",
     "provider_updated_at",
     "description_text",
+    "country",
     "content_hash",
 )
 
@@ -295,6 +297,7 @@ def _job_row(
         "posted_at": job.posted_at,
         "provider_updated_at": job.provider_updated_at,
         "description_text": job.description_text,
+        "country": job.country,
         "content_hash": job.content_hash,
         "status": "open",
         "first_seen_at": observed_at,
@@ -314,16 +317,24 @@ async def _apply_presence(
     jobs = {job.external_id: job for job in scan.jobs}
 
     # Jobs whose description was skipped (HTML budget) have an unknown
-    # description, not an absent one: they are upserted separately so the
-    # stored text is preserved.
+    # description, not an absent one, and jobs whose detail was not read
+    # this scan have unknown DETAIL_COLUMNS: each kind is upserted
+    # separately so the stored values are preserved.
     for preserve_description in (False, True):
-        group = [
-            _job_row(job, board_id, observed_at, checked_at)
-            for job in jobs.values()
-            if job.description_skipped is preserve_description
-        ]
-        for start in range(0, len(group), _INSERT_CHUNK):
-            await _upsert_jobs(db, group[start : start + _INSERT_CHUNK], preserve_description)
+        for detail_skipped in (False, True):
+            group = [
+                _job_row(job, board_id, observed_at, checked_at)
+                for job in jobs.values()
+                if job.description_skipped is preserve_description
+                and job.detail_skipped is detail_skipped
+            ]
+            for start in range(0, len(group), _INSERT_CHUNK):
+                await _upsert_jobs(
+                    db,
+                    group[start : start + _INSERT_CHUNK],
+                    preserve_description,
+                    detail_skipped=detail_skipped,
+                )
 
     # Identified entries whose fields failed normalization are still proof
     # the job exists: refresh their presence so they are never read as absent.
@@ -338,7 +349,11 @@ async def _apply_presence(
 
 
 async def _upsert_jobs(
-    db: AsyncSession, rows: list[dict[str, Any]], preserve_description: bool
+    db: AsyncSession,
+    rows: list[dict[str, Any]],
+    preserve_description: bool,
+    *,
+    detail_skipped: bool = False,
 ) -> None:
     table = JobPosting.__table__
     stmt = pg_insert(JobPosting).values(rows)
@@ -353,6 +368,16 @@ async def _upsert_jobs(
         column: case((content_changed, new[column]), else_=table.c[column])
         for column in _CONTENT_COLUMNS
     }
+    if detail_skipped:
+        # The provider's per-job detail was not read this scan (Workday,
+        # iCIMS read a bounded number per scan): a detail column this scan
+        # left empty is unknown, so the stored value is kept; one the
+        # listing itself supplied still wins.
+        for column in DETAIL_COLUMNS:
+            set_[column] = case(
+                (content_changed, func.coalesce(new[column], table.c[column])),
+                else_=table.c[column],
+            )
     if preserve_description:
         # Other fields may legitimately have changed, but this scan could not
         # read the description, so the stored one is kept. content_hash is

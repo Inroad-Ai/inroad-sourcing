@@ -13,6 +13,8 @@ from arq.connections import RedisSettings
 from app.core.logging import configure_logging
 from app.core.settings import settings
 from app.core.telemetry import capture_exception, init_observability
+from app.jobs.bluesky_intake import cron_job as bluesky_intake_cron
+from app.jobs.canada_corporations_intake import cron_job as canada_corporations_intake_cron
 from app.jobs.collect_company_people import (
     JOB_MAX_TRIES,
     JOB_TIMEOUT_SECONDS,
@@ -29,11 +31,23 @@ from app.jobs.collect_company_signals import (
 from app.jobs.discover_companies import JOB_TIMEOUT_SECONDS as DISCOVERY_JOB_TIMEOUT_SECONDS
 from app.jobs.discover_companies import SWEEP_INTERVAL_MINUTES as DISCOVERY_SWEEP_MINUTES
 from app.jobs.discover_companies import discover_companies, recover_discovery_runs
+from app.jobs.github_org_intake import cron_job as github_org_intake_cron
 from app.jobs.hn_intake import cron_job as hn_intake_cron
+from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
+from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
+from app.jobs.job_description_retention import cron_job as job_description_retention_cron
+from app.jobs.nl_ind_intake import cron_job as nl_ind_intake_cron
+from app.jobs.portfolio_intake import cron_job as portfolio_intake_cron
+from app.jobs.refresh_funding_index import cron_job as refresh_funding_index_cron
+from app.jobs.refresh_job_index import cron_job as refresh_job_index_cron
+from app.jobs.refresh_uk_sponsor_register import cron_job as refresh_uk_sponsor_register_cron
 from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
 from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
 from app.jobs.research_company import recover_research_runs, research_company
+from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
+from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
+from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
 
 
 def _observe_job(job):
@@ -120,6 +134,24 @@ class WorkerSettings:
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
         # Its fixed job id keeps it to one run at a time across workers.
         _observe_cron(hn_intake_cron()),
+        _observe_cron(hn_job_intake_cron()),
+        _observe_cron(refresh_funding_index_cron()),
+        _observe_cron(portfolio_intake_cron()),
+        # Job index refresh: does nothing unless JOB_INDEX_REFRESH_ENABLED.
+        _observe_cron(refresh_job_index_cron()),
+        _observe_cron(job_description_retention_cron()),
+        # UK sponsor register: does nothing unless UK_SPONSOR_REGISTER_ENABLED.
+        _observe_cron(refresh_uk_sponsor_register_cron()),
+        # Company registers and Bluesky: each does nothing unless its
+        # *_INTAKE_ENABLED flag is on.
+        _observe_cron(sec_edgar_intake_cron()),
+        _observe_cron(ireland_cro_intake_cron()),
+        _observe_cron(singapore_acra_intake_cron()),
+        _observe_cron(canada_corporations_intake_cron()),
+        _observe_cron(bluesky_intake_cron()),
+        _observe_cron(uk_companies_house_intake_cron()),
+        _observe_cron(github_org_intake_cron()),
+        _observe_cron(nl_ind_intake_cron()),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

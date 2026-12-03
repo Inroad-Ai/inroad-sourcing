@@ -204,7 +204,7 @@ async def test_the_job_runs_under_the_limits_in_ctx(db_session, monkeypatch):
         seen["service"] = kwargs
         original_init(self, **kwargs)
 
-    async def fake_run(self, domain):
+    async def fake_run(self, domain, *, skip_extractors=frozenset()):
         return _fake_research_result(domain)
 
     monkeypatch.setattr(research_job, "AnthropicProvider", fake_provider)
@@ -234,7 +234,7 @@ async def test_a_job_without_limits_in_ctx_uses_the_defaults(db_session, monkeyp
         seen.update(kwargs)
         return runner.StubExtractionProvider()
 
-    async def fake_run(self, domain):
+    async def fake_run(self, domain, *, skip_extractors=frozenset()):
         return _fake_research_result(domain)
 
     monkeypatch.setattr(research_job, "AnthropicProvider", fake_provider)
@@ -331,7 +331,7 @@ async def _run_job_capturing_provider(db_session, monkeypatch, ctx, request_id):
         seen.update(kwargs)
         return runner.StubExtractionProvider()
 
-    async def fake_run(self, domain):
+    async def fake_run(self, domain, *, skip_extractors=frozenset()):
         return _fake_research_result(domain)
 
     monkeypatch.setattr(research_job, "AnthropicProvider", _refuse_anthropic)
@@ -429,7 +429,7 @@ async def _run_labelled(db_session, monkeypatch, caplog, *, ctx, gemini, request
         db_session, caller_service="inroad-api", request_id=request_id, domain="stripe.com"
     )
 
-    async def fake_run(self, domain):
+    async def fake_run(self, domain, *, skip_extractors=frozenset()):
         return _fake_research_result(domain)
 
     monkeypatch.setattr(research_job, "AnthropicProvider", _refuse_anthropic)

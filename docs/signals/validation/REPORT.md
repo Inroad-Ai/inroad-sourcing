@@ -1,5 +1,9 @@
 # Company signals (PR #7) - Stage 6 validation and audit report
 
+> The raw evidence files this report cites (`evidence/`) are not kept in the public
+> repository: they held real companies' crawl output. The counts and conclusions below
+> are the record; rerun the scripts named here to regenerate the files locally.
+
 | | |
 |---|---|
 | Date | 2026-10-21; live first-party requests 09:34-09:41 UTC |

@@ -28,6 +28,11 @@ class JobProvider(StrEnum):
     GREENHOUSE = "greenhouse"
     LEVER = "lever"
     ASHBY = "ashby"
+    SMARTRECRUITERS = "smartrecruiters"
+    WORKABLE = "workable"
+    RECRUITEE = "recruitee"
+    WORKDAY = "workday"
+    ICIMS = "icims"
 
 
 class BoardDiscoverySource(StrEnum):
@@ -37,6 +42,12 @@ class BoardDiscoverySource(StrEnum):
 
     CAREERS_PAGE_LINK = "careers_page_link"
     SITE_LINK = "site_link"
+    # The board's own page names the company's site (Ashby's public website,
+    # Lever's header logo link): the ATS account owner's own claim.
+    BOARD_SITE_LINK = "board_site_link"
+    # A posting on the board links the site, whose name matches the board's
+    # company. The weakest: postings also link partners and products.
+    POSTING_LINK = "posting_link"
 
     @property
     def rank(self) -> int:
@@ -44,8 +55,10 @@ class BoardDiscoverySource(StrEnum):
 
 
 _SOURCE_RANK = {
-    BoardDiscoverySource.CAREERS_PAGE_LINK: 2,
-    BoardDiscoverySource.SITE_LINK: 1,
+    BoardDiscoverySource.CAREERS_PAGE_LINK: 4,
+    BoardDiscoverySource.BOARD_SITE_LINK: 3,
+    BoardDiscoverySource.SITE_LINK: 2,
+    BoardDiscoverySource.POSTING_LINK: 1,
 }
 
 
@@ -125,6 +138,22 @@ class NormalizedJob:
     # stored description must be kept (see app.db.job_ingest). Not part of
     # content_hash and never persisted.
     description_skipped: bool = False
+    # ISO 3166-1 alpha-2: the provider's own country field, else the country
+    # a location names. None when nothing names one.
+    country: str | None = None
+    # Absolute links in the description HTML. Inert data, never fetched;
+    # domain proof reads their hosts. Not hashed, not persisted.
+    links: tuple[str, ...] = ()
+    # For providers whose listing lacks fields only a per-job detail read
+    # gives (Workday, iCIMS): this scan did not read this job's detail, so
+    # DETAIL_COLUMNS it left empty are unknown, not absent - a stored value
+    # is kept (see app.db.job_ingest). Not hashed, not persisted.
+    detail_skipped: bool = False
+
+
+# Columns a per-job detail read fills. When `detail_skipped`, each keeps its
+# stored value unless this scan supplied one.
+DETAIL_COLUMNS = ("description_text", "posted_at", "employment_type", "workplace_type", "country")
 
 
 class ScanOutcome(StrEnum):
@@ -171,6 +200,10 @@ class ScanStats:
     # Descriptions dropped because the scan's HTML-parsing budget ran out
     # (the jobs themselves are still ingested).
     descriptions_skipped: int = 0
+    # Per-job detail reads (Workday, iCIMS): made, and of those failed or
+    # unreadable (the job is still ingested from its listing entry).
+    details_read: int = 0
+    details_failed: int = 0
 
 
 @dataclass(frozen=True)
@@ -236,6 +269,15 @@ class JobBoardPolicy:
     # app.ats.normalize.TextBudget): at ~14 MB/s that is well under a
     # second of event-loop time for realistic HTML.
     max_html_chars_per_scan: int = 5_000_000
+    # Per-job detail reads, for providers whose listing has no description
+    # (Workday, iCIMS). A separate allowance from max_total_requests, so they
+    # can never starve another board's listing; they also stop once less
+    # than detail_min_remaining_seconds of the stage deadline is left. Jobs
+    # whose description is already stored are never re-read.
+    max_detail_reads_per_board: int = 20
+    max_total_detail_requests: int = 30
+    detail_concurrency: int = 4
+    detail_min_remaining_seconds: float = 15.0
     overall_timeout_seconds: float = 60.0
     connect_timeout_seconds: float = 5.0
     read_timeout_seconds: float = 10.0
@@ -322,6 +364,14 @@ class ApplyReport:
     absence_counted: bool = False
     # Set only with PERSIST_FAILED.
     error_code: PersistErrorCode | None = None
+
+
+class DescribedJobs(Protocol):
+    """External ids on a board that already have a stored description, so a
+    scan does not read their detail again. Implemented by the job layer.
+    Must not raise: on any failure it answers empty (read as usual)."""
+
+    async def described(self, ref: BoardRef) -> frozenset[str]: ...
 
 
 class JobScanSink(Protocol):

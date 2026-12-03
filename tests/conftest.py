@@ -48,7 +48,35 @@ def _llm_provider_is_anthropic(monkeypatch):
     monkeypatch.setattr(pg_settings, "anthropic_api_key", "")
     monkeypatch.setattr(pg_settings, "groq_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "modelscope_api_key", SecretStr(""))
-    monkeypatch.setattr(pg_settings, "company_discovery_enabled", False)
+    monkeypatch.setattr(pg_settings, "uk_companies_house_api_key", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "github_token", SecretStr(""))
+    # Every collector flag at its default (off), as in CI: a test that needs
+    # one on sets it itself. A local .env must not change what tests see.
+    for flag in (
+        "company_discovery_enabled",
+        "company_discovery_open_web_enabled",
+        "job_ingestion_enabled",
+        "job_index_refresh_enabled",
+        "job_description_retention_enabled",
+        "signal_collection_enabled",
+        "signal_provider_first_party_enabled",
+        "signal_provider_gdelt_enabled",
+        "signal_discovery_fallback_enabled",
+        "hn_intake_enabled",
+        "uk_sponsor_register_enabled",
+        "sec_edgar_intake_enabled",
+        "ireland_cro_intake_enabled",
+        "singapore_acra_intake_enabled",
+        "canada_corporations_intake_enabled",
+        "bluesky_intake_enabled",
+        "uk_companies_house_intake_enabled",
+        "nl_ind_register_enabled",
+        "github_org_intake_enabled",
+        "people_collection_enabled",
+        "people_provider_first_party_enabled",
+        "people_read_enabled",
+    ):
+        monkeypatch.setattr(pg_settings, flag, False)
 
 
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})

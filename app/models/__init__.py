@@ -1,9 +1,11 @@
 from app.models.base import Base
+from app.models.bluesky_intake_state import BlueskyIntakeState
 from app.models.company_discovery_run import CompanyDiscoveryRun
 from app.models.company_signal import CompanySignal
 from app.models.contact_channel import ContactChannel
 from app.models.domain_job_board import DomainJobBoard
 from app.models.evidence_excerpt import EvidenceExcerpt
+from app.models.funding_round import FundingIndexProgress, FundingRound, FundingRoundSource
 from app.models.hn_hiring_thread import HnHiringThread
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
@@ -21,6 +23,8 @@ from app.models.person import Person
 from app.models.person_affiliation import PersonAffiliation
 from app.models.person_listing_absence import PersonListingAbsence
 from app.models.person_role import PersonRole
+from app.models.portfolio import InvestorRead, PortfolioEntry
+from app.models.register_discovery import RegisterDiscovery
 from app.models.research_run import ResearchRun
 from app.models.signal_collection_state import SignalCollectionState
 from app.models.signal_evidence import SignalEvidence
@@ -35,14 +39,21 @@ from app.models.signal_source_revision import SignalSourceRevision
 from app.models.signal_status_event import SignalStatusEvent
 from app.models.source_document import SourceDocument
 from app.models.structured_fact import StructuredFact
+from app.models.uk_sponsor import UkLicensedSponsor
 
 __all__ = [
     "Base",
+    "BlueskyIntakeState",
     "CompanyDiscoveryRun",
     "CompanySignal",
     "ContactChannel",
     "DomainJobBoard",
     "EvidenceExcerpt",
+    "FundingIndexProgress",
+    "FundingRound",
+    "FundingRoundSource",
+    "InvestorRead",
+    "PortfolioEntry",
     "HnHiringThread",
     "JobBoard",
     "JobBoardScan",
@@ -60,6 +71,7 @@ __all__ = [
     "PersonAffiliation",
     "PersonListingAbsence",
     "PersonRole",
+    "RegisterDiscovery",
     "ResearchRun",
     "SignalCollectionState",
     "SignalEvidence",
@@ -74,4 +86,5 @@ __all__ = [
     "SignalStatusEvent",
     "SourceDocument",
     "StructuredFact",
+    "UkLicensedSponsor",
 ]

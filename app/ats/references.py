@@ -25,8 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from app.ats.detector import detect_board
-from app.discovery.homepage_parser import extract_links
+from app.discovery.board_identity import own_board_refs
 from app.domain.job_board import (
     BoardDiscoverySource,
     BoardRef,
@@ -56,10 +55,8 @@ def boards_from_documents(documents: Iterable[FetchedDocument]) -> list[Discover
         if source is None:
             continue
         html = document.raw_body.decode("utf-8", errors="replace")
-        for link in extract_links(html, document.final_url):
-            ref = detect_board(link.url)
-            if ref is None:
-                continue
+        # Links, embeds and board API URLs: the same reading discovery's proof uses.
+        for ref in own_board_refs(html, document.final_url):
             current = best.get(ref)
             if current is None or source.rank > current.source.rank:
                 best[ref] = DiscoveredBoard(

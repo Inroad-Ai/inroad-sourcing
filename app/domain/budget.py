@@ -149,6 +149,7 @@ class JobBoardBudget:
         self._policy = policy
         self._started_at = time.monotonic()
         self.requests_made = 0
+        self.detail_reads_made = 0
 
     def consume_request(self) -> None:
         self.check_deadline()
@@ -161,6 +162,18 @@ class JobBoardBudget:
     def remaining_time(self) -> float:
         elapsed = time.monotonic() - self._started_at
         return max(0.0, self._policy.overall_timeout_seconds - elapsed)
+
+    def try_reserve_detail_read(self) -> bool:
+        """One per-job detail read, from its own allowance (never
+        max_total_requests, which stays the listings'). False - stop reading
+        details, not an error - once the allowance is spent or too little
+        of the deadline is left to spend it safely."""
+        if self.remaining_time() < self._policy.detail_min_remaining_seconds:
+            return False
+        if self.detail_reads_made >= self._policy.max_total_detail_requests:
+            return False
+        self.detail_reads_made += 1
+        return True
 
     def check_deadline(self) -> None:
         if self.remaining_time() <= 0:

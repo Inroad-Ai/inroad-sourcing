@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.domain.job_board import EmploymentType, NormalizedJob, WorkplaceType
+from app.utils.countries import country_code
 
 MAX_TITLE_CHARS = 300
 MAX_URL_CHARS = 2048
@@ -27,6 +28,8 @@ MAX_LOCATIONS = 20
 MAX_LOCATION_CHARS = 200
 MAX_SHORT_TEXT_CHARS = 200
 MAX_DESCRIPTION_CHARS = 20_000
+MAX_LINKS = 30
+_HREF = re.compile(r"""href\s*=\s*["'](https?://[^"'\s<>]+)""", re.IGNORECASE)
 # Bound the HTML handed to the parser, not just its output: parsing cost
 # scales with input size.
 _MAX_HTML_INPUT_CHARS = 200_000
@@ -292,6 +295,8 @@ def build_job(
     provider_updated_at: datetime | None = None,
     description: Any = None,
     text_budget: TextBudget | None = None,
+    country: Any = None,
+    link_html: Iterable[Any] = (),
 ) -> NormalizedJob | None:
     """Assembles a NormalizedJob from already-extracted provider fields, or
     None when a required field (title, source_url) is unusable - the caller
@@ -303,10 +308,12 @@ def build_job(
         return None
 
     description_text, description_skipped = describe(description, budget=text_budget)
+    clean = clean_locations(locations)
     fields: dict[str, Any] = {
         "title": clean_title,
         "source_url": url,
-        "locations": clean_locations(locations),
+        "locations": clean,
+        "country": country_code(country) or next(filter(None, map(country_code, clean)), None),
         "workplace_type": workplace,
         "department": clean_str(department, max_chars=MAX_SHORT_TEXT_CHARS),
         "employment_type": employment,
@@ -318,8 +325,25 @@ def build_job(
         external_id=external_id,
         content_hash=_content_hash(fields),
         description_skipped=description_skipped,
+        links=description_links(link_html),
         **fields,
     )
+
+
+def description_links(values: Iterable[Any]) -> tuple[str, ...]:
+    """Distinct absolute hrefs from provider HTML, bounded. Read as text,
+    never fetched."""
+    seen: dict[str, None] = {}
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        for href in _HREF.findall(value[:MAX_DESCRIPTION_CHARS]):
+            url = safe_url(html.unescape(href))
+            if url is not None:
+                seen.setdefault(url)
+            if len(seen) >= MAX_LINKS:
+                return tuple(seen)
+    return tuple(seen)
 
 
 def _content_hash(fields: dict[str, Any]) -> str:

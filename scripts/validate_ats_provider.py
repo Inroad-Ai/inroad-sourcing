@@ -10,6 +10,11 @@ prints the observed facts as JSON.
     uv run python scripts/validate_ats_provider.py greenhouse <board-token>
     uv run python scripts/validate_ats_provider.py lever <site> [--region eu]
     uv run python scripts/validate_ats_provider.py ashby <board-name>
+    uv run python scripts/validate_ats_provider.py smartrecruiters <company-id>
+    uv run python scripts/validate_ats_provider.py workable <account-slug>
+    uv run python scripts/validate_ats_provider.py recruitee <company-subdomain>
+    uv run python scripts/validate_ats_provider.py workday <tenant>/<site> --region wd5
+    uv run python scripts/validate_ats_provider.py icims <portal-subdomain>
 
 Use a board with more than ~100 postings for the pagination/size checks, and
 only boards you are fine probing. What each fact decides is noted inline.
@@ -34,6 +39,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.ats.base import ScanAbort  # noqa: E402
+from app.ats.icims import parse_listing  # noqa: E402
 from app.ats.registry import default_adapters  # noqa: E402
 from app.domain.budget import JobBoardBudget  # noqa: E402
 from app.domain.job_board import (  # noqa: E402
@@ -44,14 +51,32 @@ from app.domain.job_board import (  # noqa: E402
 )
 from app.net.fetcher import FetchError, SafeFetcher  # noqa: E402
 
+_ICIMS_NEXT = re.compile(r"""<link\b[^>]*\brel\s*=\s*["']next["']""", re.I)
 _UUID_TAIL = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 
 
 async def probe(adapter, ref: BoardRef, fetcher: SafeFetcher, **url_kwargs) -> dict[str, Any]:
+    """One listing request, exactly as the adapter would make it: a GET for
+    the JSON providers, Workday's POST query (skip/limit become the body's
+    offset/limit), and for iCIMS a GET of the HTML page, parsed into
+    {"cards": [...], "has_next": bool} - or None when it is no listing."""
     budget = JobBoardBudget(DEFAULT_JOB_BOARD_POLICY)
-    url = adapter.listing_url(ref, **url_kwargs)
     try:
-        response = await fetcher.fetch(url, budget=budget, allowed_hosts=adapter.allowed_hosts(ref))
+        url = adapter.listing_url(ref, **url_kwargs)
+        hosts = adapter.allowed_hosts(ref)
+    except ScanAbort as exc:  # a token the adapter refuses: nothing is sent
+        return {"url": None, "fetch_error": exc.reason.value}
+    json_body = None
+    if ref.provider is JobProvider.WORKDAY:
+        query = {
+            "appliedFacets": {},
+            "limit": url_kwargs.get("limit") or 20,
+            "offset": url_kwargs.get("skip", 0),
+            "searchText": "",
+        }
+        json_body = json.dumps(query).encode()
+    try:
+        response = await fetcher.fetch(url, budget=budget, allowed_hosts=hosts, json_body=json_body)
     except FetchError as exc:
         return {"url": url, "fetch_error": exc.reason.value}
     result: dict[str, Any] = {
@@ -60,6 +85,9 @@ async def probe(adapter, ref: BoardRef, fetcher: SafeFetcher, **url_kwargs) -> d
         "content_type": response.content_type,
         "bytes": response.raw_size_bytes,
     }
+    if ref.provider is JobProvider.ICIMS:
+        result["payload"] = _icims_payload(response.body, next(iter(hosts)))
+        return result
     try:
         result["payload"] = json.loads(response.body)
     except ValueError:
@@ -67,11 +95,25 @@ async def probe(adapter, ref: BoardRef, fetcher: SafeFetcher, **url_kwargs) -> d
     return result
 
 
+def _icims_payload(body: bytes, host: str) -> dict[str, Any] | None:
+    page = body.decode("utf-8", errors="replace")
+    try:
+        cards = parse_listing(page, host)
+    except ScanAbort:
+        return None
+    return {"cards": cards, "has_next": bool(_ICIMS_NEXT.search(page))}
+
+
 def entries_of(payload: Any) -> list[Any] | None:
     if isinstance(payload, list):
         return payload
-    if isinstance(payload, dict) and isinstance(payload.get("jobs"), list):
-        return payload["jobs"]
+    if isinstance(payload, dict):
+        # Greenhouse/Workable use "jobs", SmartRecruiters "content",
+        # Recruitee "offers", Workday "jobPostings"; iCIMS is parsed to "cards".
+        for key in ("jobs", "content", "offers", "jobPostings", "cards"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return value
     return None
 
 
@@ -175,16 +217,165 @@ async def ashby_facts(adapter, ref, fetcher) -> dict[str, Any]:
     }
 
 
+async def smartrecruiters_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    first = await probe(adapter, ref, fetcher, skip=0, limit=100)
+    if (failed := unusable(JobProvider.SMARTRECRUITERS, first)) is not None:
+        return failed
+    payload = first.get("payload")
+    entries = entries_of(payload) or []
+    total = payload.get("totalFound") if isinstance(payload, dict) else None
+    return {
+        "listing_state": listing_state(JobProvider.SMARTRECRUITERS, first),
+        "entries": len(entries),
+        # total_field_verified: on a >100 job board totalFound should exceed
+        # the first page; equality here only proves it for small boards.
+        "total_found": total,
+        "released_date_in_list": any("releasedDate" in e for e in entries),
+        "company_identifier_in_list": all(
+            isinstance(e.get("company"), dict) and e["company"].get("identifier") for e in entries
+        ),
+        "id_types": sorted({type(e.get("id")).__name__ for e in entries}),
+        # end_of_list_by_empty_page: does paging past the end give empty content?
+        "offset_past_end": summarize(
+            await probe(adapter, ref, fetcher, skip=10**6, limit=100), JobProvider.SMARTRECRUITERS
+        ),
+    }
+
+
+async def workable_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    result = await probe(adapter, ref, fetcher)
+    if (failed := unusable(JobProvider.WORKABLE, result)) is not None:
+        return failed
+    entries = entries_of(result.get("payload")) or []
+    return {
+        "listing_state": listing_state(JobProvider.WORKABLE, result),
+        "entries": len(entries),
+        "shortcode_in_list": all("shortcode" in e for e in entries),
+        # single_response_complete: is there any paging hint, or is this all?
+        "description_present_with_details": any(e.get("description") for e in entries),
+        "published_on_in_list": any("published_on" in e for e in entries),
+        "id_types": sorted({type(e.get("shortcode")).__name__ for e in entries}),
+    }
+
+
+async def recruitee_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    result = await probe(adapter, ref, fetcher)
+    if (failed := unusable(JobProvider.RECRUITEE, result)) is not None:
+        return failed
+    entries = entries_of(result.get("payload")) or []
+    return {
+        "listing_state": listing_state(JobProvider.RECRUITEE, result),
+        "entries": len(entries),
+        "careers_url_in_list": all("careers_url" in e for e in entries),
+        "employment_type_code_in_list": any("employment_type_code" in e for e in entries),
+        "published_at_in_list": any("published_at" in e for e in entries),
+        "id_types": sorted({type(e.get("id")).__name__ for e in entries}),
+    }
+
+
+async def workday_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    first = await probe(adapter, ref, fetcher, skip=0, limit=20)
+    if (failed := unusable(JobProvider.WORKDAY, first)) is not None:
+        return failed
+    payload = first["payload"]
+    entries = entries_of(payload) or []
+    total = payload.get("total")
+    raw_second = await probe(adapter, ref, fetcher, skip=20, limit=20)
+    second_payload = raw_second.get("payload")
+    # Read before summarize(), which drops the payload.
+    second_total = second_payload.get("total") if isinstance(second_payload, dict) else None
+    second = summarize(raw_second, JobProvider.WORKDAY)
+    # end_of_list_by_empty_page: one page past the reported total.
+    past = summarize(
+        await probe(adapter, ref, fetcher, skip=(total or len(entries)) + 20, limit=20),
+        JobProvider.WORKDAY,
+    )
+    over = await probe(adapter, ref, fetcher, skip=0, limit=21)
+    return {
+        "listing_state": listing_state(JobProvider.WORKDAY, first),
+        "entries": len(entries),
+        # total_field_verified: is `total` the whole board, and only on page 1?
+        "total_on_first_page": total,
+        "second_page": {
+            "entries": second.get("entries"),
+            "listing_state": second.get("listing_state"),
+        },
+        "second_page_total": second_total,
+        "past_end_page": {"entries": past.get("entries"), "status": past.get("status")},
+        # MAX_PAGE_SIZE in app/ats/workday.py rests on this being refused.
+        "limit_21_status": over.get("status", over.get("fetch_error")),
+        "ids_derivable": sum(
+            adapter._entry_id(e) is not None for e in entries if isinstance(e, dict)
+        ),
+        "location_counts_not_places": sum(
+            1 for e in entries if isinstance(e, dict) and "Locations" in str(e.get("locationsText"))
+        ),
+    }
+
+
+async def icims_facts(adapter, ref, fetcher) -> dict[str, Any]:
+    first = await probe(adapter, ref, fetcher, skip=0)
+    if (failed := unusable(JobProvider.ICIMS, first)) is not None:
+        return failed
+    pages = [first["payload"]]
+    while pages[-1]["has_next"] and len(pages) < DEFAULT_JOB_BOARD_POLICY.max_pages_per_board:
+        nxt = await probe(adapter, ref, fetcher, skip=len(pages))
+        if listing_state(JobProvider.ICIMS, nxt) not in USABLE_STATES:
+            break
+        pages.append(nxt["payload"])
+    ids = [card["id"] for page in pages for card in page["cards"]]
+    # end_of_list: what a page past the last one returns (empty, or a repeat?).
+    past = await probe(adapter, ref, fetcher, skip=len(pages) + 5)
+    past_payload = past.get("payload") or {}
+    return {
+        "listing_state": listing_state(JobProvider.ICIMS, first),
+        "entries": len(first["payload"]["cards"]),
+        "pages_read": len(pages),
+        "last_page_has_no_next": not pages[-1]["has_next"],
+        "cards_total": len(ids),
+        "duplicate_ids_across_pages": len(ids) - len(set(ids)),
+        "past_end_page": {
+            "status": past.get("status", past.get("fetch_error")),
+            "cards": len(past_payload.get("cards", [])) if past_payload else None,
+            "repeats_seen_ids": bool(past_payload)
+            and bool({c["id"] for c in past_payload["cards"]} & set(ids)),
+        },
+    }
+
+
 FACTS = {
     JobProvider.GREENHOUSE: greenhouse_facts,
     JobProvider.LEVER: lever_facts,
     JobProvider.ASHBY: ashby_facts,
+    JobProvider.SMARTRECRUITERS: smartrecruiters_facts,
+    JobProvider.WORKABLE: workable_facts,
+    JobProvider.RECRUITEE: recruitee_facts,
+    JobProvider.WORKDAY: workday_facts,
+    JobProvider.ICIMS: icims_facts,
 }
+
+
+def _swapped(provider: JobProvider, token: str) -> str:
+    """The token with its case swapped. A Workday tenant is a host label
+    (case-insensitive by definition), so only its site is swapped."""
+    if provider is JobProvider.WORKDAY and "/" in token:
+        tenant, site = token.split("/", 1)
+        return f"{tenant}/{site.swapcase()}"
+    return token.swapcase()
+
+
+def _missing(provider: JobProvider, token: str) -> str:
+    """A board that does not exist. For Workday, an unknown site on the same
+    tenant: an unknown tenant would just be a host that does not resolve."""
+    name = f"nonexistent-{secrets.token_hex(6)}"
+    if provider is JobProvider.WORKDAY and "/" in token:
+        return f"{token.split('/', 1)[0]}/{name}"
+    return name
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("provider", choices=[p.value for p in JobProvider])
+    parser.add_argument("provider", choices=[p.value for p in FACTS])
     parser.add_argument("token")
     parser.add_argument("--region", default=GLOBAL_REGION)
     args = parser.parse_args()
@@ -194,8 +385,8 @@ async def main() -> None:
     ref = BoardRef(provider, args.token, args.region)
     fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY)
     try:
-        swapped = BoardRef(provider, args.token.swapcase(), args.region)
-        missing = BoardRef(provider, f"nonexistent-{secrets.token_hex(6)}", args.region)
+        swapped = BoardRef(provider, _swapped(provider, args.token), args.region)
+        missing = BoardRef(provider, _missing(provider, args.token), args.region)
         report = {
             "provider": provider.value,
             "board": await FACTS[provider](adapter, ref, fetcher),

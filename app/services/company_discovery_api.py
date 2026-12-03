@@ -104,6 +104,7 @@ def to_result(run: CompanyDiscoveryRun) -> CompanyDiscoveryResult:
         request_id=run.request_id,
         status=ResearchRunStatus(run.status),
         created_at=run.created_at,
+        started_at=run.started_at,
         completed_at=run.completed_at,
         error=(
             ResearchRunError(code=run.error_code, message=run.error_message or "")
@@ -120,4 +121,5 @@ def to_result(run: CompanyDiscoveryRun) -> CompanyDiscoveryResult:
         rejected=result.get("rejected", {}),
         usage=result.get("usage"),
         warnings=result.get("warnings", []),
+        timings=result.get("timings", []),
     )

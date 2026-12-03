@@ -12,6 +12,7 @@ from sqlalchemy import update
 
 from app.db import crawl_result as crawl_result_db
 from app.db import research_run as research_run_db
+from app.domain.extraction import ExtractorType
 from app.domain.research_outcomes import CLAIM_TTL, MAX_ATTEMPTS
 from app.domain.website_crawl import CrawlStats, WebsiteCrawlResult
 from app.models.domain_job_board import DomainJobBoard
@@ -20,6 +21,7 @@ from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
 from app.models.research_run import ResearchRun
 from app.models.structured_fact import StructuredFact
+from app.services import research_memory
 from tests.test_research_ownership import API, INTEL, as_, client, code, create, pool  # noqa: F401
 from tests.test_research_results_api import _document
 
@@ -40,7 +42,10 @@ def _fact(run_id, fact_type, value, extractor, key=None) -> StructuredFact:
     )
 
 
-def _crawl_summary(domain: str) -> dict:
+_AUGMENTATION = {"provider": "olostep", "calls": 2, "max_calls": 4, "cache_hits": 0}
+
+
+def _crawl_summary(domain: str, augmentation: dict | None = None) -> dict:
     now = datetime.now(UTC)
     return crawl_result_db.to_summary_dict(
         WebsiteCrawlResult(
@@ -51,13 +56,22 @@ def _crawl_summary(domain: str) -> dict:
             completed_at=now,
             stats=CrawlStats(requests_made=7),
             warnings=[],
-            augmentation={"provider": "olostep", "calls": 2, "max_calls": 4, "cache_hits": 0},
+            augmentation=augmentation or _AUGMENTATION,
         )
     )
 
 
 async def _completed(
-    c, db_session, request_id, *, domain="acme.com", pages=("home", "about"), facts=(), summary=None
+    c,
+    db_session,
+    request_id,
+    *,
+    domain="acme.com",
+    pages=("home", "about"),
+    facts=(),
+    summary=None,
+    careers_openings=None,
+    augmentation=None,
 ):
     run_id = (await create(c, API, request_id, domain=domain)).json()["id"]
     run_uuid = uuid.UUID(run_id)
@@ -88,9 +102,10 @@ async def _completed(
         db_session,
         claim=claim,
         discovery_result=None,
-        crawl_summary=_crawl_summary(domain),
+        crawl_summary=_crawl_summary(domain, augmentation),
         extraction_summary=summary,
         jobs_summary=None,
+        careers_openings=careers_openings,
     )
     return run_id
 
@@ -126,7 +141,10 @@ async def _board(db_session, domain, *, checked, complete, postings):
                 source_url=f"https://boards.greenhouse.io/acme/jobs/{i}",
                 locations=["Remote"],
                 department="Engineering",
-                description_text="Build things. " * 100,
+                description_text="You will report to our Head of Platform. "
+                + "We use Python and Postgres. "
+                + "Build things. " * 100,
+                country="DE",
                 content_hash=f"h{i}",
                 status=status,
                 first_seen_at=seen,
@@ -257,6 +275,68 @@ async def test_an_extractor_cut_off_by_the_deadline_is_not_reported_as_nothing_f
     ]
 
 
+async def test_olostep_gap_fill_failures_are_a_partial_failure_with_usage(
+    pool,  # noqa: F811
+    db_session,
+):
+    augmentation = {
+        **_AUGMENTATION,
+        "searches": 1,
+        "scrapes": 1,
+        "failures": 2,
+        "refused": ["robots: https://acme.com/team"],
+    }
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap", augmentation=augmentation)
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == [
+        {
+            "stage": "augmentation:olostep",
+            "code": "gap_fill_failed",
+            "message": "2 outside web lookups failed",
+        }
+    ]
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert (usage["failures"], usage["searches"], usage["scrapes"], usage["refused_count"]) == (
+        2,
+        1,
+        1,
+        1,
+    )
+    assert "robots" not in json.dumps(body["partial_failures"])
+
+
+async def test_olostep_refusals_alone_are_not_a_partial_failure(pool, db_session):  # noqa: F811
+    augmentation = {**_AUGMENTATION, "failures": 0, "refused": ["robots: https://acme.com/team"]}
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap-refused", augmentation=augmentation)
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == []
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert usage["refused_count"] == 1
+
+
+async def test_a_clean_olostep_gap_fill_reports_no_failure(pool, db_session):  # noqa: F811
+    async with client() as c:
+        run_id = await _completed(c, db_session, "dossier-gap-ok")
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    assert body["partial_failures"] == []
+    usage = {u["provider"]: u for u in body["usage"]}["olostep"]
+    assert usage["failures"] is None and usage["refused_count"] == 0
+
+
+async def test_no_board_reason_does_not_name_a_fixed_provider_list():
+    from app.domain.research_dossier import openings_coverage
+
+    result = openings_coverage(
+        boards=0, ingestion_ran=True, scans_failed=0, openings=0, careers_page_openings=0
+    )
+    assert result.reason == "no supported job board is linked from the company's site"
+
+
 async def test_missing_pages_are_not_researched_not_negative(pool, db_session):  # noqa: F811
     async with client() as c:
         run_id = await _completed(c, db_session, "dossier-2", pages=("home",))
@@ -297,6 +377,17 @@ async def test_openings_come_from_the_domains_boards_with_availability(
     assert hiring["openings"][0]["availability"] == "listed_in_latest_complete_scan"
     assert hiring["openings"][1]["availability"] == "not_seen_in_latest_scan"
     assert len(hiring["openings"][0]["description_excerpt"]) <= 500
+    assert hiring["openings"][0]["country"] == "DE"
+    assert hiring["openings"][0]["skills"] == ["Python", "PostgreSQL"]
+    assert hiring["openings"][0]["contacts"] == [
+        {
+            "relation": "reports_to",
+            "name": None,
+            "title": "Head of Platform",
+            "email": None,
+            "excerpt": "You will report to our Head of Platform.",
+        }
+    ]
     assert (hiring["open_postings"], hiring["closed_postings"]) == (2, 1)
     assert body["coverage"]["job_openings"]["status"] == "found_verified"
 
@@ -351,3 +442,99 @@ async def test_stale_runs_are_not_reused(pool, db_session):  # noqa: F811
         again = (await create(c, API, "stale-2", domain="acme.com", max_age_seconds=86400)).json()
 
     assert again["id"] != run_id and again["reused"] is False
+
+
+async def test_a_site_without_a_board_shows_the_openings_its_careers_page_lists(
+    pool,  # noqa: F811
+    db_session,
+):
+    opening = {
+        "title": "Backend Engineer",
+        "locations": ["Europe / Remote / Full-time"],
+        "url": "https://acme.com/careers",
+    }
+    async with client() as c:
+        run_id = await _completed(
+            c, db_session, "dossier-careers", pages=("home", "careers"), careers_openings=[opening]
+        )
+        body = (await c.get(f"/v1/company-research/{run_id}/dossier", headers=as_(API))).json()
+
+    (shown,) = body["hiring"]["openings"]
+    assert (shown["title"], shown["provider"], shown["availability"]) == (
+        "Backend Engineer",
+        "careers_page",
+        "listed_on_careers_page",
+    )
+    assert body["hiring"]["open_postings"] == 1
+    assert body["coverage"]["job_openings"]["status"] == "found_verified"
+    assert "careers page" in body["coverage"]["job_openings"]["reason"]
+
+
+async def test_a_category_a_rerun_did_not_produce_comes_from_the_earlier_run(
+    pool,  # noqa: F811
+    db_session,
+):
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    async with client() as c:
+        await _completed(c, db_session, "memory-1", facts=[description])
+        rerun_id = await _completed(c, db_session, "memory-2")
+        body = (await c.get(f"/v1/company-research/{rerun_id}/dossier", headers=as_(API))).json()
+
+    assert [f["value"]["text"] for f in body["overview"]] == ["Acme builds delivery robots."]
+    assert body["overview"][0]["evidence"][0]["source_url"] == "https://acme.com/home"
+    assert body["coverage"]["overview"]["status"] == "found_verified"
+    assert body["coverage"]["overview"]["reason"].startswith("from research on ")
+
+
+async def test_categories_still_fresh_are_not_extracted_again(pool, db_session):  # noqa: F811
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    async with client() as c:
+        await _completed(c, db_session, "fresh-1", facts=[description])
+    now = datetime.now(UTC) + timedelta(seconds=1)
+
+    fresh = await research_memory.fresh_extractors(
+        db_session, caller_service="inroad-api", domain="acme.com", now=now
+    )
+    stale = await research_memory.fresh_extractors(
+        db_session, caller_service="inroad-api", domain="acme.com", now=now + timedelta(days=8)
+    )
+
+    assert fresh == frozenset({ExtractorType.COMPANY_PROFILE})
+    assert stale == frozenset()
+
+
+async def test_an_extractor_the_provider_failed_is_not_fresh(pool, db_session):  # noqa: F811
+    """infisical.com, 2026-11-05: a Gemini 503 left the profile half read."""
+    description = (
+        "company_description",
+        {"text": "Acme builds delivery robots."},
+        "company_profile",
+        "home",
+        "Acme builds delivery robots.",
+    )
+    failed = {
+        "warnings": [{"code": "provider_failure", "extractor": "company_profile", "message": "503"}]
+    }
+    async with client() as c:
+        await _completed(c, db_session, "failed-1", facts=[description], summary=failed)
+
+    fresh = await research_memory.fresh_extractors(
+        db_session,
+        caller_service="inroad-api",
+        domain="acme.com",
+        now=datetime.now(UTC) + timedelta(seconds=1),
+    )
+
+    assert fresh == frozenset()

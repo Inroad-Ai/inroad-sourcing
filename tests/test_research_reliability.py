@@ -430,7 +430,7 @@ async def test_the_heartbeat_renews_while_research_runs(real_sessions, monkeypat
 
     monkeypatch.setattr(research_run_db, "renew_claim", counting_renew)
 
-    async def slow(self, domain: str) -> CompanyResearchResult:
+    async def slow(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         await asyncio.sleep(0.25)
         return _fake_research_result(domain)
 
@@ -453,7 +453,9 @@ async def test_a_lost_claim_cancels_research_and_writes_nothing(
 
     monkeypatch.setattr(research_run_db, "renew_claim", lost)
 
-    async def long_research(self, domain: str) -> CompanyResearchResult:
+    async def long_research(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         try:
             await asyncio.sleep(30)
         except asyncio.CancelledError:
@@ -482,7 +484,9 @@ async def test_failing_renewals_stop_research_before_the_lease_could_lapse(
 
     monkeypatch.setattr(research_run_db, "renew_claim", unreachable_db)
 
-    async def long_research(self, domain: str) -> CompanyResearchResult:
+    async def long_research(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         await asyncio.sleep(30)
         return _fake_research_result(domain)
 
@@ -501,7 +505,7 @@ async def test_a_cancelled_job_writes_nothing_and_recovery_re_offers_the_run(
     run_id = await _new_run(db_session, "job-cancelled")
     started = asyncio.Event()
 
-    async def hang(self, domain: str) -> CompanyResearchResult:
+    async def hang(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         started.set()
         await asyncio.sleep(3600)
         raise AssertionError("unreachable")
@@ -529,7 +533,7 @@ async def test_a_job_past_its_deadline_fails_the_run(db_session, monkeypatch):
     monkeypatch.setattr(job, "RESEARCH_DEADLINE_SECONDS", 0.05)
     run_id = await _new_run(db_session, "job-deadline")
 
-    async def slow(self, domain: str) -> CompanyResearchResult:
+    async def slow(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         await asyncio.sleep(3600)
         raise AssertionError("unreachable")
 
@@ -548,7 +552,9 @@ async def test_a_timeout_inside_research_is_an_unexpected_error(db_session, monk
     _patch_llm_provider(monkeypatch)
     run_id = await _new_run(db_session, "job-inner-timeout")
 
-    async def inner_timeout(self, domain: str) -> CompanyResearchResult:
+    async def inner_timeout(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         raise TimeoutError
 
     monkeypatch.setattr(CompanyResearchService, "run", inner_timeout)
@@ -564,7 +570,7 @@ async def test_a_stale_worker_cannot_complete_after_a_takeover(db_session, monke
     _patch_llm_provider(monkeypatch)
     run_id = await _new_run(db_session, "job-stale")
 
-    async def overtaken(self, domain: str) -> CompanyResearchResult:
+    async def overtaken(self, domain: str, *, skip_extractors=frozenset()) -> CompanyResearchResult:
         # This worker stalls; its lease runs out and another worker claims.
         await _expire(db_session, run_id)
         assert await _claim(db_session, run_id) is not None
@@ -595,7 +601,9 @@ async def test_a_stale_worker_cannot_fail_a_newer_attempt(db_session, monkeypatc
     _patch_llm_provider(monkeypatch)
     run_id = await _new_run(db_session, "job-stale-failure")
 
-    async def overtaken_then_crash(self, domain: str) -> CompanyResearchResult:
+    async def overtaken_then_crash(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         await _expire(db_session, run_id)
         assert await _claim(db_session, run_id) is not None
         raise ValueError("old worker crashes after losing the run")
@@ -614,7 +622,9 @@ async def test_redelivery_of_an_old_job_does_not_disturb_the_live_attempt(db_ses
     run_id = await _new_run(db_session, "job-redelivered")
     claim = await _claim(db_session, run_id)
 
-    async def unreachable(self, domain: str) -> CompanyResearchResult:
+    async def unreachable(
+        self, domain: str, *, skip_extractors=frozenset()
+    ) -> CompanyResearchResult:
         raise AssertionError("a held run must not be researched twice")
 
     monkeypatch.setattr(CompanyResearchService, "run", unreachable)

@@ -41,6 +41,9 @@ VERIFIED = ProviderCapabilities(
 ACME_GREENHOUSE = BoardRef(JobProvider.GREENHOUSE, "acme")
 ACME_LEVER = BoardRef(JobProvider.LEVER, "acme")
 ACME_ASHBY = BoardRef(JobProvider.ASHBY, "acme")
+ACME_SMARTRECRUITERS = BoardRef(JobProvider.SMARTRECRUITERS, "acme")
+ACME_WORKABLE = BoardRef(JobProvider.WORKABLE, "acme")
+ACME_RECRUITEE = BoardRef(JobProvider.RECRUITEE, "acme")
 
 
 def at(hours: float = 0, minutes: float = 0) -> datetime:
@@ -157,3 +160,85 @@ def ashby_job(job_id: str = "11111111-1111-1111-1111-111111111111", **overrides:
     }
     entry.update(overrides)
     return entry
+
+
+def smartrecruiters_posting(
+    posting_id: str = "744000157427223", name: str = "Engineer", **overrides: Any
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": posting_id,
+        "name": name,
+        "releasedDate": "2026-01-02T10:00:00.000Z",
+        "location": {
+            "city": "Berlin",
+            "region": "BE",
+            "country": "de",
+            "remote": False,
+            "hybrid": False,
+            "fullLocation": "Berlin, Germany",
+        },
+        "department": {"label": "Engineering"},
+        "typeOfEmployment": {"label": "Full-time"},
+        "company": {"identifier": "acme"},
+    }
+    entry.update(overrides)
+    return entry
+
+
+def smartrecruiters_payload(
+    entries: list[dict[str, Any]], *, total: int | None = None, offset: int = 0, limit: int = 100
+) -> dict:
+    return {
+        "offset": offset,
+        "limit": limit,
+        "totalFound": len(entries) if total is None else total,
+        "content": entries,
+    }
+
+
+def workable_job(shortcode: str = "81B46579FE", title: str = "Engineer", **overrides: Any) -> dict:
+    entry: dict[str, Any] = {
+        "title": title,
+        "shortcode": shortcode,
+        "employment_type": "Full-time",
+        "telecommuting": True,
+        "department": "Engineering",
+        "url": f"https://apply.workable.com/acme/j/{shortcode}/",
+        "shortlink": f"https://apply.workable.com/j/{shortcode}",
+        "published_on": "2026-01-02",
+        "locations": [{"country": "Germany", "city": "Berlin", "region": "BE"}],
+        "description": "<p>Build things.</p>",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def workable_account(jobs: list[dict[str, Any]], **overrides: Any) -> dict:
+    account: dict[str, Any] = {"name": "Acme", "description": "About Acme", "jobs": jobs}
+    account.update(overrides)
+    return account
+
+
+def recruitee_offer(offer_id: int = 2790209, title: str = "Engineer", **overrides: Any) -> dict:
+    entry: dict[str, Any] = {
+        "id": offer_id,
+        "title": title,
+        "slug": "engineer",
+        "careers_url": f"https://acme.recruitee.com/o/{offer_id}",
+        "department": "Engineering",
+        "employment_type_code": "fulltime_permanent",
+        "remote": True,
+        "hybrid": False,
+        "on_site": False,
+        "published_at": "2026-01-02 10:00:00 UTC",
+        "location": "Berlin, Germany",
+        "description": "<p>Build things.</p>",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def recruitee_payload(offers: list[dict[str, Any]], **overrides: Any) -> dict:
+    payload: dict[str, Any] = {"offers": offers}
+    payload.update(overrides)
+    return payload

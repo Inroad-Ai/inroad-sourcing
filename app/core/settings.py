@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     # the Olostep key above, never one of inroad-api's. The research caller
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
-    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
+    company_discovery_max_calls_per_run: int = Field(default=12, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND
@@ -101,12 +101,52 @@ class Settings(BaseSettings):
     signal_provider_first_party_enabled: bool = False
     signal_provider_gdelt_enabled: bool = False
     # The reduced discovery a signal run would do for a company with no
-    # registry and no recent research discovery. Off: it does not honour
-    # robots Disallow (docs/signals/DESIGN.md 15.3 gate 7).
+    # registry and no recent research discovery. Off until DESIGN.md 15.3's
+    # gates are recorded; its robots Disallow handling (gate 7) is website
+    # discovery's.
     signal_discovery_fallback_enabled: bool = False
     # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
     # Off: the cron then does nothing, and re-checks this on every run.
     hn_intake_enabled: bool = False
+    # Hacker News job stories (DESIGN.md section 19, "Job stories"). Same rules.
+    hn_job_intake_enabled: bool = False
+    # Funding index: funding signals merged into rounds (app/services/funding_index.py).
+    funding_index_enabled: bool = False
+    # Investor portfolio pages read weekly (app/services/portfolio_intake.py).
+    portfolio_intake_enabled: bool = False
+    # Job index refresh: re-scans boards whose owner discovery proved, so
+    # matches can answer from job_postings. Off: the cron then does nothing,
+    # and re-checks this on every run.
+    job_index_refresh_enabled: bool = False
+    job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
+    # Description retention: clears the full text of postings not seen on
+    # their board for this many days (rows stay). Off: the cron then does
+    # nothing, and re-checks this on every run.
+    job_description_retention_enabled: bool = False
+    job_description_retention_days: int = Field(default=30, ge=7, le=365)
+    # The UK register of licensed sponsors (gov.uk, Open Government Licence):
+    # a daily download, used only as a "licensed to sponsor" label. Off: the
+    # cron then does nothing, and re-checks this on every run.
+    uk_sponsor_register_enabled: bool = False
+    # Company-register intakes. Each is off by default; its cron then does
+    # nothing, and re-checks the flag on every run.
+    sec_edgar_intake_enabled: bool = False
+    ireland_cro_intake_enabled: bool = False
+    singapore_acra_intake_enabled: bool = False
+    canada_corporations_intake_enabled: bool = False
+    bluesky_intake_enabled: bool = False
+    uk_companies_house_intake_enabled: bool = False
+    nl_ind_register_enabled: bool = False
+    github_org_intake_enabled: bool = False
+    # Keys for the two keyed sources. SecretStr: never logged or echoed.
+    uk_companies_house_api_key: SecretStr = SecretStr("")
+    github_token: SecretStr = SecretStr("")
+    # SEC asks every caller to identify itself: set a contact you own.
+    sec_edgar_user_agent: str = "Inroad/1.0 (talhaatif573@gmail.com)"
+    # Company discovery's open-web search for onsite requests, read by the
+    # configured model (LLM_PROVIDER, gemini only for now) under a per-run
+    # call budget. Off: discovery searches ATS boards only.
+    company_discovery_open_web_enabled: bool = False
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

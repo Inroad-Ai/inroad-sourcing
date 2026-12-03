@@ -39,6 +39,7 @@ from app.services.hn_client import HnClient, HnFetchError
 from app.services.hn_ingest import HnPostRecorder, PostRecord
 from app.services.identity_matcher import MatchStopped
 from app.signals.hn import HnPost, HnThread
+from app.signals.hn_claims import thread_event_date
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,10 @@ class HnIntake:
                     return
                 try:
                     result = await self._recorder.record(
-                        post, thread, budget, retry_ambiguous=kind is PollKind.FINAL
+                        post,
+                        thread_event_date(post, thread),
+                        budget,
+                        retry_ambiguous=kind is PollKind.FINAL,
                     )
                 except MatchStopped as exc:
                     stopped = stopped or exc.code

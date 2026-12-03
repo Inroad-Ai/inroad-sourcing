@@ -342,6 +342,13 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "signal_identity_resolutions",
             "signal_mentions",
             "hn_hiring_threads",
+            # The funding index (a7c3e9f1b5d2), a read model over funding signals.
+            "funding_index_progress",
+            "funding_round_sources",
+            "funding_rounds",
+            # Investor portfolios (b9d4f2a6c8e1).
+            "investor_reads",
+            "portfolio_entries",
             # PR #8 (people and contact evidence); see test_people_migration.py.
             "contact_channels",
             "people_collection_states",
@@ -350,6 +357,11 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "people_page_observations",
             # Company discovery (c4f1d2a9e7b3).
             "company_discovery_runs",
+            # The UK register of licensed sponsors, a visa-evidence label.
+            "uk_licensed_sponsors",
+            # Register discovery leads (c3a7e19d5b42) and the Bluesky cursor (d8f1b6a24c97).
+            "register_discoveries",
+            "bluesky_intake_state",
             "people_page_revisions",
             "people_pages",
             "people_provider_attempts",

@@ -175,11 +175,41 @@ results, scope policy, classification/priority).
   fetched from this service in this PR - don't "helpfully" start crawling
   a discovered `careers.company.com` link without a deliberate decision
   to extend scope.
+- **Language consistency is deterministic, no LLM:** research output stays
+  in English. `SafeFetcher` sends `Accept-Language: en-US,en;q=0.9`,
+  `app/discovery/locale_filter.py` drops locale-prefixed translations
+  (`/de/about`) on English-default sites so they don't eat crawl slots
+  (only once an `/en/` page or a mirrored path like `/de/about` next to
+  `/about` proves the site uses prefixes: `/hr/benefits` alone is an
+  English page), `app/extraction/planner.py`
+  prefers English documents on English sites (falling back to all when a
+  site has none), and prompts require English fact text while
+  keeping evidence quotes verbatim. A non-English-default site is left
+  untouched so fully non-English companies still produce results.
 
 ## ATS job ingestion (PR #6)
 
-Deterministic ingestion of real job openings from the Greenhouse, Lever and
-Ashby boards a company's own site links to. No LLM, no browser, no matching.
+Deterministic ingestion of real job openings from the Greenhouse, Lever,
+Ashby, SmartRecruiters, Workable, Recruitee, Workday and iCIMS boards a
+company's own site links to. No LLM, no browser, no matching. Workday is the
+one adapter that POSTs (its CXS listing API takes no GET; `SafeFetcher`'s
+`json_body`, never following a redirect) and stores its data-center shard
+(`wd5`) as the board's `region` and `<tenant>/<site>` as its token; iCIMS has
+no public API, so its adapter parses the portal's server-rendered listing
+HTML (`/jobs/search?pr=N&in_iframe=1`). Neither listing carries
+descriptions, so both read each job's detail (Workday's CXS job JSON, the
+iCIMS page's JobPosting JSON-LD) through `JobBoardAdapter._read_details`:
+at most `max_detail_reads_per_board` (20) per scan, listing order, never a
+job whose description is already stored (`DescribedJobs`, looked up per
+board by the ingestion service), and in discovery only postings matching
+the searched roles. Detail reads have their own run-wide allowance
+(`max_total_detail_requests`), never `max_total_requests`, stop
+`detail_min_remaining_seconds` before the deadline, and never fail a scan.
+A job not read this scan is `detail_skipped`: its `DETAIL_COLUMNS` keep
+their stored values unless the listing supplied one (`job_ingest`). Workday
+links on the shared `<shard>.myworkdaysite.com/[locale/]recruiting/<tenant>/<site>`
+host are the same board (verified live) and map to the same ref. Both
+validation scripts probe Workday and iCIMS.
 Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
 
 - **Layering:** crawl (`app/services/website_crawl.py`) reads board links off
@@ -237,6 +267,14 @@ Off unless `JOB_INGESTION_ENABLED=true`. See README's "Job ingestion".
   Greenhouse sends `content` entity-escaped (`&lt;p&gt;...`); the Greenhouse
   adapter unescapes it (`normalize.unescape_markup`) so it is parsed as HTML -
   which also means it now counts against the HTML budget.
+- **Description retention:** `clear_stale_job_descriptions` (daily cron, off
+  unless `JOB_DESCRIPTION_RETENTION_ENABLED`) clears `description_text` of
+  postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) and resets their
+  `content_hash` so an unchanged posting that reappears is rewritten with its
+  text. Rows stay. Storage follows open jobs, not every job ever seen.
+  `job_postings_retention_idx` (partial, on `last_seen_at` where text is
+  stored; migration `c9e1f3a5b7d2`, built CONCURRENTLY) keeps the sweep an
+  index scan.
 - **Network:** adapters pass `allowed_hosts` to `SafeFetcher.fetch` - exact
   host, https, port 443, validated on every redirect hop, on top of (never
   instead of) the DNS/IP checks. Hosts are constants in the adapters, never
@@ -349,8 +387,18 @@ needs section 15's gates (retention, the bot page, the runtime role).
 DATABASE_URL - point it at a disposable database. The cron's fixed `job_id` is what keeps it to one run
 at a time: never remove it.
 
+- Job stories (`/v0/jobstories`, "Acme (YC W25) Is Hiring ...") are read by
+  their own cron (`app/jobs/hn_job_intake.py`, `app/services/hn_job_intake.py`,
+  off unless `HN_JOB_INTAKE_ENABLED`) through the same recorder and matcher;
+  their claims carry `hn_claims.JOB_STORY` (`hn-job-v1`) and are dated by the
+  day posted. DESIGN.md section 19, "Job stories".
 - Only the official API (`hacker-news.firebaseio.com`), never Algolia, in
   product code.
+- Investor portfolios (DESIGN.md section 19, "Investor portfolios"): only
+  investors in `app/domain/investors.py`, each added after its robots.txt
+  is checked; their own pages only, never an aggregator. Facts kept:
+  company name, website and first and last seen. Off unless
+  `PORTFOLIO_INTAKE_ENABLED`.
 - Only `whoishiring`'s "Who is hiring?" threads and their live top-level
   comments. "Who wants to be hired?" is never read, and a poster's
   username is never kept.
@@ -381,8 +429,11 @@ contract.
   an `availability`, closed postings never returned), per-category coverage
   and `fresh_until`, generic partial failures, provider usage. Coverage
   states describe the research, never the company. `/results` stays as it was.
-  The contract fixture in `tests/contract/` is shared with inroad-api; change
-  both copies together.
+  Each opening also carries its `country` and the people its text names
+  (`app/discovery/posting_contacts.py`: "reports to" titles, hiring
+  contacts; pure, computed at read time, an email kept only on the
+  company's domain). The contract fixture in `tests/contract/` is shared
+  with inroad-api; change both copies together.
 - **Freshness reuse:** `max_age_seconds` on `POST /v1/company-research`
   returns the caller's in-flight or recently completed run for the domain
   (`reused: true`) under a per-(caller, domain) advisory lock. 0 is a forced
@@ -390,11 +441,53 @@ contract.
 - **Usage accounting:** extraction takes the run's `LLMCallBudget`; the
   persisted `llm_calls`/tokens are the budget's (every billed request).
 - **Company discovery** (`/v1/company-discovery`, `discover_companies` job,
-  `company_discovery_runs`): open-web search through Olostep from a
-  structured, non-sensitive request; never fetches a hit; resolves domains by
-  hit host, known board, or a name search whose result must match the name.
+  `company_discovery_runs`): candidates from the job index first
+  (`app/services/job_index.py`), then open-web search through Olostep from a
+  structured, non-sensitive request. Every candidate is **proven** before it
+  is returned (`app/services/candidate_proof.py`): its posting is read from
+  its own ATS board through the ATS adapters (still listed, location,
+  workplace type, country, visa/relocation statement), and its domain is
+  shown to own the board - already associated, the board's own page names
+  it, a posting links a name-matching site, or the site's home/careers page
+  links or embeds the board. Unproven, closed or unreadable candidates are
+  rejected, never guessed; a name search alone is never proof. It never
+  fetches a hit's URL; it does fetch board pages (ATS hosts only) and the
+  checked domain's home and careers pages through `SafeFetcher`, robots.txt
+  first. Each proven board's scan is written to the job index with the
+  discovery claim held (`discovery_source` `board_site_link` /
+  `posting_link` are discovery's proofs). `refresh_job_index` (cron, off
+  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
+  For relocation requests, proof also reads company-level visa and
+  relocation statements (other postings, HN hiring headers, careers page).
+  Open-web discovery (`app/services/open_web_discovery.py`, off unless
+  `COMPANY_DISCOVERY_OPEN_WEB_ENABLED`, Gemini only, `DiscoveryPolicy.
+  max_llm_calls` per run): for onsite requests, a search with no ATS filter
+  is read by the model for the employers hiring, and a company with no ATS
+  board is proven by its own careers page listing the opening
+  (`careers_page_posting`). Nothing the model says is used without a quote
+  found verbatim in what it was given.
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
-  Ranking is not done here: that is inroad-api's matching Stage B.
+  Ranking and fit to a person are not done here: that is inroad-api's
+  matching Stage B.
+- **UK register of licensed sponsors** (`uk_licensed_sponsors`,
+  `refresh_uk_sponsor_register` cron, off unless
+  `UK_SPONSOR_REGISTER_ENABLED`): an approved external source, the gov.uk
+  CSV under the Open Government Licence v3.0 (attribution in
+  `app/discovery/uk_sponsor_register.ATTRIBUTION`). Two fixed gov.uk hosts
+  only. It names organisations, never domains: use it as a label for UK
+  postings matched by name keys, never as proof of an offer or an identity.
+- **Register discovery** (`register_discoveries`, one cron per source, each
+  off unless its `*_INTAKE_ENABLED` flag is set and re-checked every run):
+  SEC EDGAR Form D, Ireland CRO and Singapore ACRA (open-data portals),
+  Canada Corporations (bulk CSV), UK Companies House (key), GitHub
+  organisations (token) and Bluesky Jetstream. Each is a pure parser in
+  `app/discovery/` (Bluesky: `app/signals/`), a service over `SafeFetcher`
+  pinned to one host with `allowed_hosts`, and a cron with a fixed job id.
+  Keyed sources pass their header through `SafeFetcher(extra_headers=)`;
+  keys are `SecretStr` and never logged. A row is a lead, not a verified
+  company: no domain is guessed from a name. Bluesky keeps only company
+  link hosts from hiring posts, never the post text or the author, and
+  writes no signal.
 
 ## Structured LLM providers
 
@@ -505,7 +598,7 @@ template with placeholder values.
 
 Website discovery (PR #3), controlled crawling (PR #4), structured LLM
 extraction with evidence (PR #5) and ATS job ingestion for Greenhouse, Lever
-and Ashby (PR #6) exist. Company-signal collection, including first-party
+and Ashby (PR #6, plus SmartRecruiters, Workable, Recruitee, Workday and iCIMS) exist. Company-signal collection, including first-party
 news ingestion (PR #7), is built and disabled - see
 "Company signals" above for its scope. First-party people collection (PR #8,
 `/v1/company-people`, `docs/people/DESIGN.md`) exists and is off by default:

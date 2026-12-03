@@ -1,4 +1,5 @@
-"""Records Hacker News hiring posts (DESIGN.md section 19): each post as a
+"""Records Hacker News hiring posts, thread posts and job stories alike
+(DESIGN.md section 19): each post as a
 source item with its revision, the company it mentions, a decision about
 which domain that is, and - only for a resolved decision - a hiring signal
 for that domain.
@@ -43,11 +44,12 @@ from app.db.transaction_limits import bound_waits, db_clock
 from app.domain.budget import FeedBudget
 from app.domain.job_board import DEFAULT_PERSISTENCE_POLICY, PersistencePolicy
 from app.domain.signal_identity import Mention, Resolution, ResolutionStatus
-from app.domain.signals import SignalProvider, SourceItem, source_key_for_url
+from app.domain.signals import EventDate, SignalProvider, SourceItem, source_key_for_url
 from app.services.identity_matcher import MatchResult
-from app.signals.hn import HnPost, HnThread
+from app.signals.hn import HnPost
 from app.signals.hn_claims import (
-    HIRING_CLAIM_VERSION,
+    THREAD_POST,
+    ClaimRule,
     hiring_claim,
     mention_of,
     post_url,
@@ -93,15 +95,19 @@ class HnPostRecorder:
     async def record(
         self,
         post: HnPost,
-        thread: HnThread,
+        event_date: EventDate,
         budget: FeedBudget,
         *,
+        rule: ClaimRule = THREAD_POST,
         retry_ambiguous: bool = False,
     ) -> PostRecord:
-        """Raises MatchStopped when the budget or deadline runs out before a
-        needed decision: the post is stored, its decision is left for the
-        next pass."""
-        stored = await self._store(post)
+        """`event_date` and `rule` date the claim and name the rules that
+        made it (`hn_claims.thread_event_date` / `THREAD_POST` for a thread
+        post, `job_event_date` / `JOB_STORY` for a job story). Raises
+        MatchStopped when the budget or deadline runs out before a needed
+        decision: the post is stored, its decision is left for the next
+        pass."""
+        stored = await self._store(post, rule)
         if stored is None:
             return PostRecord(stored=False, decision=None, decided_now=False, signal_id=None)
         if stored.mention is None or stored.mention_id is None:
@@ -123,7 +129,7 @@ class HnPostRecorder:
         signal_id, retired = None, 0
         if decided_now or decision.status is ResolutionStatus.RESOLVED:
             signal_id, retired = await self._decide(
-                post, thread, stored, decision, record=decided_now
+                post, event_date, rule, stored, decision, record=decided_now
             )
         return PostRecord(
             stored=True,
@@ -152,7 +158,7 @@ class HnPostRecorder:
             await db.commit()
         return tally.signals_invalidated
 
-    async def _store(self, post: HnPost) -> _Stored | None:
+    async def _store(self, post: HnPost, rule: ClaimRule) -> _Stored | None:
         async with self._sessions() as db:
             await bound_waits(db, self._persistence)
             now = await db_clock(db)
@@ -165,7 +171,7 @@ class HnPostRecorder:
             tally = ApplyTally()
             if mention is None:
                 # This revision names no company: no earlier claim stands.
-                await _retire_absent(db, head, set(), tally)
+                await _retire_absent(db, head, set(), rule, tally)
             else:
                 mention_id = await identity_db.record_mention(
                     db, source_item_id=head.item_id, revision_id=head.revision_id, mention=mention
@@ -178,7 +184,8 @@ class HnPostRecorder:
     async def _decide(
         self,
         post: HnPost,
-        thread: HnThread,
+        event_date: EventDate,
+        rule: ClaimRule,
         stored: _Stored,
         decision: Resolution,
         *,
@@ -197,7 +204,7 @@ class HnPostRecorder:
             if decision.status is ResolutionStatus.RESOLVED:
                 signal_id = await observe_claim(
                     db,
-                    hiring_claim(post, thread, stored.source, decision),
+                    hiring_claim(post, event_date, rule, stored.source, decision),
                     stored.head,
                     attempt_id=None,
                     run_id=None,
@@ -205,13 +212,13 @@ class HnPostRecorder:
                 )
             if decision.status is not ResolutionStatus.AMBIGUOUS:
                 seen = {signal_id} if signal_id is not None else set()
-                await _retire_absent(db, stored.head, seen, tally)
+                await _retire_absent(db, stored.head, seen, rule, tally)
             await db.commit()
         return signal_id, tally.signals_invalidated
 
 
 async def _retire_absent(
-    db: AsyncSession, head: SourceHead, seen: set[UUID], tally: ApplyTally
+    db: AsyncSession, head: SourceHead, seen: set[UUID], rule: ClaimRule, tally: ApplyTally
 ) -> None:
     """Invalidate this post's claims, for any domain, that revision `head`
     does not make (`seen` holds the one it does)."""
@@ -220,7 +227,7 @@ async def _retire_absent(
         head=head,
         seen=seen,
         domain=None,
-        classifier_version=HIRING_CLAIM_VERSION,
+        classifier_version=rule.version,
         run_id=None,
         tally=tally,
     )

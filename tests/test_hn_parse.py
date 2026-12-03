@@ -78,6 +78,7 @@ def test_an_item_keeps_the_fields_the_parser_needs():
         title=None,
         text="hi",
         parent=3,
+        url=None,
         kids=(8, 9),
         deleted=False,
         dead=False,

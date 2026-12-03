@@ -60,6 +60,17 @@ class DossierJobBoard(BaseModel):
     last_complete_scan_at: datetime | None = None
 
 
+class DossierPostingContact(BaseModel):
+    """Someone the posting itself names: who the role reports to, or who to
+    contact about it (app/discovery/posting_contacts.py)."""
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class DossierJobOpening(BaseModel):
     title: str
     url: str
@@ -73,7 +84,15 @@ class DossierJobOpening(BaseModel):
     last_seen_at: datetime
     # app/domain/research_dossier.JobAvailability
     availability: str
+    country: str | None = None
     description_excerpt: str | None = None
+    contacts: list[DossierPostingContact] = Field(default_factory=list)
+    # Technologies the posting names (app/discovery/posting_skills.py).
+    skills: list[str] = Field(default_factory=list)
+    # What the posting's own text says about a visa or relocation help
+    # (app/discovery/visa_statement.py): offered, not_offered or not_stated.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class DossierHiring(BaseModel):
@@ -120,6 +139,11 @@ class ProviderUsage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_hits: int | None = None
+    # Provider-call detail, set where the provider reports it (Olostep).
+    failures: int | None = None
+    searches: int | None = None
+    scrapes: int | None = None
+    refused_count: int | None = None
     # "provider_budget" (every billed request counted) or "task_results".
     source: str | None = None
 
@@ -133,6 +157,8 @@ class CompanyResearchDossier(BaseModel):
     researched_at: datetime | None = None
     company_name: str | None = None
     homepage_url: str | None = None
+    # The homepage's own icon (apple-touch-icon, else favicon), https only.
+    logo_url: str | None = None
     overview: list[DossierFact] = Field(default_factory=list)
     products: list[DossierProduct] = Field(default_factory=list)
     leadership: list[DossierLeader] = Field(default_factory=list)

@@ -55,7 +55,7 @@ class ExtractorType(StrEnum):
 # is a deliberate decision about that extractor's prompt changing, never
 # about the persisted schema shape - see EXTRACTION_SCHEMA_VERSION for that.
 EXTRACTOR_VERSIONS: dict[ExtractorType, str] = {
-    ExtractorType.COMPANY_PROFILE: "v1",
+    ExtractorType.COMPANY_PROFILE: "v2",
     ExtractorType.PRODUCTS: "v1",
     ExtractorType.ENGINEERING: "v1",
     ExtractorType.HIRING: "v1",
@@ -91,6 +91,7 @@ class FactType(StrEnum):
     FOUNDED_YEAR = "founded_year"
     MISSION = "mission"
     COMPANY_VALUE = "company_value"
+    COMPANY_SIZE = "company_size"
     PRODUCT = "product"
     TARGET_CUSTOMER = "target_customer"
     TECHNOLOGY = "technology"
@@ -122,6 +123,7 @@ FACT_CARDINALITY: dict[FactType, FactCardinality] = {
     FactType.HEADQUARTERS: FactCardinality.SINGLETON,
     FactType.FOUNDED_YEAR: FactCardinality.SINGLETON,
     FactType.MISSION: FactCardinality.SINGLETON,
+    FactType.COMPANY_SIZE: FactCardinality.SINGLETON,
     FactType.BUSINESS_MODEL: FactCardinality.SINGLETON,
     FactType.HIRING_STATUS: FactCardinality.SINGLETON,
     FactType.WORKPLACE_POLICY: FactCardinality.SINGLETON,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -57,6 +58,9 @@ class CompanyResearchResult(BaseModel):
     # True when this answer is an earlier run reused under max_age_seconds;
     # its request_id is that run's own.
     reused: bool = False
+    # Step by step while running: site, jobs, facts, each with a status
+    # ("running", "done") and a count where one applies.
+    progress: dict[str, Any] | None = None
 
 
 class ResearchSourceDocument(BaseModel):

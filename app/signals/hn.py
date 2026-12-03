@@ -1,5 +1,6 @@
-"""Hacker News "Who is hiring?" parsing. Pure: nothing here fetches, and no
-link in a post is ever requested from here.
+"""Hacker News hiring posts: the monthly "Who is hiring?" thread and job
+stories. Pure: nothing here fetches, and no link in a post is ever requested
+from here.
 
 Input is the official API's item JSON
 (`https://hacker-news.firebaseio.com/v0/item/<id>.json`). Only the monthly
@@ -7,6 +8,10 @@ thread `whoishiring` posts is a source; its sibling "Who wants to be
 hired?" is people describing themselves and is never read. A post is a live
 top-level comment of that thread, and its first line is the header posters
 write as `Company | Role | Location | ...`.
+
+A job story is HN's own job post (`/v0/jobstories`), placed by YC companies
+and titled "Acme (YC W25) Is Hiring a Founding Engineer". Its title is the
+header; its link and text are where the company's site may be named.
 
 A post says who claims to be hiring; it never says which domain that
 company owns. Matching a post to a domain is a separate, evidenced step."""
@@ -71,6 +76,9 @@ _NOT_A_COMPANY = re.compile(
 # Stops at parentheses so "Acme (https://acme.com)" keeps its closing one.
 _URL = re.compile(r"https?://[^\s()]+", re.IGNORECASE)
 _TRAILING_PARENTHETICAL = re.compile(r"\s*\([^()]*\)\s*$")
+# "Acme (YC W25) Is Hiring a Founding Engineer": the company is what comes
+# before "is hiring"; a title without it is not a hiring post.
+_JOB_TITLE = re.compile(r"^(?P<name>.+?)\s+(?:is|are)\s+hiring\b\s*(?P<rest>.*)$", re.IGNORECASE)
 _FIELD_DECORATION = " *_\"'"
 
 
@@ -93,6 +101,7 @@ class HnItem:
     title: str | None
     text: str | None
     parent: int | None
+    url: str | None  # a story's or job's own link
     kids: tuple[int, ...]
     deleted: bool
     dead: bool
@@ -120,7 +129,7 @@ class HnLink:
 @dataclass(frozen=True)
 class HnPost:
     item_id: int
-    thread_id: int
+    thread_id: int | None  # None for a job story, which answers no thread
     posted_at: datetime | None
     status: PostParseStatus
     header: str  # first line as plain text, at most MAX_EXCERPT_CHARS
@@ -136,6 +145,21 @@ def item_url(item_id: int) -> str:
 
 def user_url(username: str) -> str:
     return f"{HN_API}/user/{username}.json"
+
+
+def job_stories_url() -> str:
+    return f"{HN_API}/jobstories.json"
+
+
+def parse_item_ids(body: bytes) -> tuple[int, ...]:
+    """A list endpoint's ids (`/v0/jobstories`), newest first."""
+    if len(body) > MAX_ITEM_BYTES:
+        raise HnParseError("response too large")
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise HnParseError("not JSON") from exc
+    return _item_ids(payload, "ids")
 
 
 def parse_submissions(body: bytes, *, username: str) -> tuple[int, ...]:
@@ -163,6 +187,7 @@ def parse_item(body: bytes) -> HnItem | None:
         title=_text_field(payload.get("title")),
         text=_text_field(payload.get("text")),
         parent=_positive_int(payload.get("parent")),
+        url=_text_field(payload.get("url")),
         kids=kids,
         deleted=payload.get("deleted") is True,
         dead=payload.get("dead") is True,
@@ -204,6 +229,39 @@ def parse_post(item: HnItem, *, thread_id: int) -> HnPost | None:
         header_fields=tuple(fields[1:]),
         links=_links(item.text),
         revision_hash=hashlib.sha256(item.text.encode()).hexdigest(),
+    )
+
+
+def parse_job_post(item: HnItem) -> HnPost | None:
+    """A live job story as a post: its title is the header, the company is
+    what the title names before "is hiring", and its link and text are its
+    links. None for anything but a live job with a title."""
+    if item.type != "job" or not item.is_live or not item.title:
+        return None
+    header = collapse(html_to_text(item.title))
+    match = _JOB_TITLE.match(header)
+    company = _company_name(match["name"]) if match else None
+    if match is None:
+        status = PostParseStatus.NO_HEADER
+    elif company is None:
+        status = PostParseStatus.NO_COMPANY
+    else:
+        status = PostParseStatus.PARSED
+    links: dict[str, HnLink] = {}
+    for link in (_link(item.url) if item.url else None, *_links(item.text or "")):
+        if link is not None and link.url not in links:
+            links[link.url] = link
+    content = "\n".join((item.title, item.url or "", item.text or ""))
+    return HnPost(
+        item_id=item.id,
+        thread_id=None,
+        posted_at=item.time,
+        status=status,
+        header=truncate(header, MAX_EXCERPT_CHARS)[0],
+        company_name=company,
+        header_fields=(match["rest"].strip(),) if match and match["rest"].strip() else (),
+        links=tuple(links.values())[:MAX_LINKS_PER_POST],
+        revision_hash=hashlib.sha256(content.encode()).hexdigest(),
     )
 
 

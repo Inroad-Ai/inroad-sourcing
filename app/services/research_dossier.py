@@ -18,10 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.service_auth import ServiceCaller
+from app.db import careers_openings as careers_openings_db
 from app.db import job_reads
 from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
+from app.discovery import visa_statement
+from app.discovery.posting_contacts import posting_contacts
+from app.discovery.posting_skills import posting_skills
 from app.domain.extraction import FactType
 from app.domain.research_dossier import (
     CATEGORY_EXTRACTOR,
@@ -30,11 +34,15 @@ from app.domain.research_dossier import (
     FACT_CATEGORY,
     Category,
     Coverage,
+    CoverageStatus,
+    JobAvailability,
     extractors_for_pages,
     fact_coverage,
     job_availability,
     openings_coverage,
 )
+from app.models.evidence_excerpt import EvidenceExcerpt
+from app.models.structured_fact import StructuredFact
 from app.schemas.research_dossier import (
     CategoryCoverage,
     CompanyResearchDossier,
@@ -45,17 +53,23 @@ from app.schemas.research_dossier import (
     DossierJobBoard,
     DossierJobOpening,
     DossierLeader,
+    DossierPostingContact,
     DossierProduct,
     PartialFailure,
     ProviderUsage,
 )
 from app.schemas.research_run import ResearchRunStatus
+from app.services import research_memory
+from app.utils.countries import country_code
 
 _RUN_NOT_FOUND = AppError("research_run_not_found", "Research run not found", status_code=404)
 _NOT_READY = AppError(
     "research_results_not_ready", "Results exist only for a completed run.", status_code=409
 )
 _CAREERS_PAGES = ("careers", "jobs")
+# The opening's `provider` when it was read off the careers page, not a board.
+CAREERS_PAGE_PROVIDER = "careers_page"
+_EXCERPT_CHARS = 500
 # Public messages only: the stored warning text can name a provider status.
 _FAILURE_MESSAGES = {
     "provider_failure": "a page could not be read by the extraction model",
@@ -81,31 +95,15 @@ async def get_research_dossier(
     postings = await job_reads.open_postings(db, board_ids=board_ids)
     counts = await job_reads.posting_counts(db, board_ids=board_ids)
 
-    facts: list[tuple[Category, DossierFact]] = []
-    for fact, excerpts in fact_rows:
-        try:
-            category = FACT_CATEGORY[FactType(fact.fact_type)]
-        except (ValueError, KeyError):
-            continue
-        facts.append(
-            (
-                category,
-                DossierFact(
-                    fact_type=fact.fact_type,
-                    value=fact.value,
-                    extractor=fact.extractor,
-                    provider=fact.provider,
-                    model=fact.model,
-                    evidence=[
-                        DossierEvidence(
-                            source_url=url_of.get(excerpt.source_document_id, ""),
-                            excerpt=excerpt.excerpt,
-                        )
-                        for excerpt in excerpts
-                    ],
-                ),
-            )
-        )
+    facts = _dossier_facts(fact_rows, url_of)
+    # A category this run did not produce (skipped while still fresh, or a
+    # failed extraction) comes from the latest earlier run that has it.
+    produced = {category for category, _ in facts}
+    carried = await research_memory.carried_facts(
+        db, run=run, missing=set(CATEGORY_EXTRACTOR) - produced
+    )
+    for found in carried.values():
+        facts += _dossier_facts(found.rows, found.url_of)
 
     def of(category: Category) -> list[DossierFact]:
         return [fact for cat, fact in facts if cat is category]
@@ -133,11 +131,44 @@ async def get_research_dossier(
                 board_last_checked_at=board_by_id[post.board_id].last_checked_at,
                 board_last_complete_scan_at=board_by_id[post.board_id].last_complete_scan_at,
             ).value,
-            description_excerpt=post.description_excerpt,
+            country=post.country,
+            description_excerpt=(post.description_text or "")[:_EXCERPT_CHARS] or None,
+            contacts=[
+                DossierPostingContact(
+                    relation=contact.relation.value,
+                    name=contact.name,
+                    title=contact.title,
+                    email=contact.email,
+                    excerpt=contact.excerpt,
+                )
+                for contact in posting_contacts(post.description_text, domain=run.domain)
+            ],
+            skills=posting_skills(post.description_text),
+            visa_sponsorship=visa_statement.visa_sponsorship(post.description_text).value,
+            relocation_support=visa_statement.relocation_support(post.description_text).value,
         )
         for post in postings
     ]
-    open_count = counts.get("open", 0)
+    # Only when no board is linked: the careers page then is the listing.
+    from_careers_page = (
+        []
+        if boards
+        else [
+            DossierJobOpening(
+                title=opening.title,
+                url=opening.url,
+                provider=CAREERS_PAGE_PROVIDER,
+                locations=list(opening.locations),
+                first_seen_at=run.completed_at or run.created_at,
+                last_seen_at=run.completed_at or run.created_at,
+                availability=JobAvailability.LISTED_ON_CAREERS_PAGE.value,
+                country=next(filter(None, map(country_code, opening.locations)), None),
+            )
+            for opening in careers_openings_db.from_list(run.careers_openings)
+        ]
+    )
+    openings += from_careers_page
+    open_count = counts.get("open", 0) + len(from_careers_page)
     hiring = DossierHiring(
         statements=of(Category.HIRING),
         careers_pages=sorted(
@@ -180,6 +211,16 @@ async def get_research_dossier(
             conflicted=any(f.fact_type in conflicted_types for f in of(category)),
         )
         coverage[category.value] = _coverage(result, category, researched_at)
+    for category, found in carried.items():
+        coverage[category.value] = _coverage(
+            Coverage(
+                CoverageStatus.FOUND_VERIFIED,
+                f"from research on {found.researched_at.date().isoformat()}",
+                len(products) if category is Category.PRODUCTS else len(of(category)),
+            ),
+            category,
+            found.researched_at,
+        )
     jobs_summary = run.jobs_summary
     scans_failed = sum(
         1 for b in (jobs_summary or {}).get("boards", []) if b.get("outcome") == "failed"
@@ -189,7 +230,8 @@ async def get_research_dossier(
             boards=len(boards),
             ingestion_ran=jobs_summary is not None,
             scans_failed=scans_failed,
-            openings=len(openings),
+            openings=len(openings) - len(from_careers_page),
+            careers_page_openings=len(from_careers_page),
         ),
         Category.JOB_OPENINGS,
         researched_at,
@@ -208,6 +250,7 @@ async def get_research_dossier(
         researched_at=researched_at,
         company_name=name,
         homepage_url=home.final_url if home else None,
+        logo_url=(home.metadata_ or {}).get("icon") if home else None,
         overview=overview,
         products=products,
         leadership=leadership,
@@ -224,9 +267,41 @@ async def get_research_dossier(
             for doc in sorted(documents, key=lambda doc: (doc.depth, doc.final_url))
         ],
         coverage=coverage,
-        partial_failures=_partial_failures(warnings, jobs_summary),
+        partial_failures=_partial_failures(warnings, jobs_summary, run.crawl_summary),
         usage=_usage(summary, run.crawl_summary, jobs_summary),
     )
+
+
+def _dossier_facts(
+    fact_rows: list[tuple[StructuredFact, list[EvidenceExcerpt]]], url_of: dict[UUID, str]
+) -> list[tuple[Category, DossierFact]]:
+    facts: list[tuple[Category, DossierFact]] = []
+    for fact, excerpts in fact_rows:
+        try:
+            category = FACT_CATEGORY[FactType(fact.fact_type)]
+        except (ValueError, KeyError):
+            continue
+        facts.append(
+            (
+                category,
+                DossierFact(
+                    fact_type=fact.fact_type,
+                    value=fact.value,
+                    extractor=fact.extractor,
+                    provider=fact.provider,
+                    model=fact.model,
+                    evidence=[
+                        DossierEvidence(
+                            source_url=url_of.get(excerpt.source_document_id, ""),
+                            excerpt=excerpt.excerpt,
+                        )
+                        for excerpt in excerpts
+                    ],
+                ),
+            )
+        )
+
+    return facts
 
 
 def _coverage(result: Coverage, category: Category, researched_at: datetime | None):
@@ -257,7 +332,9 @@ def _leader(fact: DossierFact) -> DossierLeader:
 
 
 def _partial_failures(
-    warnings: list[dict[str, Any]], jobs_summary: dict[str, Any] | None
+    warnings: list[dict[str, Any]],
+    jobs_summary: dict[str, Any] | None,
+    crawl: dict[str, Any] | None = None,
 ) -> list[PartialFailure]:
     failures: dict[tuple[str, str], PartialFailure] = {}
     for warning in warnings:
@@ -280,7 +357,23 @@ def _partial_failures(
                 (stage, code),
                 PartialFailure(stage=stage, code=code, message="a job board could not be read"),
             )
+    gap_fill = _gap_fill_failure((crawl or {}).get("augmentation"))
+    if gap_fill is not None:
+        failures.setdefault((gap_fill.stage, gap_fill.code), gap_fill)
     return list(failures.values())
+
+
+def _gap_fill_failure(augmentation: dict[str, Any] | None) -> PartialFailure | None:
+    """Olostep gap-fill lookups that failed. Pages skipped on purpose (robots,
+    budget) are harmless and only show in the usage counters."""
+    failed = (augmentation or {}).get("failures") or 0
+    if not failed:
+        return None
+    return PartialFailure(
+        stage="augmentation:olostep",
+        code="gap_fill_failed",
+        message=f"{failed} outside web lookup{'s' if failed != 1 else ''} failed",
+    )
 
 
 def _usage(
@@ -318,6 +411,10 @@ def _usage(
                 requests=augmentation.get("calls", 0),
                 max_requests=augmentation.get("max_calls"),
                 cache_hits=augmentation.get("cache_hits"),
+                failures=augmentation.get("failures"),
+                searches=augmentation.get("searches"),
+                scrapes=augmentation.get("scrapes"),
+                refused_count=len(augmentation.get("refused") or []),
                 source="provider_budget",
             )
         )

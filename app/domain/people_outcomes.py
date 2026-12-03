@@ -58,6 +58,8 @@ _FETCH_FAILURE_CODES: dict[DiscoveryFailureReason, PeopleFailureCode] = {
     DiscoveryFailureReason.UNSUPPORTED_CONTENT: PeopleFailureCode.UNSUPPORTED_CONTENT,
     DiscoveryFailureReason.MALFORMED_HTML: PeopleFailureCode.MALFORMED_CONTENT,
     DiscoveryFailureReason.MALFORMED_ROBOTS: PeopleFailureCode.MALFORMED_CONTENT,
+    DiscoveryFailureReason.ROBOTS_DISALLOWED: PeopleFailureCode.ROBOTS_DISALLOWED,
+    DiscoveryFailureReason.ROBOTS_UNAVAILABLE: PeopleFailureCode.ROBOTS_UNAVAILABLE,
     DiscoveryFailureReason.MALFORMED_SITEMAP: PeopleFailureCode.MALFORMED_CONTENT,
     DiscoveryFailureReason.SITEMAP_LIMIT_REACHED: PeopleFailureCode.ITEM_LIMIT_REACHED,
     DiscoveryFailureReason.DISCOVERY_BUDGET_EXHAUSTED: PeopleFailureCode.BUDGET_EXHAUSTED,

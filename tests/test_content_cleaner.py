@@ -167,3 +167,29 @@ def test_non_utf8_bytes_decoded_without_raising() -> None:
     )
     result = clean(doc, policy=CrawlPolicy(), root_hostname="acme.com")
     assert "Valid" in result.clean_text
+
+
+def test_the_largest_apple_touch_icon_is_the_logo() -> None:
+    html = (
+        '<html><head><link rel="icon" sizes="32x32" href="/f32.png">'
+        '<link rel="apple-touch-icon" sizes="120x120" href="/a120.png">'
+        '<link rel="apple-touch-icon" sizes="180x180" href="/a180.png">'
+        "</head><body><p>x</p></body></html>"
+    )
+
+    result = clean(_doc(html), policy=CrawlPolicy(), root_hostname="acme.com")
+
+    assert result.metadata["icon"] == "https://acme.com/a180.png"
+
+
+def test_a_favicon_stands_in_and_an_insecure_icon_is_dropped() -> None:
+    favicon = '<html><head><link rel="shortcut icon" href="//cdn.acme.com/f.ico"></head></html>'
+    insecure = '<html><head><link rel="icon" href="http://acme.com/f.ico"></head></html>'
+
+    assert (
+        clean(_doc(favicon), policy=CrawlPolicy(), root_hostname="acme.com").metadata["icon"]
+        == "https://cdn.acme.com/f.ico"
+    )
+    assert (
+        "icon" not in clean(_doc(insecure), policy=CrawlPolicy(), root_hostname="acme.com").metadata
+    )

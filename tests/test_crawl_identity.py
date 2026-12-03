@@ -32,3 +32,21 @@ def test_robots_policy_matches_the_same_product_token_as_the_user_agent() -> Non
     """
     other_policy = RobotsPolicy.parse(other_robots_text)
     assert other_policy.is_allowed("/blocked")
+
+
+def test_user_agent_links_to_a_readme_section_that_exists() -> None:
+    """The user agent's info URL is a README anchor: renaming the heading would
+    silently break the page site owners land on from their logs."""
+    from pathlib import Path
+
+    from app.net.identity import CRAWLER_INFO_URL
+
+    assert CRAWLER_INFO_URL in CRAWLER_USER_AGENT
+    anchor = CRAWLER_INFO_URL.split("#", 1)[1]
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    headings = {
+        line.lstrip("#").strip().lower().replace(" ", "-")
+        for line in readme.splitlines()
+        if line.startswith("## ")
+    }
+    assert anchor in headings

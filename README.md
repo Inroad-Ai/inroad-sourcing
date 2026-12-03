@@ -1,590 +1,388 @@
-# inroad-sourcing
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inroad-logo-dark.png">
+    <img alt="Inroad" src=".github/assets/inroad-logo-light.png" height="56">
+  </picture>
+</p>
 
-Everything that fetches the outside world. One of the repos under the
-`Inroad-Ai` GitHub org:
+<h3 align="center">inroad-sourcing</h3>
 
-- `inroad-api` — FastAPI product backend: users, auth, profile, matching
-  Stage B (ranking), saved companies, Apollo/Hunter enrichment (per user),
-  outreach, and the only API the browser talks to. The only caller of this
-  service.
-- `inroad-web` — Next.js frontend; talks only to `inroad-api`
-- `inroad-sourcing` (this repo) — public company data: company discovery,
-  crawling, Olostep gap-filling, LLM extraction with evidence, ATS job
-  boards, public people named on company pages, news and signals, freshness.
-  Holds no user data.
-- `inroad-intelligence` — matching (the opportunity feed); reads this
-  service's signal feed
-- `inroad-docs` — architecture and planning documentation
+<p align="center">
+  Public company data for Inroad: discovery, crawling, people, signals and job boards.
+</p>
 
-The current-state architecture (diagrams, data flow, ownership, flags) is
-`inroad-docs`'s `docs/architecture/system-architecture.md`; the migration
-detail and open gaps are in `docs/architecture/sourcing-migration.md`. See
-`docs/six-month-plan.md` there for the rationale behind the split and
-`CLAUDE.md` in this repo for the engineering boundaries that keep it that
-way.
+<p align="center">
+  <a href="https://github.com/Inroad-Ai/inroad-docs">Docs</a> ·
+  <a href="https://github.com/Inroad-Ai/inroad-sourcing/issues">Issues</a> ·
+  <a href="https://github.com/Inroad-Ai/inroad-api/blob/staging/CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://www.devweekends.com/dwosi">DWOSI</a>
+</p>
 
-## What this currently does
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
+</p>
 
-Today a research run is: website discovery -> controlled crawl (PR #4) ->
-budgeted Olostep gap-filling (when enabled) -> LLM extraction with verified
-evidence (PR #5, Anthropic, Gemini, Groq or ModelScope) alongside ATS job ingestion (PR #6,
-when enabled) -> one fenced completion; the result is read as dossier v2.
-Company discovery, people runs (PR #8) and signal runs (PR #7) are separate
-run types. See "API contract" below for the routes. The PR-by-PR history
-follows; statements like "does not do yet" in the older PR notes were true
-when written and are superseded by the sections after them.
 
-**PR #1** laid the infrastructure: FastAPI app, typed settings, async
-Postgres (SQLAlchemy 2.0 + asyncpg) scoped to this service's own `sourcing`
-schema in the shared Inroad cluster, a Redis/arq pool, structured JSON
-logging, `/health` + `/ready`, Docker, Ruff, mypy, pytest, and CI.
+Everything that fetches the outside world. This service collects public
+company data (websites, ATS job boards, news, the people a company lists on
+its own site) and never holds user data: no user ids, resumes or profiles.
 
-**PR #2** adds the first real sourcing-domain contract: the company-research
-job lifecycle. This proves the full path -
+Inroad lets a job seeker build a profile once; the platform then finds
+companies that fit, researches each one, and drafts outreach. This repo
+answers "what is publicly known about this company" for the other services.
+
+## How it fits
 
 ```
-POST /v1/company-research -> sourcing API -> Postgres run -> Redis/arq
-    -> sourcing worker -> run state transition -> GET status
+inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-sourcing (public company data)
+                                     └──> inroad-intelligence (opportunity feed) ──> inroad-sourcing
 ```
 
-- `POST /v1/company-research` - validates and normalizes a `domain`,
-  enforces idempotency on a caller-supplied `request_id`, creates a
-  `sourcing.research_runs` row, enqueues the `research_company` arq job,
-  and returns `202 Accepted` immediately.
-- `GET /v1/company-research/{run_id}` - returns the run's current state
-  (`pending` / `running` / `completed` / `failed`), `404` if unknown.
-- A worker process (`app/jobs/worker.py`, `app/jobs/research_company.py`)
-  that atomically claims a pending run, does placeholder work, and marks it
-  completed or failed. Safe against arq retries/redelivery: claiming is an
-  atomic `pending -> running` DB update, so a duplicate invocation of the
-  same job is a no-op against a run that's already running or finished.
-- Idempotency backed by a database `UNIQUE` constraint on `request_id`
-  (`INSERT ... ON CONFLICT DO NOTHING`, not a check-then-insert), so two
-  concurrent requests with the same `request_id` race safely at the
-  database and resolve to the same run.
+- Only services call this one, never the browser. `inroad-api` uses every
+  route; `inroad-intelligence` reads only `GET /v1/company-signals/feed`.
+- Matching, ranking, outreach, auth and per-user contact enrichment
+  (Apollo/Hunter, with the user's own keys) live in `inroad-api` or
+  `inroad-intelligence`, not here.
+- It owns the `sourcing` Postgres schema only; no reads of other services' tables.
 
-**PR #3** replaces the placeholder job with the first real research step:
-**website discovery**. Given a company domain, the sourcing worker now
-discovers, normalizes, classifies, prioritizes, and returns the most
-useful first-party company URLs - homepage, careers/jobs, team/leadership,
-product, engineering, news/blog, contact - using only low-cost first-party
-sources (the homepage's own links, `robots.txt`, and sitemaps). A
-completed run's `discovery` field holds the typed result:
+Sibling repos: [inroad-api](https://github.com/Inroad-Ai/inroad-api),
+[inroad-web](https://github.com/Inroad-Ai/inroad-web),
+[inroad-intelligence](https://github.com/Inroad-Ai/inroad-intelligence),
+[inroad-docs](https://github.com/Inroad-Ai/inroad-docs). The full picture
+is in the
+[system architecture doc](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/system-architecture.md).
 
-```
-research_company(run_id) -> CompanyResearchService -> WebsiteDiscoveryService
-    -> resolve canonical root -> fetch homepage -> extract links
-    -> fetch robots.txt (from the resolved root) -> discover sitemap(s)
-    -> parse sitemap/sitemap-index -> normalize -> scope -> dedupe
-    -> classify -> prioritize -> select -> WebsiteDiscoveryResult
-```
+## What it does
 
-**Website Discovery discovers useful company URLs. It does not recursively
-crawl those URLs or extract company facts yet** - that's a future PR. See
-"Website discovery" below for the full contract.
+Every collector is off by default. Flags are read at startup, can only
+refuse work, and never admit a request without a verified token.
 
-**A completed run now means website discovery finished (fully or
-partially, see "Partial results" below). It still does not mean a company
-dossier was generated** - no fact extraction, ATS job fetching, or LLM
-processing happens yet.
-
-## What this does NOT do
-
-No Apollo/Hunter or other vendor enrichment (that stays in `inroad-api`, per
-user, with the user's own keys), no people discovery beyond the company's
-own site, no browser automation (Playwright), no ATS providers beyond
-Greenhouse/Lever/Ashby and no custom-domain or embedded boards, no
-matching/ranking (`inroad-api`'s Stage B) and no user data of any kind.
-`inroad-api` calls this service for research and match discovery by default
-(`INROAD_RESEARCH_BACKEND=sourcing`, `INROAD_MATCH_DISCOVERY_BACKEND=sourcing`);
-its legacy in-API path still exists behind those flags. See `CLAUDE.md` for
-the architectural boundary this service does and doesn't own.
-
-## API contract
-
-Every `/v1/*` route needs an A-03 service token with the scope shown (see
-"Security"); a run belongs to the calling service and another caller's run
-is a `404`. `POST`s are idempotent per (caller, `request_id`) and return
-`202` at once; the work runs in the worker.
-
-| Route | Scope | Notes |
+| Area | What happens | Flag(s) |
 |---|---|---|
-| `POST /v1/company-research` | `research:collect` | `{domain, request_id, max_age_seconds?}`. With `max_age_seconds` (0 to 30 days) the caller's in-flight run for the domain, or one completed within that age, is returned instead (`reused: true`); `0` reuses only an in-flight run (forced refresh). |
-| `GET /v1/company-research/{id}` | `research:read` | Run state plus `discovery`, `crawl`, `extraction` and `jobs` summaries |
-| `GET /v1/company-research/{id}/results` | `research:read` | Facts with evidence and source pages; `409` until completed |
-| `GET /v1/company-research/{id}/dossier` | `research:read` | Dossier v2 (`schema_version` 2): overview, products, leadership, engineering, hiring and openings, documents, per-category coverage and `fresh_until`, partial failures, usage; `409` until completed. Contract fixture in `tests/contract/`, shared with `inroad-api` |
-| `POST /v1/company-research/{id}/retry` | `research:collect` | Re-offers a run that failed for a retryable reason; counts against the run-creation quota |
-| `POST /v1/company-discovery` | `research:collect` | `{request_id, roles (1-4), keywords (<=6), locations (<=2), remote, max_candidates (<=15), exclude_domains}`; criteria must be short generic terms (emails, URLs, profile links, phone numbers refused). `503 discovery_disabled` unless `COMPANY_DISCOVERY_ENABLED` |
-| `GET /v1/company-discovery/{id}` | `research:read` | Candidates with evidence, resolution and confidence |
-| `POST /v1/company-people/runs` | `people:collect` | `{domain, request_id}`; `503` unless people collection and the first-party provider are enabled |
-| `GET /v1/company-people/runs/{id}` | `people:collect` | Run state, no personal data |
-| `GET /v1/company-people?domain=` | `people:read` | People the company's own site lists, with roles, published channels, provenance; `503` unless `PEOPLE_READ_ENABLED` |
-| `POST /v1/company-signals` | `signals:collect` | `{domain, request_id}`; `503` while signal collection or every provider is disabled |
-| `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run and per-provider summary |
-| `GET /v1/company-signals?domain=` | `signals:read` | Signals, newest first, with coverage |
-| `GET /v1/company-signals/feed?cursor=\|since=&limit=` | `signals:read` | Active signals across every company, oldest first by `(created_at, id)`, for `inroad-intelligence`; resume from `next_cursor` |
+| Company research | Website discovery (homepage links, `robots.txt` sitemap lines, sitemaps), a bounded crawl of the company's own site, LLM extraction where every fact needs a verbatim evidence quote, read back as a dossier | always available; extraction needs the selected LLM provider's key |
+| Olostep gap-filling | Rendered fetches and site-restricted searches for page types the crawl missed (at most `OLOSTEP_MAX_CALLS_PER_RUN`, default 4) | `OLOSTEP_COLLECTION_ENABLED` |
+| ATS jobs | Openings from Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Workday and iCIMS boards the company's home or careers pages link to. Deterministic, no LLM | `JOB_INGESTION_ENABLED` |
+| Company discovery | Candidates for a structured search (roles, keywords, locations), from the job index first, then Olostep search. Each candidate is proven through its own ATS board or careers page before it is returned | `COMPANY_DISCOVERY_ENABLED`, `COMPANY_DISCOVERY_OPEN_WEB_ENABLED` (Gemini only) |
+| People | People a company's own site lists, their roles, and contact channels that page publishes for them. No LLM, no vendor, no search engines | `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` |
+| Signals | Funding, acquisition, leadership change, hiring announcement, expansion, partnership, launch, layoff, from the company's own news pages and feeds plus GDELT. Rule-based, every signal marked `unverified` | `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` |
+| HN hiring intake | Cron every 3 hours: reads the monthly "Ask HN: Who is hiring?" thread through the official HN API, matches posts to company sites, records hiring claims as signals | `HN_INTAKE_ENABLED` |
+| Job index refresh | Re-scans boards that discovery proved | `JOB_INDEX_REFRESH_ENABLED` |
+| Description retention | Daily: clears description text of postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) | `JOB_DESCRIPTION_RETENTION_ENABLED` |
+| UK sponsor register | Daily gov.uk CSV download (Open Government Licence v3.0), used only as a "licensed to sponsor" label | `UK_SPONSOR_REGISTER_ENABLED` |
+| Register discovery | Raw company leads into `register_discoveries` from SEC EDGAR Form D (weekly), Ireland CRO, Singapore ACRA, Canada Corporations and UK Companies House (monthly), GitHub organisations (weekly) and Bluesky hiring posts (every 15 minutes). Leads only: no website or board is looked up yet | `SEC_EDGAR_INTAKE_ENABLED`, `IRELAND_CRO_INTAKE_ENABLED`, `SINGAPORE_ACRA_INTAKE_ENABLED`, `CANADA_CORPORATIONS_INTAKE_ENABLED`, `UK_COMPANIES_HOUSE_INTAKE_ENABLED` (+ `UK_COMPANIES_HOUSE_API_KEY`), `GITHUB_ORG_INTAKE_ENABLED` (+ `GITHUB_TOKEN`), `BLUESKY_INTAKE_ENABLED`; `SEC_EDGAR_USER_AGENT` |
 
-`GET /health` and `GET /ready` need no token.
-
-### Feature flags and defaults
-
-Every collector is off by default; flags can refuse a request but never
-admit one without a verified token. They are read at startup.
-
-| Variable | Default | Effect |
-|---|---|---|
-| `LLM_PROVIDER` | `anthropic` | Extraction provider (`anthropic`, `gemini`, `groq`, or `modelscope`; `GEMINI_MODEL`/`GROQ_MODEL`/`MODELSCOPE_MODEL` have no default) |
-| `OLOSTEP_COLLECTION_ENABLED` | `false` | Olostep gap-filling during research (at most `OLOSTEP_MAX_CALLS_PER_RUN`, 4) |
-| `COMPANY_DISCOVERY_ENABLED` | `false` | `/v1/company-discovery`; the job re-checks it (8 Olostep calls per run, 20 runs/h per caller) |
-| `JOB_INGESTION_ENABLED` | `false` | ATS openings from Greenhouse/Lever/Ashby |
-| `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` | `false` | People runs and reads; any of them on requires an explicit `ENV` and a valid `PEOPLE_SUPPRESSION_KEYS`, or the process refuses to start |
-| `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` | `false` | Signal runs (see "Company signals") |
-| `SERVICE_AUTH_TRUSTED_ISSUERS` | empty | A-03 public keys; empty = every `/v1/*` route `503` |
-| `RESEARCH_*_CALLERS`, `PEOPLE_*_CALLERS`, `SIGNAL_*_CALLERS` | empty | Per-scope caller allow-lists; empty refuses everyone |
-
-### Worker and recovery crons
-
-One worker process (`arq app.jobs.worker.WorkerSettings`, queue
-`ARQ_QUEUE_NAME`, default `arq:sourcing`, never arq's shared default) runs
+The worker (`arq app.jobs.worker.WorkerSettings`) runs the
 `research_company`, `discover_companies`, `collect_company_people` and
-`collect_company_signals`, plus four recovery crons:
-`recover_research_runs` and `recover_signal_runs` and `recover_people_runs`
-every 5 minutes, `recover_discovery_runs` every 5 minutes offset by one.
-They re-offer runs whose lease expired (at most 3 claims), fail exhausted or
-lost runs (`abandoned`, `dispatch_lost`), and never create work. Research
+`collect_company_signals` jobs, four recovery sweeps (research, signals,
+people, discovery; every 5 minutes) that re-offer expired runs and fail
+lost ones but never create work, and the four crons above. Research
 recovery acts on every run in its database, so never point a worker at a
 database whose runs are not meant to be retried.
-`scripts/run_dev_worker.py` is the local full-stack worker
-(`inroad-docs/local/inroad-local.sh`); `scripts/run_one_research_job.py`
-runs exactly one research job from an isolated queue for a controlled live
-run.
 
-## Website discovery
+**Paid vs free.** Olostep and the LLM providers (Anthropic, Gemini, Groq,
+ModelScope) are metered and need this service's own keys. Greenhouse,
+Lever, Ashby and the other ATS listing APIs, GDELT, the Hacker News API and
+gov.uk are free public sources.
 
-### Sources
+## API
 
-In order, each one optional except the homepage:
+Every `/v1/*` route needs a service token with the scope shown. A run
+belongs to the calling service; another caller's run is a `404`. `POST`s
+are idempotent per (caller, `request_id`) and return `202` immediately; the
+worker does the work. `GET /health` (liveness) and `GET /ready` (Postgres
+and Redis reachable) need no token.
 
-1. **Homepage** - fetched first; its final, post-redirect URL becomes the
-   canonical `root_url` that every later step is derived from. Its `<a
-   href>` links are extracted as candidates (output only - not followed).
-2. **`robots.txt`** - fetched from the canonical root (`{root_url}/robots.txt`),
-   parsed only for `Sitemap:` declarations.
-3. **Sitemap(s)** - the sitemap(s) `robots.txt` declared, or
-   `{root_url}/sitemap.xml` as a fallback if none were declared. Sitemap
-   indexes are followed up to a strict depth limit.
+| Route | Scope | Purpose | Gate |
+|---|---|---|---|
+| `POST /v1/company-research` | `research:collect` | Start a run for a domain; optional `max_age_seconds` reuses a recent run | |
+| `GET /v1/company-research/{id}` | `research:read` | Run state with discovery, crawl, extraction and jobs summaries | |
+| `GET /v1/company-research/{id}/results` | `research:read` | Facts with evidence and source pages (`409` until completed) | |
+| `GET /v1/company-research/{id}/dossier` | `research:read` | Dossier v2: categories, leaders, openings, coverage, freshness | |
+| `POST /v1/company-research/{id}/retry` | `research:collect` | Re-offer a run that failed for a retryable reason | |
+| `POST /v1/company-discovery` | `research:collect` | Start a discovery run | `COMPANY_DISCOVERY_ENABLED` |
+| `GET /v1/company-discovery/{id}` | `research:read` | Candidates with evidence and confidence | |
+| `POST /v1/company-people/runs` | `people:collect` | Start a people run for a domain | people collection + first-party flags |
+| `GET /v1/company-people/runs/{id}` | `people:collect` | Run state, no personal data | people collection flag |
+| `GET /v1/company-people?domain=` | `people:read` | People the site lists, roles, published channels, provenance | `PEOPLE_READ_ENABLED` |
+| `POST /v1/company-signals` | `signals:collect` | Start a signal run | signal collection + at least one provider |
+| `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run with per-provider summary | |
+| `GET /v1/company-signals?domain=` | `signals:read` | One company's signals, newest first, with coverage | |
+| `GET /v1/company-signals/feed` | `signals:read` | Active signals across all companies, oldest first, cursor-paged | |
 
-Robots.txt and the sitemap fallback are always resolved against the
-canonical root established by the homepage fetch - if the homepage
-redirects to a different host, robots/sitemap requests go to the new host,
-never the one the caller originally supplied.
+A closed gate answers `503`. The dossier contract fixture in
+`tests/contract/` is shared with `inroad-api`; change both copies together.
 
-### Security model (SSRF)
+### Service auth
 
-Every discovery fetch goes through `SafeFetcher`
-(`app/net/fetcher.py`), the one module that calls `httpx`. Before any TCP
-connection is opened, the target hostname is resolved and every resolved
-IP is checked against loopback, private (RFC 1918), link-local, multicast,
-unspecified/reserved ranges, and known cloud metadata addresses
-(169.254.169.254, the AWS IMDSv2 IPv6 address) - see `app/net/ssrf.py`.
-This happens in a custom `httpcore.AsyncNetworkBackend`
-(`app/net/backend.py`), not a string check on the URL, so a hostname that
-*resolves* to an unsafe address is rejected even though the URL itself
-looks public. Redirects are never auto-followed by the HTTP client -
-`SafeFetcher` owns a manual, bounded redirect loop so each hop is
-independently revalidated before being followed; a public URL that
-redirects to a private address is rejected.
+Tokens are Ed25519-signed JWTs from `inroad-api`: audience
+`inroad-sourcing`, lifetime at most 15 minutes, carrying the route's scope.
+This service verifies them against the public keys in
+`SERVICE_AUTH_TRUSTED_ISSUERS` (JSON shape in `.env.example`). With that
+empty, every `/v1/*` route answers `503 service_auth_unavailable`; a
+malformed value stops the process at startup. The caller must also be on
+the route's allow-list (`RESEARCH_COLLECT_CALLERS`, `RESEARCH_READ_CALLERS`,
+`PEOPLE_COLLECT_CALLERS`, `PEOPLE_READ_CALLERS`, `SIGNAL_COLLECT_CALLERS`,
+`SIGNAL_READ_CALLERS`; empty refuses everyone) and within its per-caller
+Redis quota (`429 quota_exceeded`, `503` if Redis is down). All of this
+happens before the body is read or the database touched. Generate a
+keypair with `uv run python scripts/generate_service_keypair.py` in
+`inroad-api`. Keep this service on a private network anyway.
 
-**Known limitation, stated honestly:** hostname resolution and the TCP
-connect happen back-to-back in the same call, which minimizes but does not
-eliminate a DNS-rebinding race between this process's resolution and the
-OS's connect. TLS certificate verification is never weakened - SNI and
-hostname verification always use the original hostname, independent of
-which validated IP the connection was pinned to.
+## Crawling and data policy
 
-### Limits and partial results
+- **Identity.** `SafeFetcher` sends
+  `User-Agent: InroadSourcingBot/1.0 (+https://github.com/Inroad-Ai/inroad-sourcing#crawling-and-data-policy)`,
+  which links to this section; robots rules are matched against
+  `InroadSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
+  disallow `InroadSourcingBot` (or `*`) in your `robots.txt`.
+- **robots.txt status codes (RFC 9309).** A 2xx `robots.txt` is parsed with
+  protego (user-agent groups, Allow/Disallow longest match, `*` and `$`). A
+  4xx other than 429 means no restrictions. A 5xx, a 429 or a network
+  failure means the rules are unknown, so the site is not fetched
+  (`app/discovery/robots_policy.py`).
+- **Website discovery** reads the domain's `robots.txt` before its homepage,
+  checks same-host redirect hops against it, and reads the landing host's
+  `robots.txt` too when the homepage redirects to another host. A homepage
+  it disallows is not fetched and the run fails. Sitemaps on that host are
+  skipped when disallowed.
+- **Research crawl.** Every page is checked against `robots.txt` before it
+  is fetched. `Crawl-delay` is honoured: requests to the host become serial,
+  spaced by the delay. A site asking for more than 10 seconds is not crawled.
+  Otherwise politeness is a per-host concurrency of 3 plus the per-run limits
+  (30 pages, 60 requests, depth 2, 60 seconds; `app/domain/website_crawl.py`).
+- **Stricter paths.** People collection reads `robots.txt` first and treats
+  no answer as a full disallow. Olostep gap-filling and HN matching check
+  `robots.txt` before fetching a page. Signal pages honour `noindex`,
+  `noarchive`, `nosnippet` and `nofollow` from meta robots and
+  `X-Robots-Tag`. The signal discovery fallback goes through website
+  discovery, so it follows the rules above; it stays off by default.
+- **Network safety.** Website and ATS traffic goes through `SafeFetcher`
+  (`app/net/fetcher.py`): every resolved IP is checked against private,
+  loopback, link-local and metadata ranges before connecting, redirects
+  are followed manually and revalidated per hop, and response sizes are
+  capped while streaming. Only the company's own host is crawled; ATS
+  adapters talk to fixed provider hosts only.
+- **People data.** Only what a company's own site publishes about its
+  people, with the page it came from. No LinkedIn, search engines or
+  enrichment vendors, and profile URLs are never fetched. Turning on any
+  people flag requires an explicit `ENV` and a valid
+  `PEOPLE_SUPPRESSION_KEYS` keyring, or the process refuses to start.
+- **Suppression, erasure, retention.** A keyed (HMAC) suppression ledger
+  stops suppressed people or domains from being collected again. Erasure
+  and retention purge are database functions (`app/db/people_privacy.py`);
+  retention windows (`app/domain/people_retention.py`, 90 days for
+  observations) are provisional. See `docs/people/DESIGN.md` section 8.
 
-A single `DiscoveryBudget` (`app/domain/budget.py`), not scattered
-counters, enforces every numeric limit in `DiscoveryPolicy`
-(`app/domain/website_discovery.py`): total requests, sitemap count/depth,
-URLs examined, response/decompressed byte caps, and an overall time
-budget. Response and decompression limits are enforced while streaming,
-not after buffering - a sitemap that would decompress far past the limit
-is caught mid-decompression, never fully expanded in memory.
+## Tech stack
 
-An optional source failing (robots.txt missing or malformed, one sitemap
-in a set being broken, a limit being hit) produces a `DiscoveryWarning`
-and the run continues with whatever was already found - it does not fail
-the whole run. Only a homepage that can't be safely resolved or fetched is
-fatal (`DiscoveryFatalError`, surfaced through the run's `error` field as
-the generic `discovery_failed` code).
+- Python 3.11+ (Docker image and CI use 3.12), managed with
+  [uv](https://docs.astral.sh/uv/)
+- FastAPI 0.142, Uvicorn 0.54, Pydantic 2.13, pydantic-settings
+- PostgreSQL 15 via SQLAlchemy 2.1 (async) + asyncpg 0.31, Alembic 1.20
+- Redis 7 + arq 0.28 for jobs, quotas and rate gates
+- httpx 0.28 behind a custom SSRF-safe transport; BeautifulSoup, defusedxml,
+  tldextract, protego for parsing
+- LLM SDKs: `anthropic`, `google-genai`, `openai` (for Groq and ModelScope),
+  tenacity for retries
+- pytest + pytest-asyncio, Ruff, mypy (versions from `uv.lock`)
 
-### Same-site / scope policy
+## Getting started
 
-Every candidate URL is classified into one of three scopes
-(`app/discovery/scope_policy.py`, using `tldextract`'s registrable-domain
-parsing - never a naive `hostname.endswith(domain)`):
+### Setup
 
-- `root_site` - the exact resolved host or its `www.` equivalent. **Only
-  this scope is ever fetched.**
-- `same_organization_subdomain` - shares the registrable domain (e.g.
-  `careers.company.com`). Recorded as a candidate, never fetched in this
-  PR.
-- `external` - a different registrable domain entirely (e.g. a Greenhouse
-  board). Recorded with enough metadata for a future ATS-detection PR to
-  use, never fetched.
-
-### Classification and priority
-
-Deterministic, no LLM: `app/discovery/classifier.py` assigns a `PageType`
-from the URL path and anchor text; `app/discovery/prioritizer.py` holds
-the one priority table every page type maps to. Final selection
-(`app/discovery/selector.py`) caps per-category representation so a
-sitemap with hundreds of blog posts can't crowd out the one careers page -
-selection is deterministic, not random.
-
-## Job ingestion (PR #6)
-
-Real job openings from the **Greenhouse**, **Lever** and **Ashby** boards a
-company's own site links to, kept as stable records across research runs.
-Deterministic - no LLM, no browser. Off by default: set
-`JOB_INGESTION_ENABLED=true`.
-
-```
-research_company(run_id) -> CompanyResearchService
-    discovery -> crawl (reads ATS links off the pages it fetched)
-              -> job ingestion  (alongside extraction)
-                    -> adapter per board -> SafeFetcher -> provider API
-                    -> normalized jobs -> sink -> Postgres, one transaction per board
-              -> extraction (LLM)
-```
-
-- **Boards, not companies.** A job belongs to a *board*
-  (`provider`, `region`, `board_token`); a job is unique per
-  `(board, external_id)`, so repeated runs update the same rows. Which
-  domains link to which boards lives in `domain_job_boards` and is never
-  erased by a partial crawl. Board tokens keep their original case.
-- **Lifecycle.** `first_seen_at`, `last_seen_at`, `last_checked_at`,
-  `status` (`open`/`closed`). A job closes only after being absent from two
-  `COMPLETE` scans at least an hour apart, both observed after its latest
-  sighting. A failed, incomplete, stale or too-close scan never counts as an
-  absence. Scans may commit out of order: ordering uses each scan's start time,
-  not when it was written, and no commit order can produce an unsupported
-  closure - though *when* a job closes can depend on the order scans arrived.
-- **Completeness is proven, not assumed.** None of the three providers
-  documents that a listing response is the whole board, so every capability
-  flag in `app/ats/capabilities.py` ships `False`: jobs are ingested and
-  refreshed, but **nothing closes** until the behavior is verified:
-
-  ```bash
-  uv run python scripts/validate_ats_provider.py greenhouse <board-token>
-  uv run python scripts/validate_ats_provider.py lever <site> [--region eu]
-  uv run python scripts/validate_ats_provider.py ashby <board-name>
-  ```
-
-  This hits real public APIs - run it by hand against boards you are happy
-  to probe (use one with 100+ postings), never in CI.
-
-  `scripts/validate_ats_provider_extended.py` does the fuller check (full Lever
-  walk, `meta.total` equality, IDs, URLs, redirects, description encoding, enum
-  coverage, size vs. caps, and a replay through the real adapters); it is
-  throttled and capped, caches responses outside the repo, and reports
-  `listing_state` so a failed fetch can never look like an empty board.
-  `scripts/analyze_ats_validation_cache.py` re-analyzes that cache offline. The
-  first full run, its evidence and its open decisions are in
-  `docs/ats-validation/REPORT.md`.
-- **Limits** (`JobBoardPolicy`): 3 boards/run, 20 pages/board, 45 requests,
-  2,000 jobs/board, 8 MiB compressed / 12 MiB decompressed responses (sized for
-  the ~9x worst-case JSON memory inflation across 2 concurrent boards; a larger
-  listing fails closed), 5M characters of HTML parsed per scan (descriptions
-  beyond it are skipped - the jobs are kept, and a skipped description never
-  overwrites one already stored), 60 s overall. Each board's database
-  transaction waits at most 10 s for a lock and 30 s per statement.
-- **Reporting.** `GET /v1/company-research/{id}` gains an optional `jobs`
-  summary (per-board outcome, reason, a `persistence_error` code such as
-  `lock_timeout` when the write failed, and counts - not the jobs themselves),
-  also present on failed runs, since job ingestion commits independently of
-  extraction. There is no jobs read endpoint yet.
-- **Which pages count.** A board link is only trusted from the home page and
-  careers/jobs pages; blog, customer, news and other pages are ignored, since
-  they link to partners and customers rather than the company's own board.
-- **Not followed:** custom-domain boards (`careers.acme.com/?gh_jid=...`),
-  iframe/script embeds, and other ATS providers.
-
-## Company signals (PR #7, disabled)
-
-Evidence-backed company events - funding, acquisition, leadership change,
-explicit hiring announcement, expansion, partnership, product launch,
-layoff - read from a company's **own** news/press/blog pages and feeds, plus
-GDELT as an experimental third-party index. Deterministic rules, no LLM, no
-scoring. **Every flag is off**, so nothing is collected:
-`docs/signals/DESIGN.md` is the contract and section 15 lists what must be
-true before collection is enabled anywhere.
-
-```
-POST /v1/company-signals -> signal_runs row -> arq collect_company_signals
-    -> CompanySignalService: first-party, then GDELT (each: fenced lease,
-       collect, persist in its own transaction)
-    -> run verdict + per-provider summary
-GET  /v1/company-signals/runs/{id}     the run and its summary
-GET  /v1/company-signals?domain=...    signals, newest first, with coverage
-GET  /v1/company-signals/feed          every company's active signals, oldest first (intelligence)
-```
-
-- **Nothing is "verified".** Each signal says who claims it
-  (`company_statement` / `third_party_report`), what its evidence was checked
-  against (`excerpt_in_fetched_page` / `excerpt_in_fetched_feed` /
-  `provider_metadata_only`), and `independent_verification: "unverified"`.
-- **Dates stay apart**: the event date (only with the source's own dating
-  phrase), the publication date (with where it came from), GDELT's
-  seen-date, and when we observed it. `currency` is computed at read time
-  and is `false` whenever anything is unknown; `blockers` says why.
-- **Absence is not evidence.** `coverage` reports each provider's last
-  attempt, so "no signals" is distinguishable from "could not look".
-- **Runs**: at most 40 requests each, a 180 s ceiling, at most 3 attempts,
-  and a 5-minute recovery sweep (`recover_signal_runs`) so no run stays
-  pending or running. The run summary says, per provider, whether its data
-  was `collected` now or `reused` from a recent collection.
-
-### Flags
-
-| Variable | Default | When `false` |
-|---|---|---|
-| `SIGNAL_COLLECTION_ENABLED` | `false` | `POST` is `503`; a queued job fails its run as `collection_disabled` without fetching |
-| `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED` | `false` | first-party is `disabled` in the summary |
-| `SIGNAL_PROVIDER_GDELT_ENABLED` | `false` | GDELT is `disabled`; no rate gate is built |
-
-Flags are read when the worker and API start: change them with a restart.
-
-### Examples (with the flags on, e.g. a staging validation)
-
-Each request needs a service token with `signals:collect` (runs) or
-`signals:read` (the list); headers omitted below.
-
-```bash
-curl -X POST localhost:8001/v1/company-signals \
-  -H 'content-type: application/json' \
-  -d '{"domain": "acme.com", "request_id": "c-123"}'
-# -> 202 {"id": "...", "status": "pending", "attempt": 0, ...}
-# (flags off -> 503 {"error": {"code": "signal_collection_disabled", ...}})
-
-curl localhost:8001/v1/company-signals/runs/<id>
-# -> {"status": "completed", "collection_status": "partial",
-#     "summary": {"requests_made": 23, "providers_collected": 1,
-#       "providers_reused": 0, "providers": [{"provider": "first_party",
-#       "outcome": "partial", "failure_code": "item_limit_reached",
-#       "data": "collected", ...}, {"provider": "gdelt",
-#       "outcome": "disabled", "data": "none", ...}]}}
-
-curl 'localhost:8001/v1/company-signals?domain=acme.com&limit=20&current_only=true'
-# -> {"coverage": [...], "signals": [...], "next_cursor": "..." | null}
-```
-
-### Operating it
-
-- The worker runs both jobs (`arq app.jobs.worker.WorkerSettings`); no new
-  process. GDELT pacing needs the worker's Redis (it fails closed without
-  it); first-party does not.
-- Logs carry run ids, providers, outcomes, codes, counts and durations -
-  never URLs, titles, excerpts or exception text (an exception is logged as
-  its class and code location).
-- Provider validation is manual and never runs in CI:
-  `scripts/validate_signal_provider.py` (first-party, live, throttled, writes
-  aggregates to the repo and page text only outside it) and
-  `scripts/validate_gdelt_offline.py` (no request to GDELT). Results:
-  `docs/signals/validation/REPORT.md`.
-
-## Security
-
-`/v1/company-research`, `/v1/company-discovery`, `/v1/company-people` and
-`/v1/company-signals` require an A-03 service token
-(`Authorization: Bearer <jwt>`): Ed25519-signed by `inroad-api`, audience
-`inroad-sourcing`, at most 15 minutes long, carrying the route's scope
-(`research:collect` to create a research or discovery run, `research:read`
-to read one; `people:collect` / `people:read`; `signals:collect` /
-`signals:read`). Verification keys are public keys in
-`SERVICE_AUTH_TRUSTED_ISSUERS`; with none configured every such route
-answers `503 service_auth_unavailable`. Callers must also be on the
-route's allow-list (`RESEARCH_COLLECT_CALLERS`, `RESEARCH_READ_CALLERS`,
-`PEOPLE_*_CALLERS`, `SIGNAL_*_CALLERS`; empty refuses everyone) and inside their per-caller
-quota (`429 quota_exceeded`; quota backend down is `503`). Refusals happen
-before the request body is read or the database is touched. Generate a
-local keypair with `uv run python scripts/generate_service_keypair.py` in
-`inroad-api`. Still keep this service on the private network.
-
-`/v1/company-signals` has a sharper edge once collection is on: each
-accepted `POST` makes up to 40 outbound requests to the domain it names, and
-a new `request_id` always makes a new run. A-03 authentication and the
-per-caller quota are in place; DESIGN.md section 15's other gates still have
-to be met before collection is enabled anywhere - network placement alone is
-not enough.
-
-## Local setup
-
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+Needs Python 3.11+, uv, and Docker (or your own Postgres 15 and Redis 7).
 
 ```bash
 uv sync
 cp .env.example .env
-docker compose up -d        # Postgres + Redis
+docker compose up -d        # Postgres + Redis on 127.0.0.1:5432 / :6379
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8001   # API process
-uv run arq app.jobs.worker.WorkerSettings          # worker process, separate terminal
 ```
 
-The API and the worker are two separate processes, same as `inroad-api`'s
-uvicorn + arq split. The API never starts the worker and the worker never
-serves HTTP - a job enqueued with no worker running just sits in Redis
-until one is started.
+`docker-compose.yml` uses the same ports as `inroad-api`'s compose file, so
+run one at a time.
 
-### Environment variables
+### Configuration
 
-See `.env.example` for the full list with explanations. At minimum:
+`.env.example` documents every variable. To boot you need:
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `ENV` | `development` \| `staging` \| `production` | `development` |
-| `LOG_LEVEL` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` | `INFO` |
-| `DATABASE_URL` | Postgres connection string (asyncpg driver) | empty; required outside `development` |
-| `REDIS_URL` | Redis connection string for arq | `redis://localhost:6379` |
-| `ARQ_QUEUE_NAME` | This service's own arq queue | `arq:sourcing` |
-| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` / `MODELSCOPE_API_KEY`, `OLOSTEP_API_KEY` | Provider keys (sourcing's own, never copied from `inroad-api`) | empty |
-| `SERVICE_AUTH_TRUSTED_ISSUERS` | A-03 verification keys | empty (every `/v1/*` route `503`) |
+- `DATABASE_URL` (asyncpg URL; may be empty only when `ENV=development`)
+- `REDIS_URL` (default `redis://localhost:6379`)
+- `ARQ_QUEUE_NAME` (default `arq:sourcing`; arq's shared `arq:queue` is refused)
+- `SERVICE_AUTH_TRUSTED_ISSUERS` plus the caller allow-lists, if you want
+  `/v1/*` to answer anything other than `503`
+- `LLM_PROVIDER` (`anthropic` default, `gemini`, `groq`, `modelscope`) and
+  that provider's key for real extraction. `GEMINI_MODEL`, `GROQ_MODEL` and
+  `MODELSCOPE_MODEL` have no default.
 
-Collector flags and allow-lists: see "Feature flags and defaults" above.
+Then turn on the collectors you need with the flags in
+[What it does](#what-it-does). `SIGNAL_DISCOVERY_FALLBACK_ENABLED`,
+`SIGNAL_COLLECT_CALLERS` and `SIGNAL_READ_CALLERS` exist in
+`app/core/settings.py` but are not in `.env.example`.
 
-## Tests
+### Run
+
+The API and worker are separate processes; the API never starts the worker.
+
+```bash
+uv run uvicorn app.main:app --reload --port 8001   # API
+uv run arq app.jobs.worker.WorkerSettings          # worker, second terminal
+```
+
+For local work without paid keys, `scripts/run_dev_worker.py` runs a
+bounded worker (10 pages, 20 requests per crawl):
+
+```bash
+uv run python scripts/run_dev_worker.py --profile dev --extraction stub --mock-olostep
+```
+
+- `--extraction stub` (default) uses a stub model; `fixture` writes one
+  `[fixture]` fact per page quoting it verbatim so the evidence check still
+  runs; `gemini` uses real Gemini, capped by `--max-llm-calls` (40).
+- `--mock-olostep` replaces Olostep with a network-free mock.
+- Each profile (`dev`, `acceptance`, `validation`) pins a local database
+  name, Redis DB number and queue (`PROFILES` in the script); the worker
+  refuses to start if `DATABASE_URL`, `REDIS_URL` or `ARQ_QUEUE_NAME` do not
+  match, if the database is not on localhost, or if a flag outside its
+  allowed set (GDELT, the signal discovery fallback) is on.
+
+The research crawl still fetches real websites in these modes.
+
+Docker: `docker build -t inroad-sourcing .` builds one image; it runs the
+API on port 8001 by default (`$PORT` is honoured), and
+`--entrypoint arq inroad-sourcing app.jobs.worker.WorkerSettings` runs the
+worker.
+
+### Tests
 
 ```bash
 uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy app
 ```
 
-`DATABASE_URL` and `REDIS_URL` need to be set (see `.env`) because the
-SQLAlchemy engine and Redis pool are built at import time, same as
-`inroad-api`; `/ready`'s dependency checks are monkeypatched. Database tests
-create and migrate a dedicated test database named by
-`SOURCING_TEST_DB_NAME` (default `inroad_sourcing_test`), each test inside a
-rolled-back transaction. When another stack shares the machine, give the run
-its own database and Redis DB:
+Tests need Postgres and Redis (`DATABASE_URL`, `REDIS_URL` set). The suite
+creates and migrates its own database, `SOURCING_TEST_DB_NAME` (default
+`inroad_sourcing_test`), and rolls back each test.
+`tests/conftest.py` blanks every provider key, turns Olostep and discovery
+off, pins `LLM_PROVIDER=anthropic`, and refuses any non-loopback DNS lookup
+or connection, so a missing mock fails instead of calling a paid API.
+
+If another stack shares your Postgres or Redis, give the run its own test
+database and a spare Redis DB:
 
 ```bash
-SOURCING_TEST_DB_NAME=inroad_sourcing_p4_test \
-  REDIS_URL=redis://localhost:6379/14 uv run pytest
+SOURCING_TEST_DB_NAME=inroad_sourcing_mytest REDIS_URL=redis://localhost:6379/14 uv run pytest
 ```
 
-(`inroad-docs/docs/architecture/sourcing-migration.md` section 12 lists the
-migration tests that are skipped in that shared-machine run.)
+Four tests create and drop fixed-name scratch databases (and, for
+`test_people_roles.py`, database roles, which needs a superuser
+connection) on whatever server `DATABASE_URL` points at:
+`tests/test_people_migration.py`, `tests/test_people_roles.py`,
+`tests/test_research_run_migrations.py`, `tests/test_signal_migration.py`.
+Run them only against a disposable Postgres you own, such as the compose
+one. On a shared server, skip them with `--ignore=tests/<file>` for each.
 
-`tests/conftest.py` blanks every provider key (Anthropic, Gemini, Groq,
-ModelScope, Olostep), turns Olostep collection and company discovery off and
-pins `LLM_PROVIDER=anthropic` whatever `.env` says, and refuses any DNS lookup of
-a non-loopback name and any non-loopback connection - so a missing mock
-fails instead of reaching, and billing, a provider.
+## Project structure
 
-## Lint, format, type check
-
-```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy app
+```
+app/
+  api/         HTTP routers only: parse, call a service, respond
+  ats/         ATS provider adapters, board detection, completeness rules
+  core/        settings, logging, database, Redis, service auth, quotas, rate gate
+  crawl/       controlled crawler, crawl planner, content cleaning
+  db/          the only layer that touches Postgres
+  discovery/   URL, robots, sitemap and HTML parsing; scope, classification, selection
+  domain/      pure types and policies (no SQLAlchemy, httpx or Pydantic)
+  extraction/  extraction planner, prompts, schemas
+  jobs/        arq jobs, crons and the worker entrypoint
+  llm/         LLM provider implementations, the only SDK importers
+  models/      SQLAlchemy models, all in the `sourcing` schema
+  net/         SafeFetcher, SSRF-safe transport, Olostep client, crawler identity
+  people/      pure people-page extraction and scope rules
+  schemas/     Pydantic request/response models
+  services/    business logic and orchestration
+  signals/     pure signal parsing and classification, HN parsing, identity matching
+  utils/       small pure helpers (domain normalization, countries, timing)
+alembic/       migrations
+scripts/       dev worker, one-off research runner, provider validation and probes
+tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 ```
 
-## Docker
+## Docs
 
-One image, two commands - the API and the worker never need separate
-images:
+- `docs/people/DESIGN.md`: people collection contract, privacy invariants,
+  suppression, retention and erasure
+- `docs/signals/DESIGN.md`: company signals contract, the gates before
+  collection can be enabled (section 15), HN hiring intake (section 19)
+- `docs/signals/validation/REPORT.md`: signal provider validation results
+- `docs/ats-validation/REPORT.md`: ATS provider validation run and open
+  decisions
 
-```bash
-docker build -t inroad-sourcing .
+## Known gaps
 
-# API
-docker run -p 8001:8001 --env-file .env inroad-sourcing
+- `Crawl-delay` is honoured by the research crawl only. People, signal and
+  discovery requests are a handful per site and are not paced by it.
+- The user agent points to this README; there is no dedicated bot page on an
+  Inroad domain yet.
+- Every ATS completeness capability in `app/ats/capabilities.py` is
+  `False`, so jobs are added and refreshed but never closed.
+- No jobs read endpoint; openings are only exposed through the dossier.
+- People erasure and retention purge have no route or cron yet, and the
+  retention windows are provisional.
+- Signal collection must not be enabled before the gates in
+  `docs/signals/DESIGN.md` section 15 are met, above all a DML-only runtime
+  database role separate from the migration role.
+- A narrow DNS-rebinding window remains between resolution and connect.
 
-# worker (override the entrypoint's default command)
-docker run --env-file .env --entrypoint arq inroad-sourcing app.jobs.worker.WorkerSettings
-```
+## Contributing
 
-The image runs as a non-root user, exposes `8001`, and has a `HEALTHCHECK`
-against `/health` (the API container only - the worker container serves no
-HTTP, so it has no healthcheck of its own yet). `$PORT` is honored at
-startup for platforms that inject it (Render, Fly, etc).
+The shared guide for all Inroad repos is
+[inroad-api's CONTRIBUTING.md](https://github.com/Inroad-Ai/inroad-api/blob/staging/CONTRIBUTING.md).
+Issues labelled `good first issue` are a good place to start. Run the tests,
+Ruff and mypy before opening a PR; CI runs the same.
 
-## Example: company research lifecycle
+## Security
 
-Every request needs a service token (see Security); `$COLLECT` and `$READ`
-below are tokens with `research:collect` and `research:read`. Without one
-the answer is `401 missing_service_token`, or `503
-service_auth_unavailable` when no keys are configured.
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+Do not open a public issue.
 
-```bash
-curl -X POST http://localhost:8001/v1/company-research \
-  -H "Authorization: Bearer $COLLECT" \
-  -H "Content-Type: application/json" \
-  -d '{"domain": "https://www.stripe.com/pricing", "request_id": "some-caller-id"}'
-# -> 202 {"id": "...", "domain": "stripe.com", "status": "pending", ...}
+## License
 
-curl -H "Authorization: Bearer $READ" http://localhost:8001/v1/company-research/<id>
-# -> 200 {"status": "completed", "discovery": {"schema_version": 1,
-#   "root_url": "https://stripe.com", "pages": [...], "stats": {...},
-#   "warnings": [...]}, ...} once the worker has processed it
+MIT. See [LICENSE](LICENSE).
 
-# Same request_id again returns the same run, does not enqueue a second job:
-curl -X POST http://localhost:8001/v1/company-research \
-  -H "Authorization: Bearer $COLLECT" -H "Content-Type: application/json" \
-  -d '{"domain": "stripe.com", "request_id": "some-caller-id"}'
-# -> 202, same "id" as before
+---
 
-# Same request_id, different domain: a conflict, not silently accepted.
-curl -X POST http://localhost:8001/v1/company-research \
-  -H "Authorization: Bearer $COLLECT" -H "Content-Type: application/json" \
-  -d '{"domain": "other.com", "request_id": "some-caller-id"}'
-# -> 409 {"error": {"code": "request_id_conflict", ...}}
-```
+<p align="center">
+  <a href="https://www.devweekends.com/dwosi">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://www.devweekends.com/brand/dw-wordmark-white.png">
+      <img alt="Dev Weekends" src="https://www.devweekends.com/brand/dw-wordmark-black.png" height="32">
+    </picture>
+  </a>
+</p>
 
-Runs belong to the calling service (the token's subject): `request_id` is
-unique per caller, and another caller's run reads as `404`. A target that is
-an IP address, a non-public name (`localhost`, `*.local`, `*.internal`...),
-carries credentials, or uses another scheme or a non-default port is
-`422 invalid_domain` before any run exists.
+<p align="center">
+  <strong>Inroad is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
+</p>
 
-A run that failed for a retryable reason (`deadline_exceeded`, `abandoned`,
-`dispatch_failed`, `dispatch_lost`, `interrupted`) can be re-offered under
-the same id, at most three claims per run in total:
+<p align="center">
+  <a href="https://devweekends.com/">Website</a> ·
+  <a href="https://www.devweekends.com/dwosi">DWOSI</a> ·
+  <a href="https://www.linkedin.com/company/devweekends/">LinkedIn</a> ·
+  <a href="https://www.instagram.com/devweekends">Instagram</a> ·
+  <a href="https://www.youtube.com/@devweekends">YouTube</a> ·
+  <a href="https://discord.gg/Cy7Rgkf4Up">Discord</a>
+</p>
 
-```bash
-curl -X POST -H "Authorization: Bearer $COLLECT" \
-  http://localhost:8001/v1/company-research/<id>/retry
-# -> 202 {"status": "pending", ...}; 409 run_not_retryable for
-#    discovery_failed / unexpected_error / completed / out of attempts
-```
-
-## Running website discovery manually
-
-Outside the full job lifecycle, for quick manual checks against real
-sites:
-
-```bash
-uv run python -c "
-import asyncio
-from app.services.website_discovery import WebsiteDiscoveryService
-
-async def main():
-    result = await WebsiteDiscoveryService().discover('stripe.com')
-    print(result.root_url, result.stats)
-    for p in result.pages:
-        print(' ', p.page_type.value, p.priority, p.url)
-
-asyncio.run(main())
-"
-```
-
-This calls the real network (subject to the SSRF/size/timeout limits above)
-- don't run it against a target you don't have permission to probe, and
-don't do this in CI.
-
-## Health and readiness
-
-- `GET /health` - process liveness. Always `200` once the process is up;
-  never fails because a dependency is temporarily down.
-- `GET /ready` - dependency readiness. `200` only when Postgres and Redis
-  both answer; `503` with a per-dependency breakdown otherwise.
+<p align="center">
+  Maintained by <strong>Abdul Moiz</strong> ·
+  <a href="https://github.com/Abdul-Moiz31">GitHub</a> ·
+  <a href="https://www.linkedin.com/in/im-abdulmoiz/">LinkedIn</a> ·
+  <a href="https://medium.com/@iam-abdulmoiz">Medium</a> ·
+  <a href="https://iamabdul-moiz.vercel.app/">Portfolio</a><br>
+  <a href="mailto:abdul.moiz@devweekends.com">abdul.moiz@devweekends.com</a> ·
+  <a href="mailto:abdulmoiz3140@gmail.com">abdulmoiz3140@gmail.com</a>
+</p>

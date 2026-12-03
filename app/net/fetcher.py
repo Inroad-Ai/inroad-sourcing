@@ -89,7 +89,11 @@ class FetchedResponse:
 
 class SafeFetcher:
     def __init__(
-        self, policy: FetchPolicy, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        policy: FetchPolicy,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self._policy = policy
         # Optional on the policy (not part of FetchPolicy, so every existing
@@ -109,7 +113,17 @@ class SafeFetcher:
             # gzip only: it is the one content-encoding _read_limited_body
             # decompresses (and size-limits). Advertising more would let a
             # server answer in an encoding that arrives as undecoded bytes.
-            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+            # Accept-Language asks servers that negotiate by header for
+            # English; sites that key language off the URL are handled at
+            # discovery (app/discovery/locale_filter.py).
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept-Encoding": "gzip",
+                "Accept-Language": "en-US,en;q=0.9",
+                # Keyed or identifying sources (auth, User-Agent). Sent on
+                # every hop, so callers pin allowed_hosts to the one host.
+                **(extra_headers or {}),
+            },
         )
 
     async def aclose(self) -> None:
@@ -123,6 +137,7 @@ class SafeFetcher:
         accept_content_types: tuple[str, ...] | None = None,
         allowed_hosts: frozenset[str] | None = None,
         allow_redirect: Callable[[str], bool] | None = None,
+        json_body: bytes | None = None,
     ) -> FetchedResponse:
         """`allowed_hosts`, when given, restricts the initial URL and every
         redirect hop to those exact hosts over https (see
@@ -131,7 +146,13 @@ class SafeFetcher:
 
         `allow_redirect`, when given, is asked about every redirect target
         before it is requested (e.g. the caller's robots.txt rules); a
-        refusal is REDIRECT_REJECTED and the target is never fetched."""
+        refusal is REDIRECT_REJECTED and the target is never fetched.
+
+        `json_body`, when given, makes the request a POST with that
+        already-serialized JSON body (for read-only listing APIs that only
+        take POST, e.g. Workday). A redirect is then REDIRECT_REJECTED:
+        following it would either silently turn the request into a GET or
+        replay the body to another URL, and neither is wanted."""
         current_url = url
         for redirect_count in range(self._policy.max_redirects + 1):
             try:
@@ -151,12 +172,17 @@ class SafeFetcher:
                     )
                     raise FetchError(reason, str(exc)) from exc
 
-            response = await self._fetch_once(current_url, budget=budget)
+            response = await self._fetch_once(current_url, budget=budget, json_body=json_body)
 
             if response.is_redirect:
                 # Opened with stream=True: release the connection now, not at
                 # garbage collection (the redirect body is never read).
                 await response.aclose()
+                if json_body is not None:
+                    raise FetchError(
+                        DiscoveryFailureReason.REDIRECT_REJECTED,
+                        f"POST to {current_url} was redirected; not followed",
+                    )
                 location = response.headers.get("location")
                 if not location:
                     raise FetchError(
@@ -195,7 +221,9 @@ class SafeFetcher:
             f"exceeded max_redirects ({self._policy.max_redirects}) fetching {url}",
         )
 
-    async def _fetch_once(self, url: str, *, budget: Budget) -> httpx.Response:
+    async def _fetch_once(
+        self, url: str, *, budget: Budget, json_body: bytes | None = None
+    ) -> httpx.Response:
         last_exc: Exception | None = None
         for attempt in range(self._max_retries + 1):
             try:
@@ -204,7 +232,15 @@ class SafeFetcher:
                 raise FetchError(exc.reason, exc.message) from exc
 
             try:
-                request = self._client.build_request("GET", url)
+                if json_body is None:
+                    request = self._client.build_request("GET", url)
+                else:
+                    request = self._client.build_request(
+                        "POST",
+                        url,
+                        content=json_body,
+                        headers={"Content-Type": "application/json", "Accept": "application/json"},
+                    )
                 response = await self._client.send(request, stream=True)
             except httpx.ConnectTimeout as exc:
                 last_exc = exc

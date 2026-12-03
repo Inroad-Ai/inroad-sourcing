@@ -63,6 +63,8 @@ class DiscoveryFailureReason(StrEnum):
     UNSUPPORTED_CONTENT = "unsupported_content"
     MALFORMED_HTML = "malformed_html"
     MALFORMED_ROBOTS = "malformed_robots"
+    ROBOTS_DISALLOWED = "robots_disallowed"
+    ROBOTS_UNAVAILABLE = "robots_unavailable"
     MALFORMED_SITEMAP = "malformed_sitemap"
     SITEMAP_LIMIT_REACHED = "sitemap_limit_reached"
     DISCOVERY_BUDGET_EXHAUSTED = "discovery_budget_exhausted"
@@ -107,6 +109,7 @@ class DiscoveryStats:
     sitemap_urls_examined: int = 0
     candidates_found: int = 0
     duplicates_removed: int = 0
+    non_english_pages_dropped: int = 0
     pages_selected: int = 0
     limits_hit: list[DiscoveryFailureReason] = field(default_factory=list)
 
