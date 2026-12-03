@@ -252,12 +252,14 @@ async def test_retention_job_clears_in_batches_when_enabled(monkeypatch, db_sess
 
 
 def test_retention_runs_one_at_a_time_and_is_registered():
+    from inspect import unwrap
+
     from app.jobs.worker import WorkerSettings
 
     cron = job_description_retention.cron_job()
     assert cron.unique and cron.job_id == job_description_retention.JOB_ID
     assert any(
-        c.coroutine is job_description_retention.clear_stale_job_descriptions
+        unwrap(c.coroutine) is job_description_retention.clear_stale_job_descriptions
         for c in WorkerSettings.cron_jobs
     )
 
