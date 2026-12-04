@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict
+from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -38,6 +39,46 @@ async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[R
         .order_by(RegisterDiscovery.discovered_at)
         .limit(limit)
         .with_for_update(skip_locked=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDiscovery]:
+    """Oldest unprocessed rows across every source."""
+    stmt = (
+        select(RegisterDiscovery)
+        .where(RegisterDiscovery.processed.is_(False))
+        .order_by(RegisterDiscovery.discovered_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def resolved_leads(db: AsyncSession, limit: int) -> list[tuple[str, str]]:
+    """(domain, company name) of the newest leads that have a domain."""
+    stmt = (
+        select(RegisterDiscovery.domain, RegisterDiscovery.company_name)
+        .where(RegisterDiscovery.domain.is_not(None))
+        .order_by(RegisterDiscovery.discovered_at.desc())
+        .limit(limit)
+    )
+    return [(domain, name) for domain, name in (await db.execute(stmt)).all() if domain]
+
+
+async def feed(
+    db: AsyncSession, *, source: str, since: datetime, limit: int
+) -> list[RegisterDiscovery]:
+    """Newest leads of one source that have a resolved domain."""
+    stmt = (
+        select(RegisterDiscovery)
+        .where(
+            RegisterDiscovery.source == source,
+            RegisterDiscovery.domain.is_not(None),
+            RegisterDiscovery.discovered_at >= since,
+        )
+        .order_by(RegisterDiscovery.discovered_at.desc())
+        .limit(limit)
     )
     return list((await db.scalars(stmt)).all())
 
