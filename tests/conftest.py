@@ -57,6 +57,7 @@ def _llm_provider_is_anthropic(monkeypatch):
         "company_discovery_open_web_enabled",
         "job_ingestion_enabled",
         "job_index_refresh_enabled",
+        "ats_refresh_enabled",
         "job_description_retention_enabled",
         "signal_collection_enabled",
         "signal_provider_first_party_enabled",

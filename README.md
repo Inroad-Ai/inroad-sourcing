@@ -68,6 +68,7 @@ refuse work, and never admit a request without a verified token.
 | People | People a company's own site lists, their roles, and contact channels that page publishes for them. No LLM, no vendor, no search engines | `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` |
 | Signals | Funding, acquisition, leadership change, hiring announcement, expansion, partnership, launch, layoff, from the company's own news pages and feeds plus GDELT. Rule-based, every signal marked `unverified` | `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` |
 | HN hiring intake | Cron every 3 hours: reads the monthly "Ask HN: Who is hiring?" thread through the official HN API, matches posts to company sites, records hiring claims as signals | `HN_INTAKE_ENABLED` |
+| ATS probe | Daily: for register-lead domains, guesses the Greenhouse, Lever or Ashby slug from the domain and records the job count in `ats_boards` (a hint, not proof of ownership) | `ATS_REFRESH_ENABLED`, `ATS_REFRESH_DOMAINS_PER_RUN` |
 | Job index refresh | Re-scans boards that discovery proved | `JOB_INDEX_REFRESH_ENABLED` |
 | Description retention | Daily: clears description text of postings unseen for `JOB_DESCRIPTION_RETENTION_DAYS` (30) | `JOB_DESCRIPTION_RETENTION_ENABLED` |
 | UK sponsor register | Daily gov.uk CSV download (Open Government Licence v3.0), used only as a "licensed to sponsor" label | `UK_SPONSOR_REGISTER_ENABLED` |

@@ -116,6 +116,10 @@ class Settings(BaseSettings):
     # and re-checks this on every run.
     job_index_refresh_enabled: bool = False
     job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
+    # ATS probe: checks register-lead domains for a Greenhouse, Lever or Ashby
+    # board and records the job count. Off: the cron then does nothing.
+    ats_refresh_enabled: bool = False
+    ats_refresh_domains_per_run: int = Field(default=50, ge=1, le=500)
     # Description retention: clears the full text of postings not seen on
     # their board for this many days (rows stay). Off: the cron then does
     # nothing, and re-checks this on every run.
