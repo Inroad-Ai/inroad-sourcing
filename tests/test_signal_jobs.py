@@ -412,5 +412,6 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "process_register_leads",
         "nl_ind_intake_job",
         "sbir_intake_job",
+        "betalist_intake_job",
         "refresh_ats_boards",
     ]
