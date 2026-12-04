@@ -17,6 +17,7 @@ class RegisterSource(StrEnum):
     UK_COMPANIES_HOUSE = "uk_companies_house"
     GITHUB_ORG = "github_org"
     NL_IND = "nl_ind"
+    SBIR = "sbir"
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class RegisterEntry:
     region: str | None = None
     industry_hint: str | None = None
     raw_data: dict[str, Any] = field(default_factory=dict)
+    domain: str | None = None  # set when the register already names the website
 
 
 # Registers carry no industry field, so a name word is only a cheap first
