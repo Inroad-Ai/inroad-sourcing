@@ -456,7 +456,9 @@ contract.
   first. Each proven board's scan is written to the job index with the
   discovery claim held (`discovery_source` `board_site_link` /
   `posting_link` are discovery's proofs). `refresh_job_index` (cron, off
-  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
+  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards. `ats_refresh` (cron, off unless `ATS_REFRESH_ENABLED`)
+   probes register-lead domains by guessing slugs; it writes `ats_boards` only, never
+   `domain_job_boards`, because a guessed slug can be another company's board.
   For relocation requests, proof also reads company-level visa and
   relocation statements (other postings, HN hiring headers, careers page).
   Open-web discovery (`app/services/open_web_discovery.py`, off unless
