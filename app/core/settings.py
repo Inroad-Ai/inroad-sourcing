@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     uk_companies_house_intake_enabled: bool = False
     nl_ind_register_enabled: bool = False
     github_org_intake_enabled: bool = False
+    # Turns register leads into domains (a verified name search), then starts
+    # research for each. Needs OLOSTEP_API_KEY; re-checked on every run.
+    register_processing_enabled: bool = False
     # Keys for the two keyed sources. SecretStr: never logged or echoed.
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
