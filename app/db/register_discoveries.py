@@ -30,6 +30,15 @@ async def insert_batch(db: AsyncSession, entries: list[RegisterEntry]) -> int:
     return inserted
 
 
+async def existing_external_ids(db: AsyncSession, source: str, external_ids: list[str]) -> set[str]:
+    if not external_ids:
+        return set()
+    stmt = select(RegisterDiscovery.external_id).where(
+        RegisterDiscovery.source == source, RegisterDiscovery.external_id.in_(external_ids)
+    )
+    return set((await db.scalars(stmt)).all())
+
+
 async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[RegisterDiscovery]:
     """Oldest unprocessed rows of one source. SKIP LOCKED keeps two workers
     from claiming the same row."""

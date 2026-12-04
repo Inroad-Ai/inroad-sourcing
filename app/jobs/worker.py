@@ -12,6 +12,7 @@ from arq.connections import RedisSettings
 from app.core.logging import configure_logging
 from app.core.settings import settings
 from app.jobs.ats_refresh import cron_job as ats_refresh_cron
+from app.jobs.betalist_intake import cron_job as betalist_intake_cron
 from app.jobs.bluesky_intake import cron_job as bluesky_intake_cron
 from app.jobs.canada_corporations_intake import cron_job as canada_corporations_intake_cron
 from app.jobs.collect_company_people import (
@@ -127,6 +128,7 @@ class WorkerSettings:
         register_processing_cron(),
         nl_ind_intake_cron(),
         sbir_intake_cron(),
+        betalist_intake_cron(),
         # ATS probe of register-lead domains: off unless ATS_REFRESH_ENABLED.
         ats_refresh_cron(),
     ]
