@@ -92,12 +92,14 @@ async def _process(
     mark: Mark,
     research: Research,
 ) -> LeadOutcome:
-    try:
-        domain = await resolve_domain(
-            lead, search=search, fetcher=fetcher, fetch_policy=fetch_policy, policy=policy
-        )
-    except SearchUnavailableError:
-        return LeadOutcome.RETRY_LATER
+    domain = lead.domain
+    if domain is None:
+        try:
+            domain = await resolve_domain(
+                lead, search=search, fetcher=fetcher, fetch_policy=fetch_policy, policy=policy
+            )
+        except SearchUnavailableError:
+            return LeadOutcome.RETRY_LATER
     if domain is None:
         await mark(lead, None)
         return LeadOutcome.NO_DOMAIN

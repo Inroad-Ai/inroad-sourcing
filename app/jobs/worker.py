@@ -45,6 +45,7 @@ from app.jobs.research_company import JOB_MAX_TRIES as RESEARCH_JOB_MAX_TRIES
 from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOUT_SECONDS
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
 from app.jobs.research_company import recover_research_runs, research_company
+from app.jobs.sbir_intake import cron_job as sbir_intake_cron
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
@@ -125,6 +126,7 @@ class WorkerSettings:
         github_org_intake_cron(),
         register_processing_cron(),
         nl_ind_intake_cron(),
+        sbir_intake_cron(),
         # ATS probe of register-lead domains: off unless ATS_REFRESH_ENABLED.
         ats_refresh_cron(),
     ]

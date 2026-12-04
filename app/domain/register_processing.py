@@ -23,6 +23,7 @@ class Lead:
     id: uuid.UUID
     name: str
     country: str
+    domain: str | None = None  # already known: no name search
 
 
 class LeadOutcome(StrEnum):

@@ -40,7 +40,9 @@ async def process_register_leads(ctx: dict[str, Any]) -> None:
     policy = DEFAULT_PROCESSING_POLICY
     async with async_session_factory() as db:
         rows = await register_db.claim_unprocessed_any(db, policy.batch_size)
-        leads = [Lead(id=r.id, name=r.company_name, country=r.country) for r in rows]
+        leads = [
+            Lead(id=r.id, name=r.company_name, country=r.country, domain=r.domain) for r in rows
+        ]
         await db.commit()
     if not leads:
         return
