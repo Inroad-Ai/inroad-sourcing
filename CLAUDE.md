@@ -494,6 +494,11 @@ contract.
   (`window.AlgoliaOpts`), then queries one batch at a time because Algolia
   returns at most 1,000 hits per query. Only Active companies are kept; a
   full sync runs monthly and refreshes `raw_data` without deleting rows.
+  BetaList (daily) is the one HTML scraper: it reads the
+  home page's new-launch shelves, then each startup's `/visit` redirect.
+  The redirect target is captured through `allow_redirect` and refused,
+  so the startup's own site is never fetched; a layout change fails loudly
+  (`BetalistParseError`) and stores nothing.
 
 ## Structured LLM providers
 

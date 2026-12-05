@@ -19,6 +19,7 @@ class RegisterSource(StrEnum):
     NL_IND = "nl_ind"
     SBIR = "sbir"
     YC = "yc"
+    BETALIST = "betalist"
 
 
 @dataclass(frozen=True)
