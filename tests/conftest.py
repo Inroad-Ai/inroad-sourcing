@@ -74,6 +74,7 @@ def _llm_provider_is_anthropic(monkeypatch):
         "nl_ind_register_enabled",
         "github_org_intake_enabled",
         "sbir_intake_enabled",
+        "yc_intake_enabled",
         "betalist_intake_enabled",
         "people_collection_enabled",
         "people_provider_first_party_enabled",

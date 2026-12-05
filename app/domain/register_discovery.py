@@ -18,6 +18,7 @@ class RegisterSource(StrEnum):
     GITHUB_ORG = "github_org"
     NL_IND = "nl_ind"
     SBIR = "sbir"
+    YC = "yc"
     BETALIST = "betalist"
 
 

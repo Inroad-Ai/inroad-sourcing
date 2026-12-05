@@ -50,6 +50,7 @@ from app.jobs.sbir_intake import cron_job as sbir_intake_cron
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
+from app.jobs.yc_intake import cron_job as yc_intake_cron
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -131,6 +132,8 @@ class WorkerSettings:
         betalist_intake_cron(),
         # ATS probe of register-lead domains: off unless ATS_REFRESH_ENABLED.
         ats_refresh_cron(),
+        # Y Combinator directory: off unless YC_INTAKE_ENABLED.
+        yc_intake_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

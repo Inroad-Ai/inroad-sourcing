@@ -30,6 +30,33 @@ async def insert_batch(db: AsyncSession, entries: list[RegisterEntry]) -> int:
     return inserted
 
 
+async def count_source(db: AsyncSession, source: str) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(RegisterDiscovery)
+        .where(RegisterDiscovery.source == source)
+    )
+    return int(await db.scalar(stmt) or 0)
+
+
+async def refresh_raw_data(db: AsyncSession, entries: list[RegisterEntry]) -> int:
+    """Updates raw_data on existing rows when it changed. Never inserts or deletes."""
+    changed = 0
+    for entry in entries:
+        stmt = (
+            update(RegisterDiscovery)
+            .where(
+                RegisterDiscovery.source == entry.source,
+                RegisterDiscovery.external_id == entry.external_id,
+                RegisterDiscovery.raw_data != entry.raw_data,
+            )
+            .values(raw_data=entry.raw_data)
+        )
+        changed += (await db.execute(stmt)).rowcount or 0
+    await db.commit()
+    return changed
+
+
 async def existing_external_ids(db: AsyncSession, source: str, external_ids: list[str]) -> set[str]:
     if not external_ids:
         return set()

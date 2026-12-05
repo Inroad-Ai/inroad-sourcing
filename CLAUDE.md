@@ -489,7 +489,12 @@ contract.
   keys are `SecretStr` and never logged. A row is a lead, not a verified
   company: no domain is guessed from a name. Bluesky keeps only company
   link hosts from hiring posts, never the post text or the author, and
-  writes no signal. BetaList (daily) is the one HTML scraper: it reads the
+  writes no signal. The Y Combinator directory (weekly) reads its
+  short-lived Algolia search key from the `/companies` page on every run
+  (`window.AlgoliaOpts`), then queries one batch at a time because Algolia
+  returns at most 1,000 hits per query. Only Active companies are kept; a
+  full sync runs monthly and refreshes `raw_data` without deleting rows.
+  BetaList (daily) is the one HTML scraper: it reads the
   home page's new-launch shelves, then each startup's `/visit` redirect.
   The redirect target is captured through `allow_redirect` and refused,
   so the startup's own site is never fetched; a layout change fails loudly
