@@ -30,6 +30,43 @@ async def insert_batch(db: AsyncSession, entries: list[RegisterEntry]) -> int:
     return inserted
 
 
+async def count_source(db: AsyncSession, source: str) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(RegisterDiscovery)
+        .where(RegisterDiscovery.source == source)
+    )
+    return int(await db.scalar(stmt) or 0)
+
+
+async def refresh_raw_data(db: AsyncSession, entries: list[RegisterEntry]) -> int:
+    """Updates raw_data on existing rows when it changed. Never inserts or deletes."""
+    changed = 0
+    for entry in entries:
+        stmt = (
+            update(RegisterDiscovery)
+            .where(
+                RegisterDiscovery.source == entry.source,
+                RegisterDiscovery.external_id == entry.external_id,
+                RegisterDiscovery.raw_data != entry.raw_data,
+            )
+            .values(raw_data=entry.raw_data)
+            .returning(RegisterDiscovery.external_id)
+        )
+        changed += len((await db.scalars(stmt)).all())
+    await db.commit()
+    return changed
+
+
+async def existing_external_ids(db: AsyncSession, source: str, external_ids: list[str]) -> set[str]:
+    if not external_ids:
+        return set()
+    stmt = select(RegisterDiscovery.external_id).where(
+        RegisterDiscovery.source == source, RegisterDiscovery.external_id.in_(external_ids)
+    )
+    return set((await db.scalars(stmt)).all())
+
+
 async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[RegisterDiscovery]:
     """Oldest unprocessed rows of one source. SKIP LOCKED keeps two workers
     from claiming the same row."""

@@ -409,5 +409,10 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "bluesky_intake_job",
         "uk_companies_house_intake_job",
         "github_org_intake_job",
+        "process_register_leads",
         "nl_ind_intake_job",
+        "sbir_intake_job",
+        "betalist_intake_job",
+        "refresh_ats_boards",
+        "yc_intake_job",
     ]

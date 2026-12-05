@@ -456,7 +456,9 @@ contract.
   first. Each proven board's scan is written to the job index with the
   discovery claim held (`discovery_source` `board_site_link` /
   `posting_link` are discovery's proofs). `refresh_job_index` (cron, off
-  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards.
+  unless `JOB_INDEX_REFRESH_ENABLED`) re-scans proven boards. `ats_refresh` (cron, off unless `ATS_REFRESH_ENABLED`)
+   probes register-lead domains by guessing slugs; it writes `ats_boards` only, never
+   `domain_job_boards`, because a guessed slug can be another company's board.
   For relocation requests, proof also reads company-level visa and
   relocation statements (other postings, HN hiring headers, careers page).
   Open-web discovery (`app/services/open_web_discovery.py`, off unless
@@ -487,7 +489,16 @@ contract.
   keys are `SecretStr` and never logged. A row is a lead, not a verified
   company: no domain is guessed from a name. Bluesky keeps only company
   link hosts from hiring posts, never the post text or the author, and
-  writes no signal.
+  writes no signal. The Y Combinator directory (weekly) reads its
+  short-lived Algolia search key from the `/companies` page on every run
+  (`window.AlgoliaOpts`), then queries one batch at a time because Algolia
+  returns at most 1,000 hits per query. Only Active companies are kept; a
+  full sync runs monthly and refreshes `raw_data` without deleting rows.
+  BetaList (daily) is the one HTML scraper: it reads the
+  home page's new-launch shelves, then each startup's `/visit` redirect.
+  The redirect target is captured through `allow_redirect` and refused,
+  so the startup's own site is never fetched; a layout change fails loudly
+  (`BetalistParseError`) and stores nothing.
 
 ## Structured LLM providers
 

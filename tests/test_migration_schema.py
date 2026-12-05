@@ -362,6 +362,7 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             # Register discovery leads (c3a7e19d5b42) and the Bluesky cursor (d8f1b6a24c97).
             "register_discoveries",
             "bluesky_intake_state",
+            "ats_boards",
             "people_page_revisions",
             "people_pages",
             "people_provider_attempts",
