@@ -140,6 +140,7 @@ class Settings(BaseSettings):
     nl_ind_register_enabled: bool = False
     github_org_intake_enabled: bool = False
     sbir_intake_enabled: bool = False
+    yc_intake_enabled: bool = False
     # Turns register leads into domains (a verified name search), then starts
     # research for each. Needs OLOSTEP_API_KEY; re-checked on every run.
     register_processing_enabled: bool = False
