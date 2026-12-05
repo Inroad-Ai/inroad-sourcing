@@ -51,8 +51,9 @@ async def refresh_raw_data(db: AsyncSession, entries: list[RegisterEntry]) -> in
                 RegisterDiscovery.raw_data != entry.raw_data,
             )
             .values(raw_data=entry.raw_data)
+            .returning(RegisterDiscovery.external_id)
         )
-        changed += (await db.execute(stmt)).rowcount or 0
+        changed += len((await db.scalars(stmt)).all())
     await db.commit()
     return changed
 
