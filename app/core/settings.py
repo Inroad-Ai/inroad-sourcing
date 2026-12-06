@@ -154,6 +154,13 @@ class Settings(BaseSettings):
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.
     company_discovery_open_web_enabled: bool = False
+    # Runtime search (app/services/runtime_search.py): when the job index
+    # answers fewer than the minimum, also search the index more widely, the
+    # web and the register leads. Off: discovery runs as before.
+    runtime_search_enabled: bool = True
+    runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    runtime_search_max_olostep_calls: int = Field(default=6, ge=0, le=20)
+    runtime_search_min_db_results_to_skip: int = Field(default=10, ge=1, le=100)
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

@@ -136,6 +136,8 @@ class DiscoveryPolicy:
     # pages. Used only when the job is given a model (flag-gated).
     max_open_web_queries: int = 2
     max_llm_calls: int = 6
+    # Runtime search starts when the index answers fewer candidates than this.
+    runtime_search_threshold: int = 10
 
 
 DEFAULT_DISCOVERY_POLICY = DiscoveryPolicy()
