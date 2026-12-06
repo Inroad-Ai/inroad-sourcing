@@ -19,6 +19,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from app.core.logging import exception_fields
 from app.discovery.company_candidates import (
     build_open_web_queries,
     build_queries,
@@ -45,6 +46,7 @@ from app.domain.olostep import (
     OlostepError,
     SearchHit,
 )
+from app.domain.runtime_search import RuntimeSearchRequest, RuntimeSearchResult
 from app.services.candidate_proof import (
     BoardScanner,
     CandidateProof,
@@ -55,6 +57,7 @@ from app.services.candidate_proof import (
     UkSponsorLookup,
 )
 from app.services.open_web_discovery import OpenWebReader
+from app.services.runtime_search import RuntimeSearchService
 from app.utils.timing import StageTimings
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,7 @@ class CompanyDiscoveryService:
         hn_headers: HnHeaders | None = None,
         uk_sponsor: UkSponsorLookup | None = None,
         open_web: OpenWebReader | None = None,
+        runtime_search: RuntimeSearchService | None = None,
         cache: DiscoveryCache | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
@@ -107,6 +111,7 @@ class CompanyDiscoveryService:
         self._in_flight = asyncio.Semaphore(policy.max_concurrent_searches)
         self._names_searched: dict[bool, int] = {False: 0, True: 0}
         self._open_web = open_web
+        self._runtime_search = runtime_search
         self._proof = CandidateProof(
             scanner=scanner,
             pages=pages,
@@ -130,6 +135,16 @@ class CompanyDiscoveryService:
             for candidate in indexed:
                 if candidate.domain not in excluded:
                     _merge(found, _key(candidate), candidate)
+
+        # Runs alongside the queries below, so it adds no waiting of its own.
+        runtime_task = (
+            asyncio.ensure_future(
+                self._runtime_search.search(RuntimeSearchRequest.from_discovery(request))
+            )
+            if self._runtime_search is not None
+            and len(found) < self._policy.runtime_search_threshold
+            else None
+        )
 
         queries = build_queries(request, limit=self._policy.max_query_searches)
         open_web_queries = (
@@ -159,12 +174,16 @@ class CompanyDiscoveryService:
 
         if queries and self._query_failures == len(queries) and not found:
             open_web_task.cancel()
+            if runtime_task is not None:
+                runtime_task.cancel()
             raise DiscoveryProviderUnavailable
         if self._query_failures:
             self._warnings.append(f"{self._query_failures} of {len(queries)} searches failed")
 
         for candidate in await open_web_task:
             _merge(found, _key(candidate), candidate)
+        if runtime_task is not None:
+            await self._merge_runtime(runtime_task, found, excluded)
 
         # Index postings first (already proven), then the most-evidenced.
         ordered = sorted(
@@ -196,6 +215,26 @@ class CompanyDiscoveryService:
             warnings=self._warnings,
             timings=self.timings.stages,
         )
+
+    async def _merge_runtime(
+        self,
+        task: asyncio.Future[RuntimeSearchResult],
+        found: dict[str, Candidate],
+        excluded: set[str],
+    ) -> None:
+        try:
+            outcome = await task
+        except Exception as exc:  # noqa: BLE001 - extra candidates only; the run stands
+            logger.warning("runtime_search.failed", extra={"extra_fields": exception_fields(exc)})
+            self._warnings.append("runtime search failed")
+            return
+        for item in outcome.candidates:
+            if item.candidate.domain not in excluded:
+                _merge(found, _key(item.candidate), item.candidate)
+        if outcome.failed_tracks:
+            self._warnings.append(
+                "runtime search tracks failed: " + ", ".join(outcome.failed_tracks)
+            )
 
     async def _open_web_candidates(
         self, queries: list[str], request: DiscoveryRequest
