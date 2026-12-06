@@ -232,6 +232,30 @@ def build_open_web_queries(request: DiscoveryRequest, *, limit: int) -> list[str
     return [f'"{role}" jobs {place}' for role in request.roles[:limit]]
 
 
+def build_runtime_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
+    """Searches with no ATS site filter, so companies hiring on their own
+    site or a job board show up too. One per role, then one per skill pair
+    with the first role. Deterministic, so equal requests share the cache."""
+    city = request.locations[0] if request.locations else None
+    country = request.locations[1] if len(request.locations) > 1 else None
+    place = f"({city} OR {country})" if country and country != city else (city or "")
+    if request.remote:
+        place = f"{place} remote".strip()
+    queries: list[str] = []
+    for index, role in enumerate(request.roles):
+        skills = (
+            request.role_skills[index]
+            if index < len(request.role_skills) and request.role_skills[index]
+            else request.keywords
+        )
+        parts = [f'"{role}"', " ".join(skills[:2]), place, "company hiring careers"]
+        queries.append(" ".join(p for p in parts if p).strip())
+    if request.roles and len(request.keywords) > 2:
+        parts = [f'"{request.roles[0]}"', " ".join(request.keywords[2:4]), place, "jobs"]
+        queries.append(" ".join(p for p in parts if p).strip())
+    return list(dict.fromkeys(queries))[:limit]
+
+
 def _modes(request: DiscoveryRequest) -> list[str | None]:
     modes: list[str | None] = []
     if request.remote:

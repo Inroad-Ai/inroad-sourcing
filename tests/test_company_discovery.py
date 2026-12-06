@@ -34,6 +34,7 @@ from app.domain.company_discovery import (
 )
 from app.domain.job_board import BoardScan, ScanOutcome, ScanReason
 from app.domain.olostep import OlostepAuthError, OlostepCallBudget, OlostepUnavailable, SearchHit
+from app.domain.runtime_search import RuntimeCandidate, RuntimeSearchResult, SearchTrack
 from app.jobs import discover_companies as job
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
@@ -535,6 +536,60 @@ async def test_budget_stops_searching_without_failing():
     assert result.rejected["unproven"] >= 1
     assert "budget spent" in result.warnings[0]
     assert "budget_spent" in {t.get("outcome") for t in result.timings}
+
+
+class _Runtime:
+    def __init__(self, candidates=(), error=None):
+        self.candidates, self.error, self.requests = list(candidates), error, []
+
+    async def search(self, request):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        return RuntimeSearchResult(
+            candidates=[RuntimeCandidate(SearchTrack.REGISTER, c) for c in self.candidates]
+        )
+
+
+def _lead():
+    return Candidate(source=CandidateSource.COMPANY_SITE, company_name="Lead", domain="lead.io")
+
+
+def _with_runtime(runtime, *, indexed=0):
+    async def index(request):
+        return [
+            Candidate(source=CandidateSource.INDEX, company_name=None, domain=f"i{n}.com")
+            for n in range(indexed)
+        ]
+
+    pages = FakePages(
+        sites={"lead.io": [("https://lead.io/careers", _links("boards.greenhouse.io/acme"), True)]}
+    )
+    service, _ = _service({}, boards=FakeBoards(_BOARDS), pages=pages, index=index)
+    service._runtime_search = runtime
+    return service
+
+
+async def test_runtime_search_runs_when_the_index_answers_too_few():
+    runtime = _Runtime([_lead()])
+    service = _with_runtime(runtime, indexed=2)
+    result = await service.run(DiscoveryRequest(roles=ROLES, keywords=("go",)))
+    assert runtime.requests[0].roles == ROLES
+    assert runtime.requests[0].keywords == ("go",)
+    assert "lead.io" in [c.domain for c in result.candidates]
+
+
+async def test_runtime_search_is_skipped_when_the_index_is_enough():
+    runtime = _Runtime([_lead()])
+    service = _with_runtime(runtime, indexed=10)
+    await service.run(DiscoveryRequest(roles=ROLES))
+    assert runtime.requests == []
+
+
+async def test_runtime_search_failure_does_not_fail_the_run():
+    service = _with_runtime(_Runtime(error=RuntimeError("boom")), indexed=1)
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    assert "runtime search failed" in result.warnings
 
 
 class _TimingOut(FakeSearch):

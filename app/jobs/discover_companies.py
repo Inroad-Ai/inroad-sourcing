@@ -19,6 +19,7 @@ from app.core.settings import settings
 from app.db import company_discovery_run as discovery_db
 from app.db import job_ingest as job_ingest_db
 from app.db import job_reads
+from app.db import runtime_search as runtime_search_db
 from app.db import uk_sponsors as uk_sponsors_db
 from app.db import visa_evidence as visa_evidence_db
 from app.domain.company_discovery import (
@@ -38,6 +39,7 @@ from app.domain.job_board import (
 )
 from app.domain.llm import LLMCallBudget
 from app.domain.olostep import OlostepCallBudget
+from app.domain.runtime_search import RuntimeSearchPolicy
 from app.jobs.described_jobs import DbDescribedJobs
 from app.llm.gemini_provider import GeminiProvider
 from app.net.fetcher import SafeFetcher
@@ -51,6 +53,7 @@ from app.services.company_discovery import (
 from app.services.job_index import index_candidates
 from app.services.job_ingestion import JobIngestionService
 from app.services.open_web_discovery import OpenWebReader
+from app.services.runtime_search import RuntimeSearchService
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +112,37 @@ async def _known_board(provider: str, token: str) -> str | None:
 async def _index(request: DiscoveryRequest) -> list[Candidate]:
     async with _sessions() as db:
         return await index_candidates(db, request, now=datetime.now(UTC))
+
+
+async def _index_search(terms: list[str], location: str | None, limit: int):
+    async with _sessions() as db:
+        return await runtime_search_db.search_job_index(
+            db, title_terms=terms, location=location, limit=limit
+        )
+
+
+async def _register_search(terms: list[str], country: str | None, limit: int):
+    async with _sessions() as db:
+        return await runtime_search_db.search_register_leads(
+            db, keywords=terms, country=country, limit=limit
+        )
+
+
+def _runtime_search(
+    client: OlostepClient | None, budget: OlostepCallBudget
+) -> RuntimeSearchService | None:
+    if not settings.runtime_search_enabled:
+        return None
+    return RuntimeSearchService(
+        index_search=_index_search,
+        register_search=_register_search,
+        search=client,
+        budget=budget,
+        policy=RuntimeSearchPolicy(
+            timeout_seconds=settings.runtime_search_timeout_seconds,
+            max_olostep_calls=settings.runtime_search_max_olostep_calls,
+        ),
+    )
 
 
 async def _hn_headers(domain: str) -> list[tuple[str, str]]:
@@ -184,6 +218,9 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
     llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
     client = _client(budget)
+    # Its own cap, so the web track cannot spend the run's searches.
+    runtime_budget = OlostepCallBudget(settings.runtime_search_max_olostep_calls)
+    runtime_client = _client(runtime_budget)
     page_fetcher = _page_fetcher()
     redis = ctx.get("redis")
     service = CompanyDiscoveryService(
@@ -197,12 +234,18 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         hn_headers=_hn_headers,
         uk_sponsor=_uk_sponsor,
         open_web=_open_web_reader(llm_budget),
+        runtime_search=_runtime_search(runtime_client, runtime_budget),
+        policy=replace(
+            DEFAULT_DISCOVERY_POLICY,
+            runtime_search_threshold=settings.runtime_search_min_db_results_to_skip,
+        ),
         cache=RedisOlostepCache(redis) if redis is not None else None,
     )
     try:
         async with asyncio.timeout(DEFAULT_DISCOVERY_POLICY.deadline_seconds):
             result = await service.run(_request(claim.request))
         result.usage.llm_calls = llm_budget.calls
+        result.usage.calls += runtime_budget.calls
     except DiscoveryProviderUnavailable:
         await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE, _usage_only(service, budget))
         return
@@ -215,6 +258,7 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         raise
     finally:
         await client.aclose()
+        await runtime_client.aclose()
         await page_fetcher.aclose()
         logger.info(
             "discovery.olostep_usage",

@@ -55,6 +55,7 @@ def _llm_provider_is_anthropic(monkeypatch):
     for flag in (
         "company_discovery_enabled",
         "company_discovery_open_web_enabled",
+        "runtime_search_enabled",
         "job_ingestion_enabled",
         "job_index_refresh_enabled",
         "ats_refresh_enabled",

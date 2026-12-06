@@ -468,6 +468,15 @@ contract.
   board is proven by its own careers page listing the opening
   (`careers_page_posting`). Nothing the model says is used without a quote
   found verbatim in what it was given.
+  Runtime search (`app/services/runtime_search.py`, `RUNTIME_SEARCH_ENABLED`,
+  on by default): when the index answers fewer than
+  `RUNTIME_SEARCH_MIN_DB_RESULTS_TO_SKIP` candidates, three tracks run beside
+  the queries under one deadline (`RUNTIME_SEARCH_TIMEOUT_SECONDS`): a wider
+  job-index match (`app/db/runtime_search.py`), Olostep searches with no ATS
+  filter under their own cap (`RUNTIME_SEARCH_MAX_OLOSTEP_CALLS`, skipped with
+  no key), and register leads that already have a domain. One track failing
+  or timing out costs only its candidates. All of them go through
+  `CandidateProof`; nothing is returned unproven.
   `COMPANY_DISCOVERY_ENABLED` defaults to false and the job re-checks it.
   Ranking and fit to a person are not done here: that is inroad-api's
   matching Stage B.
