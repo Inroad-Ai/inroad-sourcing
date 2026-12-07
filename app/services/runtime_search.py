@@ -1,10 +1,11 @@
-"""Runtime search: when the job index answers too few candidates, look wider
-in three places at once, each under one shared deadline and each allowed to
-fail alone. Nothing here proves a company: every candidate goes on to
-CandidateProof like the others.
+"""Runtime search: beside its ATS queries, discovery always looks in two more
+places at once, under one shared deadline and each allowed to fail alone.
+Nothing here proves a company: every candidate goes on to CandidateProof
+like the others.
 
-- index: open postings matching any role or skill term (free, database).
-- web: Olostep searches with no ATS site filter, under their own call cap.
+- index: open postings seen in the last week that match any role or skill
+  term, in the title or the description (free, database). Each carries its
+  posting and its board's proven owner, so proof lets it through.
 - register: leads from public registers that already have a domain (free)."""
 
 from __future__ import annotations
@@ -12,19 +13,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from datetime import UTC, datetime
 
 from app.core.logging import exception_fields
-from app.db.runtime_search import IndexMatchRow, RegisterLeadRow
-from app.discovery.company_candidates import build_runtime_queries, candidate_from_hit
-from app.domain.company_discovery import (
-    Candidate,
-    CandidateSource,
-    DiscoveryRequest,
-    HitEvidence,
-    RejectReason,
-)
-from app.domain.olostep import OlostepCallBudget, OlostepError, SearchHit
+from app.db.job_reads import IndexPostingRow
+from app.db.runtime_search import RegisterLeadRow
+from app.domain.company_discovery import Candidate, CandidateSource
 from app.domain.runtime_search import (
     RuntimeCandidate,
     RuntimeSearchPolicy,
@@ -32,15 +26,13 @@ from app.domain.runtime_search import (
     RuntimeSearchResult,
     SearchTrack,
 )
+from app.services.job_index import candidate_from_row
 
 logger = logging.getLogger(__name__)
 
-IndexSearch = Callable[[list[str], str | None, int], Awaitable[list[IndexMatchRow]]]
+# (terms, place, limit, seen_since)
+IndexSearch = Callable[[list[str], str | None, int, datetime], Awaitable[list[IndexPostingRow]]]
 RegisterSearch = Callable[[list[str], str | None, int], Awaitable[list[RegisterLeadRow]]]
-
-
-class SearchClient(Protocol):
-    async def search(self, query: str) -> list[SearchHit]: ...
 
 
 class RuntimeSearchService:
@@ -49,21 +41,15 @@ class RuntimeSearchService:
         *,
         index_search: IndexSearch,
         register_search: RegisterSearch,
-        search: SearchClient | None,
-        budget: OlostepCallBudget | None = None,
         policy: RuntimeSearchPolicy = RuntimeSearchPolicy(),  # noqa: B008
     ) -> None:
         self._index_search = index_search
         self._register_search = register_search
-        # None: no Olostep key, so the web track is skipped.
-        self._search = search
-        self._budget = budget
         self._policy = policy
 
     async def search(self, request: RuntimeSearchRequest) -> RuntimeSearchResult:
         tracks: dict[SearchTrack, asyncio.Task[list[RuntimeCandidate]]] = {
             SearchTrack.INDEX: asyncio.ensure_future(self._index(request)),
-            SearchTrack.WEB: asyncio.ensure_future(self._web(request)),
             SearchTrack.REGISTER: asyncio.ensure_future(self._register(request)),
         }
         done, pending = await asyncio.wait(tracks.values(), timeout=self._policy.timeout_seconds)
@@ -100,7 +86,6 @@ class RuntimeSearchService:
                     "extra_fields": {"tracks": [t.value for t in tracks if tracks[t] in pending]}
                 },
             )
-        result.olostep_calls = self._budget.calls if self._budget else 0
         return result
 
     async def _index(self, request: RuntimeSearchRequest) -> list[RuntimeCandidate]:
@@ -108,55 +93,9 @@ class RuntimeSearchService:
             list(request.terms),
             request.locations[0] if request.locations else None,
             self._policy.max_rows_per_track,
+            datetime.now(UTC) - self._policy.index_window,
         )
-        found: list[RuntimeCandidate] = []
-        for row in rows:
-            candidate = Candidate(
-                source=CandidateSource.INDEX,
-                company_name=None,
-                domain=row.domain,
-                ats_provider=row.provider,
-                ats_token=row.board_token,
-                ats_region=row.region,
-                role_titles=[row.title],
-                evidence=[
-                    HitEvidence(url=row.source_url, title=row.title, snippet=None, query_index=0)
-                ],
-            )
-            found.append(RuntimeCandidate(SearchTrack.INDEX, candidate))
-        return found
-
-    async def _web(self, request: RuntimeSearchRequest) -> list[RuntimeCandidate]:
-        if self._search is None:
-            return []
-        discovery = DiscoveryRequest(
-            roles=request.roles,
-            keywords=request.keywords,
-            locations=request.locations,
-            remote=request.remote,
-        )
-        queries = build_runtime_queries(discovery, limit=self._policy.max_web_queries)
-        if self._budget is not None:
-            queries = queries[: self._budget.remaining]
-        outcomes = await asyncio.gather(*(self._one_search(q) for q in queries))
-        found: list[RuntimeCandidate] = []
-        for index, hits in enumerate(outcomes):
-            for hit in hits[: self._policy.max_hits_per_query]:
-                parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
-                if not isinstance(parsed, RejectReason):
-                    found.append(RuntimeCandidate(SearchTrack.WEB, parsed))
-        return found
-
-    async def _one_search(self, query: str) -> list[SearchHit]:
-        if self._search is None:
-            return []
-        try:
-            return await self._search.search(query)
-        except OlostepError as exc:
-            logger.warning(
-                "runtime_search.search_failed", extra={"extra_fields": exception_fields(exc)}
-            )
-            return []
+        return [RuntimeCandidate(SearchTrack.INDEX, candidate_from_row(row)) for row in rows]
 
     async def _register(self, request: RuntimeSearchRequest) -> list[RuntimeCandidate]:
         rows = await self._register_search(
@@ -172,6 +111,7 @@ class RuntimeSearchService:
                     company_name=row.company_name,
                     domain=row.domain,
                     evidence=[],
+                    origin="register",
                 ),
             )
             for row in rows

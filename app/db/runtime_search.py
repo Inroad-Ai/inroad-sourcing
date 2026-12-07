@@ -5,26 +5,18 @@ rows."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.job_reads import IndexPostingRow
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
 from app.models.register_discovery import RegisterDiscovery
 
 MAX_TERMS = 8
-
-
-@dataclass(frozen=True)
-class IndexMatchRow:
-    domain: str
-    provider: str
-    region: str
-    board_token: str
-    title: str
-    source_url: str
 
 
 @dataclass(frozen=True)
@@ -40,11 +32,17 @@ def _like(value: str) -> str:
 
 
 async def search_job_index(
-    db: AsyncSession, *, title_terms: list[str], location: str | None, limit: int
-) -> list[IndexMatchRow]:
-    """Open postings whose title or description holds any term, on boards
-    tied to exactly one domain. Wider than the discovery index lookup, which
-    wants every term of a role in the title and a sighting in the last day."""
+    db: AsyncSession,
+    *,
+    title_terms: list[str],
+    location: str | None,
+    limit: int,
+    seen_since: datetime,
+) -> list[IndexPostingRow]:
+    """Open postings seen on their board since `seen_since` whose title or
+    description holds any term, on boards tied to exactly one domain. Wider
+    than the discovery index lookup, which wants every term of a role in the
+    title and a sighting in the last day. Each row carries the posting."""
     terms = [t for t in title_terms if t][:MAX_TERMS]
     if not terms:
         return []
@@ -66,16 +64,29 @@ async def search_job_index(
             JobBoard.provider,
             JobBoard.region,
             JobBoard.board_token,
+            JobPosting.external_id,
             JobPosting.title,
             JobPosting.source_url,
+            JobPosting.content_hash,
+            JobPosting.locations,
+            JobPosting.country,
+            JobPosting.workplace_type,
+            JobPosting.employment_type,
+            JobPosting.posted_at,
+            JobPosting.description_text,
         )
         .join(JobBoard, JobBoard.id == JobPosting.board_id)
         .join(DomainJobBoard, DomainJobBoard.board_id == JobPosting.board_id)
-        .where(JobPosting.status == "open", JobPosting.board_id.in_(single_owner), matches)
+        .where(
+            JobPosting.status == "open",
+            JobPosting.last_seen_at >= seen_since,
+            JobPosting.board_id.in_(single_owner),
+            matches,
+        )
         .order_by(near, JobPosting.last_seen_at.desc())
         .limit(limit)
     )
-    return [IndexMatchRow(**row._asdict()) for row in rows.all()]
+    return [IndexPostingRow(**row._asdict()) for row in rows.all()]
 
 
 async def search_register_leads(
