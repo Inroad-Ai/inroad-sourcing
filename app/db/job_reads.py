@@ -243,6 +243,85 @@ async def index_postings(
 
 
 @dataclass(frozen=True)
+class PostingSearch:
+    roles: list[list[str]]  # title words; a title must hold every word of one role
+    keywords: list[str]  # any one in the title or the description
+    city: str | None
+    countries: list[str]
+    remote: bool | None
+    posted_since: datetime
+    seen_since: datetime
+    limit: int
+
+
+async def search_postings(db: AsyncSession, search: PostingSearch) -> list[IndexPostingRow]:
+    """Open, recently posted postings on single-owner boards, newest first."""
+    location_text = func.array_to_string(JobPosting.locations, " ")
+    single_owner = (
+        select(DomainJobBoard.board_id)
+        .group_by(DomainJobBoard.board_id)
+        .having(func.count() == 1)
+        .scalar_subquery()
+    )
+    posted = func.coalesce(JobPosting.posted_at, JobPosting.first_seen_at)
+    rules: list[Any] = [
+        JobPosting.status == "open",
+        JobPosting.last_seen_at >= search.seen_since,
+        JobPosting.board_id.in_(single_owner),
+        posted >= search.posted_since,
+    ]
+    role_matches = [
+        and_(*(JobPosting.title.ilike(f"%{_like(w)}%") for w in words))
+        for words in search.roles
+        if words
+    ]
+    if role_matches:
+        rules.append(or_(*role_matches))
+    if search.keywords:
+        rules.append(
+            or_(
+                *(
+                    or_(
+                        JobPosting.title.ilike(f"%{_like(k)}%"),
+                        JobPosting.description_text.ilike(f"%{_like(k)}%"),
+                    )
+                    for k in search.keywords
+                )
+            )
+        )
+    if search.city:
+        rules.append(location_text.ilike(f"%{_like(search.city)}%"))
+    if search.countries:
+        rules.append(JobPosting.country.in_(search.countries))
+    if search.remote:
+        rules.append(or_(JobPosting.workplace_type == "remote", location_text.ilike("%remote%")))
+    rows = await db.execute(
+        select(
+            DomainJobBoard.domain,
+            JobBoard.provider,
+            JobBoard.region,
+            JobBoard.board_token,
+            JobPosting.external_id,
+            JobPosting.title,
+            JobPosting.source_url,
+            JobPosting.locations,
+            JobPosting.country,
+            JobPosting.workplace_type,
+            JobPosting.employment_type,
+            JobPosting.posted_at,
+            JobPosting.description_text,
+            JobPosting.content_hash,
+        )
+        .join(JobBoard, JobBoard.id == JobPosting.board_id)
+        .join(DomainJobBoard, DomainJobBoard.board_id == JobPosting.board_id)
+        .where(*rules)
+        .order_by(posted.desc())
+        .limit(search.limit)
+    )
+    return [IndexPostingRow(**row._asdict()) for row in rows.all()]
+
+
+@dataclass(frozen=True)
 class PlaceFilter:
     countries: frozenset[str]  # ISO codes the person can work in onsite
     names: tuple[str, ...]  # place names a posting's locations may name

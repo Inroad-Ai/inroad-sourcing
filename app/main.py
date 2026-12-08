@@ -19,6 +19,7 @@ from app.api import (
     domain_queries,
     funding_rounds,
     health,
+    job_index_search,
     register_discoveries,
     visa_sponsors,
 )
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(domain_queries.router)
     app.include_router(register_discoveries.router)
     app.include_router(visa_sponsors.router)
+    app.include_router(job_index_search.router)
     # Always mounted: without configured A-03 keys every people route
     # answers 503, so a public probe sees a refusal, not an absent route
     # (DESIGN.md 26).
