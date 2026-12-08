@@ -46,7 +46,7 @@ async def index_candidates(
         uk_sponsors_first=uk_move,
         places=place_filter(request, home),
     )
-    return [_candidate(row) for row in rows]
+    return [candidate_from_row(row) for row in rows]
 
 
 def _codes(codes: str) -> frozenset[str]:
@@ -109,7 +109,7 @@ def title_terms(role: str) -> list[str]:
     return [word for word in _WORD.findall(role.lower()) if len(word) > 2]
 
 
-def _candidate(row: job_reads.IndexPostingRow) -> Candidate:
+def candidate_from_row(row: job_reads.IndexPostingRow) -> Candidate:
     job = NormalizedJob(
         external_id=row.external_id,
         title=row.title,
@@ -134,4 +134,5 @@ def _candidate(row: job_reads.IndexPostingRow) -> Candidate:
         role_titles=[row.title],
         evidence=[HitEvidence(url=row.source_url, title=row.title, snippet=None, query_index=-1)],
         posting=job,
+        origin="index",
     )

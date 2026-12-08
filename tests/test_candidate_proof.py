@@ -179,3 +179,62 @@ async def test_a_refused_robots_txt_does_not_block_reading():
     pages = await PageReader(fetcher, DEFAULT_JOB_BOARD_POLICY).site_pages("acme.com")
     await fetcher.aclose()
     assert [url for url, _, _ in pages] == ["https://acme.com/"]
+
+
+async def _reachable(routes, domain="acme.com"):
+    site = _Site({"https://acme.com/robots.txt": (404, ""), **routes})
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=site.transport)
+    try:
+        return await PageReader(fetcher, DEFAULT_JOB_BOARD_POLICY).check_domain_reachable(domain)
+    finally:
+        await fetcher.aclose()
+
+
+async def test_a_home_page_that_answers_passes_the_domain_check():
+    assert await _reachable({"https://acme.com/": (200, "<p>Acme builds robots.</p>")})
+
+
+async def test_the_domain_check_fails_on_an_error_status():
+    assert not await _reachable({"https://acme.com/": (404, "not found")})
+    assert not await _reachable({"https://acme.com/": (503, "down")})
+
+
+@pytest.mark.parametrize(
+    "phrase", ["This domain is for sale", "Buy this domain", "Parked by Acme", "Domain Parking"]
+)
+async def test_the_domain_check_fails_on_a_parked_page(phrase):
+    assert not await _reachable({"https://acme.com/": (200, f"<html><h1>{phrase}</h1></html>")})
+
+
+async def test_the_domain_check_fails_when_the_fetch_errors():
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=StreamingMockTransport(refuse))
+    reader = PageReader(fetcher, DEFAULT_JOB_BOARD_POLICY)
+    assert not await reader.check_domain_reachable("acme.com")
+    await fetcher.aclose()
+
+
+async def test_the_domain_check_respects_robots_and_stays_on_the_domain():
+    blocked = _Site(
+        {
+            "https://acme.com/robots.txt": (200, "User-agent: *\nDisallow: /"),
+            "https://acme.com/": (200, "home"),
+        }
+    )
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=blocked.transport)
+    assert not await PageReader(fetcher, DEFAULT_JOB_BOARD_POLICY).check_domain_reachable(
+        "acme.com"
+    )
+    await fetcher.aclose()
+    assert blocked.requested == ["https://acme.com/robots.txt"]
+
+    def redirect(request: httpx.Request) -> httpx.Response:
+        return streaming_response(302, headers={"location": "https://other.example/"})
+
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=StreamingMockTransport(redirect))
+    assert not await PageReader(fetcher, DEFAULT_JOB_BOARD_POLICY).check_domain_reachable(
+        "acme.com"
+    )
+    await fetcher.aclose()

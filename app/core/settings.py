@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     # the Olostep key above, never one of inroad-api's. The research caller
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
-    company_discovery_max_calls_per_run: int = Field(default=12, ge=1, le=20)
+    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND
@@ -167,13 +167,11 @@ class Settings(BaseSettings):
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.
     company_discovery_open_web_enabled: bool = False
-    # Runtime search (app/services/runtime_search.py): when the job index
-    # answers fewer than the minimum, also search the index more widely, the
-    # web and the register leads. Off: discovery runs as before.
+    # Runtime search (app/services/runtime_search.py): beside its ATS queries,
+    # every discovery run also searches the job index widely (7 days, any
+    # role or skill term) and the register leads. Off: ATS queries only.
     runtime_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
-    runtime_search_max_olostep_calls: int = Field(default=6, ge=0, le=20)
-    runtime_search_min_db_results_to_skip: int = Field(default=10, ge=1, le=100)
 
     # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
     # none of them is implied by any other flag. Flags never grant access:

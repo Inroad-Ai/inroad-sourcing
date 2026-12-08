@@ -39,8 +39,14 @@ from app.jobs import discover_companies as job
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
+from app.schemas.company_discovery import DiscoveredCompany, DiscoveredPosting
 from app.services import company_discovery_api
-from app.services.company_discovery import CompanyDiscoveryService, DiscoveryProviderUnavailable
+from app.services.company_discovery import (
+    CompanyDiscoveryService,
+    DiscoveryProviderUnavailable,
+    _city,
+    result_to_dict,
+)
 from tests.test_research_ownership import API, INTEL, as_, client, code, pool  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -237,10 +243,14 @@ class FakeBoards:
 class FakePages:
     """board token -> the site its page names; domain -> [(url, html, is_careers)]."""
 
-    def __init__(self, board_sites=None, sites=None):
+    def __init__(self, board_sites=None, sites=None, reachable=()):
         self.board_sites = board_sites or {}
         self.sites = sites or {}
+        self.reachable = set(reachable)
         self.site_reads: list[str] = []
+
+    async def check_domain_reachable(self, domain):
+        return domain in self.reachable
 
     async def board_page(self, url):
         token = url.rstrip("/").rsplit("/", 1)[-1]
@@ -551,45 +561,172 @@ class _Runtime:
         )
 
 
-def _lead():
-    return Candidate(source=CandidateSource.COMPANY_SITE, company_name="Lead", domain="lead.io")
-
-
-def _with_runtime(runtime, *, indexed=0):
-    async def index(request):
-        return [
-            Candidate(source=CandidateSource.INDEX, company_name=None, domain=f"i{n}.com")
-            for n in range(indexed)
-        ]
-
-    pages = FakePages(
-        sites={"lead.io": [("https://lead.io/careers", _links("boards.greenhouse.io/acme"), True)]}
+def _lead(domain="lead.io"):
+    return Candidate(
+        source=CandidateSource.COMPANY_SITE,
+        company_name="Lead",
+        domain=domain,
+        origin="register",
     )
-    service, _ = _service({}, boards=FakeBoards(_BOARDS), pages=pages, index=index)
+
+
+def _indexed(domain):
+    return Candidate(
+        source=CandidateSource.INDEX,
+        company_name=None,
+        domain=domain,
+        resolution=Resolution.KNOWN_BOARD,
+        ats_provider="ashby",
+        ats_token=domain.split(".")[0],
+        posting_id="1",
+        posting=_job("1", "Backend Engineer", description="Python and Go. " * 300),
+        origin="index",
+        evidence=[HitEvidence(url="https://x/1", title=None, snippet=None, query_index=-1)],
+    )
+
+
+def _with_runtime(runtime, *, indexed=0, reachable=("lead.io",), boards=None):
+    async def index(request):
+        return [_indexed(f"i{n}.com") for n in range(indexed)]
+
+    service, _ = _service(
+        {}, boards=boards or FakeBoards(_BOARDS), pages=FakePages(reachable=reachable), index=index
+    )
     service._runtime_search = runtime
     return service
 
 
-async def test_runtime_search_runs_when_the_index_answers_too_few():
+async def test_runtime_search_always_runs_even_when_the_index_is_enough():
     runtime = _Runtime([_lead()])
-    service = _with_runtime(runtime, indexed=2)
-    result = await service.run(DiscoveryRequest(roles=ROLES, keywords=("go",)))
+    service = _with_runtime(runtime, indexed=12)
+    await service.run(DiscoveryRequest(roles=ROLES, keywords=("go",)))
     assert runtime.requests[0].roles == ROLES
     assert runtime.requests[0].keywords == ("go",)
+
+
+async def test_the_ats_search_and_the_runtime_search_run_in_parallel():
+    started = {"ats": asyncio.Event(), "runtime": asyncio.Event()}
+
+    class Waiting(_Runtime):
+        async def search(self, request):
+            started["runtime"].set()
+            await asyncio.wait_for(started["ats"].wait(), 2)  # never set if run one after the other
+            return await super().search(request)
+
+    class AtsSearch(FakeSearch):
+        async def search(self, query):
+            started["ats"].set()
+            await asyncio.wait_for(started["runtime"].wait(), 2)
+            return await super().search(query)
+
+    service = _with_runtime(Waiting([_lead()]))
+    service._search = AtsSearch(OlostepCallBudget(8), {})
+    result = await service.run(DiscoveryRequest(roles=ROLES))
     assert "lead.io" in [c.domain for c in result.candidates]
 
 
-async def test_runtime_search_is_skipped_when_the_index_is_enough():
-    runtime = _Runtime([_lead()])
-    service = _with_runtime(runtime, indexed=10)
-    await service.run(DiscoveryRequest(roles=ROLES))
-    assert runtime.requests == []
+async def test_a_register_lead_with_a_reachable_site_is_labeled_domain_check():
+    service = _with_runtime(_Runtime([_lead()]))
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    [lead] = result.candidates
+    assert (lead.domain, lead.verified_via, lead.origin) == ("lead.io", "domain_check", "register")
+    assert lead.posting is None and lead.confidence == "medium"
+    assert lead.resolution is Resolution.DOMAIN_CHECK
+
+
+async def test_a_register_lead_whose_site_does_not_answer_is_rejected():
+    service = _with_runtime(_Runtime([_lead("dead.io")]), reachable=())
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    assert result.candidates == []
+    assert result.rejected == {"domain_unreachable": 1}
+
+
+async def test_pre_verified_index_candidates_skip_proof():
+    boards = FakeBoards(_BOARDS)
+    service = _with_runtime(_Runtime(), indexed=3, boards=boards)
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    assert boards.scanned == []
+    assert {(c.verified_via, c.origin) for c in result.candidates} == {("ats_proof", "index")}
+    assert len(result.candidates) == 3
+
+
+async def test_open_web_runs_only_when_fewer_than_five_candidates_were_found():
+    class Reader:
+        def __init__(self):
+            self.calls = 0
+
+        async def companies_from_hits(self, hits, *, roles, query_index):
+            self.calls += 1
+            return []
+
+    request = DiscoveryRequest(roles=ROLES, locations=("Berlin", "Germany"), onsite=True)
+    few = _with_runtime(_Runtime(), indexed=4)
+    few._open_web = Reader()
+    await few.run(request)
+    assert few._open_web.calls > 0
+
+    enough = _with_runtime(_Runtime([_lead()]), indexed=4)
+    enough._open_web = Reader()
+    await enough.run(request)
+    assert enough._open_web.calls == 0
+
+
+async def test_open_web_starts_after_the_other_searches():
+    order = []
+
+    class Reader:
+        async def companies_from_hits(self, hits, *, roles, query_index):
+            order.append("open_web")
+            return []
+
+    class Search(FakeSearch):
+        async def search(self, query):
+            order.append("ats" if "site:" in query else "open_web_search")
+            return await super().search(query)
+
+    runtime = _Runtime()
+    service = _with_runtime(runtime)
+    service._open_web = Reader()
+    service._search = Search(OlostepCallBudget(8), {})
+    await service.run(DiscoveryRequest(roles=ROLES, locations=("Berlin", "Germany"), onsite=True))
+    assert order.index("open_web_search") > max(i for i, s in enumerate(order) if s == "ats")
 
 
 async def test_runtime_search_failure_does_not_fail_the_run():
     service = _with_runtime(_Runtime(error=RuntimeError("boom")), indexed=1)
     result = await service.run(DiscoveryRequest(roles=ROLES))
     assert "runtime search failed" in result.warnings
+    assert [c.domain for c in result.candidates] == ["i0.com"]
+
+
+async def test_an_index_lookup_failure_does_not_fail_the_run():
+    async def broken(request):
+        raise RuntimeError("secret page text")
+
+    service, _ = _service(
+        {'"Backend Engineer"': _HITS[:1]}, index=broken, boards=FakeBoards(_BOARDS)
+    )
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    assert "index search failed" in result.warnings
+
+
+async def test_the_response_carries_the_posting_text_city_and_labels():
+    service = _with_runtime(_Runtime(), indexed=1)
+    result = await service.run(DiscoveryRequest(roles=ROLES))
+    body = result_to_dict(result)["candidates"][0]
+    assert (body["verified_via"], body["origin"]) == ("ats_proof", "index")
+    posting = DiscoveredPosting.model_validate(body["posting"])
+    assert len(posting.description) == 2000
+    assert posting.city is None  # "Remote" names no city
+    assert _city(("Berlin, Germany",)) == "Berlin"
+    assert _city(("Austin, TX, US",)) == "Austin"
+    assert _city(("Germany",)) is None
+    assert _city(("Remote, Germany",)) is None
+    assert _city(()) is None
+    boardless = DiscoveredCompany.model_validate(
+        {**body, "verified_via": "domain_check", "origin": "register", "posting": None}
+    )
+    assert boardless.posting is None
 
 
 class _TimingOut(FakeSearch):

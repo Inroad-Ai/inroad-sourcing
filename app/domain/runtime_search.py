@@ -1,11 +1,13 @@
-"""Pure types for runtime search: the wider look discovery takes when the
-job index answers too few candidates. No data beyond the discovery request's
-roles, skills and places goes in, and nothing here is proof: every
-candidate still goes through CandidateProof before it is returned."""
+"""Pure types for runtime search: the extra look discovery always takes
+beside its ATS queries, in the job index and in register leads. No data
+beyond the discovery request's roles, skills and places goes in, and nothing
+here is proof: every candidate still goes through CandidateProof before it
+is returned."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 
 from app.domain.company_discovery import Candidate, DiscoveryRequest
@@ -13,7 +15,6 @@ from app.domain.company_discovery import Candidate, DiscoveryRequest
 
 class SearchTrack(StrEnum):
     INDEX = "index"
-    WEB = "web"
     REGISTER = "register"
 
 
@@ -44,11 +45,10 @@ class RuntimeSearchRequest:
 @dataclass(frozen=True)
 class RuntimeSearchPolicy:
     timeout_seconds: float = 30.0
-    max_olostep_calls: int = 6
     max_candidates: int = 40
-    max_web_queries: int = 3
-    max_hits_per_query: int = 10
     max_rows_per_track: int = 20
+    # Postings last seen on their board within this window count as current.
+    index_window: timedelta = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -74,4 +74,3 @@ class RuntimeSearchResult:
     candidates: list[RuntimeCandidate] = field(default_factory=list)
     # Tracks that failed or timed out, by name; never an error message.
     failed_tracks: list[str] = field(default_factory=list)
-    olostep_calls: int = 0
