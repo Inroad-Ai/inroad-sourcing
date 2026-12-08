@@ -9,13 +9,12 @@ import re
 
 from app.domain.extraction import (
     CandidateFact,
-    FactType,
     ExtractionWarning,
     ExtractionWarningCode,
+    FactType,
     ValidatedFact,
     VerifiedEvidence,
 )
-
 
 # Different pages word these differently without disagreeing, so they are not
 # conflicts: one value is kept (the one with the most evidence, the earliest on

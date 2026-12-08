@@ -398,7 +398,9 @@ async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
     parser.add_argument("--mock-olostep", action="store_true")
-    parser.add_argument("--extraction", choices=("stub", "fixture", "gemini", "llm"), default="stub")
+    parser.add_argument(
+        "--extraction", choices=("stub", "fixture", "gemini", "llm"), default="stub"
+    )
     parser.add_argument("--max-llm-calls", type=int, default=MAX_LLM_CALLS_CAP)
     parser.add_argument("--olostep-cassette", type=Path)
     parser.add_argument("--cassette-mode", choices=("record", "replay", "extend"))
