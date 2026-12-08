@@ -114,10 +114,10 @@ async def _index(request: DiscoveryRequest) -> list[Candidate]:
         return await index_candidates(db, request, now=datetime.now(UTC))
 
 
-async def _index_search(terms: list[str], location: str | None, limit: int):
+async def _index_search(terms: list[str], location: str | None, limit: int, seen_since: datetime):
     async with _sessions() as db:
         return await runtime_search_db.search_job_index(
-            db, title_terms=terms, location=location, limit=limit
+            db, title_terms=terms, location=location, limit=limit, seen_since=seen_since
         )
 
 
@@ -128,20 +128,13 @@ async def _register_search(terms: list[str], country: str | None, limit: int):
         )
 
 
-def _runtime_search(
-    client: OlostepClient | None, budget: OlostepCallBudget
-) -> RuntimeSearchService | None:
+def _runtime_search() -> RuntimeSearchService | None:
     if not settings.runtime_search_enabled:
         return None
     return RuntimeSearchService(
         index_search=_index_search,
         register_search=_register_search,
-        search=client,
-        budget=budget,
-        policy=RuntimeSearchPolicy(
-            timeout_seconds=settings.runtime_search_timeout_seconds,
-            max_olostep_calls=settings.runtime_search_max_olostep_calls,
-        ),
+        policy=RuntimeSearchPolicy(timeout_seconds=settings.runtime_search_timeout_seconds),
     )
 
 
@@ -218,9 +211,6 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
     llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
     client = _client(budget)
-    # Its own cap, so the web track cannot spend the run's searches.
-    runtime_budget = OlostepCallBudget(settings.runtime_search_max_olostep_calls)
-    runtime_client = _client(runtime_budget)
     page_fetcher = _page_fetcher()
     redis = ctx.get("redis")
     service = CompanyDiscoveryService(
@@ -234,18 +224,13 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         hn_headers=_hn_headers,
         uk_sponsor=_uk_sponsor,
         open_web=_open_web_reader(llm_budget),
-        runtime_search=_runtime_search(runtime_client, runtime_budget),
-        policy=replace(
-            DEFAULT_DISCOVERY_POLICY,
-            runtime_search_threshold=settings.runtime_search_min_db_results_to_skip,
-        ),
+        runtime_search=_runtime_search(),
         cache=RedisOlostepCache(redis) if redis is not None else None,
     )
     try:
         async with asyncio.timeout(DEFAULT_DISCOVERY_POLICY.deadline_seconds):
             result = await service.run(_request(claim.request))
         result.usage.llm_calls = llm_budget.calls
-        result.usage.calls += runtime_budget.calls
     except DiscoveryProviderUnavailable:
         await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE, _usage_only(service, budget))
         return
@@ -258,7 +243,6 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         raise
     finally:
         await client.aclose()
-        await runtime_client.aclose()
         await page_fetcher.aclose()
         logger.info(
             "discovery.olostep_usage",
