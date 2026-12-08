@@ -58,6 +58,9 @@ class Resolution(StrEnum):
     POSTING_LINK = "posting_link"
     # No ATS board: the domain's own careers page lists the opening.
     CAREERS_PAGE_POSTING = "careers_page_posting"
+    # A register lead with no board: only its site answered. No open role
+    # is verified.
+    DOMAIN_CHECK = "domain_check"
 
 
 class RejectReason(StrEnum):
@@ -71,6 +74,8 @@ class RejectReason(StrEnum):
     AGGREGATOR = "aggregator"
     # No domain could be shown to own the board.
     UNPROVEN = "unproven"
+    # A register lead's site did not answer, or is a parked page.
+    DOMAIN_UNREACHABLE = "domain_unreachable"
     # The posting is no longer listed on its board.
     CLOSED = "closed"
     # The board could not be read, so nothing about the posting is known.
@@ -136,8 +141,9 @@ class DiscoveryPolicy:
     # pages. Used only when the job is given a model (flag-gated).
     max_open_web_queries: int = 2
     max_llm_calls: int = 6
-    # Runtime search starts when the index answers fewer candidates than this.
-    runtime_search_threshold: int = 10
+    # Open-web search runs only when the index, ATS and register searches
+    # together found fewer candidates than this.
+    open_web_min_found: int = 5
 
 
 DEFAULT_DISCOVERY_POLICY = DiscoveryPolicy()
@@ -182,10 +188,16 @@ class Candidate:
     # On the UK register of licensed sponsors, checked only for postings in
     # the UK. A label: the register names organisations, not domains.
     uk_licensed_sponsor: bool | None = None
+    # Which search found it: index | ats_search | register (None: open web).
+    origin: str | None = None
+    # How it was verified: ats_proof | domain_check.
+    verified_via: str | None = None
 
     @property
     def confidence(self) -> str:
-        # Only proven candidates are returned; the name stays for callers.
+        # A reachable site is no proof of an open role, so it is never high.
+        if self.resolution is Resolution.DOMAIN_CHECK:
+            return "medium"
         return "high" if self.resolution is not None else "medium"
 
 

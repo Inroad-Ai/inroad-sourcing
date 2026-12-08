@@ -1,13 +1,16 @@
-"""Public company discovery: a structured request in, proven candidate
-companies out, each with its official domain and a posting that is still
-listed on the company's own ATS board.
+"""Public company discovery: a structured request in, verified candidate
+companies out, each with its official domain.
 
-Candidates come from this service's own job index first (postings from
-boards already proven), then from searches through OlostepClient under the
-run's own call budget; search results are public, so they are cached in
-Redis and shared across runs and callers (a cache hit costs nothing). Every
-search candidate is proven by CandidateProof before it is returned, and a
-candidate that cannot be proven is rejected, never guessed."""
+Three searches run together, always: a wide look in this service's own job
+index (postings from boards already proven), ATS searches through
+OlostepClient under the run's own call budget (search results are public, so
+they are cached in Redis and shared across runs and callers; a cache hit
+costs nothing), and leads from public registers. Open-web search, read by a
+model, runs only when those found few. Candidates with a board are proven by
+CandidateProof (verified_via "ats_proof": a posting still listed on the
+company's own board); a register lead with no board only has its site
+checked (verified_via "domain_check": no open role is verified). A candidate
+that cannot be verified is rejected, never guessed."""
 
 from __future__ import annotations
 
@@ -63,6 +66,8 @@ from app.utils.timing import StageTimings
 logger = logging.getLogger(__name__)
 
 IndexLookup = Callable[[DiscoveryRequest], Awaitable[list[Candidate]]]
+MAX_DESCRIPTION_CHARS = 2000
+_NOT_A_CITY = frozenset({"remote", "hybrid", "onsite", "worldwide", "anywhere", "global"})
 
 
 class SearchClient(Protocol):
@@ -128,62 +133,40 @@ class CompanyDiscoveryService:
     async def run(self, request: DiscoveryRequest) -> DiscoveryResult:
         excluded = {d.lower() for d in request.exclude_domains}
         found: dict[str, Candidate] = {}
-        if self._index is not None:
-            with self.timings.stage("index") as timing:
-                indexed = await self._index(request)
-                timing["count"] = len(indexed)
-            for candidate in indexed:
-                if candidate.domain not in excluded:
-                    _merge(found, _key(candidate), candidate)
-
-        # Runs alongside the queries below, so it adds no waiting of its own.
+        # The wide index and register searches run while the ATS queries wait
+        # on Olostep, so they add no waiting of their own.
         runtime_task = (
             asyncio.ensure_future(
                 self._runtime_search.search(RuntimeSearchRequest.from_discovery(request))
             )
             if self._runtime_search is not None
-            and len(found) < self._policy.runtime_search_threshold
             else None
         )
+        await self._merge_index(request, found, excluded)
 
-        queries = build_queries(request, limit=self._policy.max_query_searches)
-        open_web_queries = (
-            build_open_web_queries(request, limit=self._policy.max_open_web_queries)
-            if self._open_web
-            else []
-        )
-        # Read alongside the ATS queries: a model call is slower than a search.
-        open_web_task = asyncio.ensure_future(self._open_web_candidates(open_web_queries, request))
-        hits_seen = 0
-        with self.timings.stage("queries", count=len(queries)):
-            results = await asyncio.gather(
-                *(self._search_with_outcome(query, kind="query") for query in queries)
-            )
-            results = await self._retry_failed(queries, results)
-            self._query_failures = sum(1 for _, outcome in results if outcome == "failed")
-            for index, (hits, _outcome) in enumerate(results):
-                if hits is None:
-                    continue  # budget spent before this query ran
-                for hit in hits[: self._policy.max_hits_per_query]:
-                    hits_seen += 1
-                    parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
-                    if isinstance(parsed, RejectReason):
-                        self._reject(parsed)
-                        continue
-                    _merge(found, _key(parsed), parsed)
-
-        if queries and self._query_failures == len(queries) and not found:
-            open_web_task.cancel()
+        try:
+            queries, hits_seen = await self._ats_search(request, found)
+        except BaseException:
             if runtime_task is not None:
                 runtime_task.cancel()
+            raise
+        if runtime_task is not None:
+            await self._merge_runtime(runtime_task, found, excluded)
+
+        if queries and self._query_failures == len(queries) and not found:
             raise DiscoveryProviderUnavailable
         if self._query_failures:
             self._warnings.append(f"{self._query_failures} of {len(queries)} searches failed")
 
-        for candidate in await open_web_task:
-            _merge(found, _key(candidate), candidate)
-        if runtime_task is not None:
-            await self._merge_runtime(runtime_task, found, excluded)
+        # A model read is the slowest and dearest source: only when the
+        # cheaper searches found little.
+        open_web_queries: list[str] = []
+        if self._open_web and len(found) < self._policy.open_web_min_found:
+            open_web_queries = build_open_web_queries(
+                request, limit=self._policy.max_open_web_queries
+            )
+            for candidate in await self._open_web_candidates(open_web_queries, request):
+                _merge(found, _key(candidate), candidate)
 
         # Index postings first (already proven), then the most-evidenced.
         ordered = sorted(
@@ -215,6 +198,47 @@ class CompanyDiscoveryService:
             warnings=self._warnings,
             timings=self.timings.stages,
         )
+
+    async def _merge_index(
+        self, request: DiscoveryRequest, found: dict[str, Candidate], excluded: set[str]
+    ) -> None:
+        if self._index is None:
+            return
+        try:
+            with self.timings.stage("index") as timing:
+                indexed = await self._index(request)
+                timing["count"] = len(indexed)
+        except Exception as exc:  # noqa: BLE001 - one search failing leaves the others
+            logger.warning("discovery.index_failed", extra={"extra_fields": exception_fields(exc)})
+            self._warnings.append("index search failed")
+            return
+        for candidate in indexed:
+            if candidate.domain not in excluded:
+                _merge(found, _key(candidate), candidate)
+
+    async def _ats_search(
+        self, request: DiscoveryRequest, found: dict[str, Candidate]
+    ) -> tuple[list[str], int]:
+        queries = build_queries(request, limit=self._policy.max_query_searches)
+        hits_seen = 0
+        with self.timings.stage("queries", count=len(queries)):
+            results = await asyncio.gather(
+                *(self._search_with_outcome(query, kind="query") for query in queries)
+            )
+            results = await self._retry_failed(queries, results)
+            self._query_failures = sum(1 for _, outcome in results if outcome == "failed")
+            for index, (hits, _outcome) in enumerate(results):
+                if hits is None:
+                    continue  # budget spent before this query ran
+                for hit in hits[: self._policy.max_hits_per_query]:
+                    hits_seen += 1
+                    parsed = candidate_from_hit(hit, query_index=index, roles=request.roles)
+                    if isinstance(parsed, RejectReason):
+                        self._reject(parsed)
+                        continue
+                    parsed.origin = "ats_search"
+                    _merge(found, _key(parsed), parsed)
+        return queries, hits_seen
 
     async def _merge_runtime(
         self,
@@ -387,6 +411,7 @@ def _absorb(into: Candidate, other: Candidate) -> None:
             into.role_titles.append(title)
     into.evidence.extend(other.evidence[: max(0, 5 - len(into.evidence))])
     into.company_name = into.company_name or other.company_name
+    into.origin = into.origin or other.origin
     if into.ats_provider is None and other.ats_provider is not None:
         into.ats_provider, into.ats_token = other.ats_provider, other.ats_token
 
@@ -405,6 +430,8 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
                 "domain": c.domain,
                 "company_name": c.company_name,
                 "source": c.source.value,
+                "origin": c.origin,
+                "verified_via": c.verified_via,
                 "resolution": c.resolution.value if c.resolution else None,
                 "confidence": c.confidence,
                 "ats_provider": c.ats_provider,
@@ -428,15 +455,33 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
 
 
 def _posting(job: NormalizedJob) -> dict[str, Any]:
-    """Public facts the caller needs to judge fit; the description stays here."""
+    """Public facts the caller needs to judge fit. The description is cut to
+    what skill matching needs; the visa and relocation statements are read
+    from the full text here."""
     return {
         "title": job.title,
         "url": job.source_url,
         "locations": list(job.locations),
+        "city": _city(job.locations),
         "country": job.country,
         "workplace_type": job.workplace_type.value if job.workplace_type else None,
         "employment_type": job.employment_type.value if job.employment_type else None,
         "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+        "description": (job.description_text or "")[:MAX_DESCRIPTION_CHARS] or None,
         "visa_sponsorship": visa_sponsorship(job.description_text).value,
         "relocation_support": relocation_support(job.description_text).value,
     }
+
+
+def _city(locations: tuple[str, ...]) -> str | None:
+    """The first location's city when it reads "City, Region": a lone word may
+    be a country or "Remote", so it is not guessed."""
+    if not locations:
+        return None
+    parts = [p.strip() for p in locations[0].split(",")]
+    city = parts[0]
+    if len(parts) < 2 or not city or len(city) > 60 or any(ch.isdigit() for ch in city):
+        return None
+    if city.lower() in _NOT_A_CITY or len(city) == 2 or parts[1].lower() in _NOT_A_CITY:
+        return None
+    return city

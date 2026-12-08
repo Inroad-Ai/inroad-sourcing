@@ -72,6 +72,13 @@ RecordScan = Callable[[str, DiscoveredBoard, BoardScan], Awaitable[None]]
 _HTML = ("text/html", "application/xhtml+xml")
 _CAREERS_WORDS = ("career", "jobs", "join", "work-with-us", "hiring", "openings")
 _MAX_DOMAINS_PER_NAME = 2
+_DOMAIN_CHECK_TIMEOUT = 5.0
+_PARKED_PHRASES = (
+    "this domain is for sale",
+    "buy this domain",
+    "parked by",
+    "domain parking",
+)
 _PROVEN_SOURCE = {
     Resolution.CAREERS_PAGE_LINK: BoardDiscoverySource.CAREERS_PAGE_LINK,
     Resolution.BOARD_SITE_LINK: BoardDiscoverySource.BOARD_SITE_LINK,
@@ -93,6 +100,8 @@ class Pages(Protocol):
     async def board_page(self, url: str) -> str | None: ...
 
     async def site_pages(self, domain: str) -> list[tuple[str, str, bool]]: ...
+
+    async def check_domain_reachable(self, domain: str) -> bool: ...
 
 
 class PageReader:
@@ -123,6 +132,24 @@ class PageReader:
             if careers is not None:
                 pages.append((careers_url, careers, True))
         return pages
+
+    async def check_domain_reachable(self, domain: str) -> bool:
+        """The light check for a register lead with no board: its home page
+        answers (robots.txt first, the domain and its www host only, same
+        SSRF rules as every other read) and is not a parked or for-sale
+        page. It says the site exists, not that anyone is hiring."""
+        hosts = frozenset({domain, f"www.{domain}"})
+        try:
+            async with asyncio.timeout(_DOMAIN_CHECK_TIMEOUT):
+                if not (await self._robots(domain, hosts)).is_allowed("/"):
+                    return False
+                page = await self._html(f"https://{domain}/", hosts)
+        except TimeoutError:
+            return False
+        if page is None:
+            return False
+        text = (html_to_text(page) or "").lower()
+        return not any(phrase in text for phrase in _PARKED_PHRASES)
 
     async def _robots(self, domain: str, hosts: frozenset[str]) -> RobotsPolicy:
         try:
@@ -199,17 +226,22 @@ class CandidateProof:
         self, candidate: Candidate, roles: tuple[str, ...], relocation: bool
     ) -> Candidate | RejectReason:
         try:
-            return await asyncio.wait_for(
+            outcome = await asyncio.wait_for(
                 self._one(candidate, roles, relocation), timeout=self._timeout
             )
         except TimeoutError:
             return RejectReason.PROOF_TIMEOUT
+        if isinstance(outcome, Candidate) and outcome.verified_via is None:
+            outcome.verified_via = "ats_proof"
+        return outcome
 
     async def _one(
         self, candidate: Candidate, roles: tuple[str, ...], relocation: bool
     ) -> Candidate | RejectReason:
         if candidate.posting is not None and candidate.resolution is not None:
             return await self._with_evidence(candidate, None) if relocation else candidate
+        if candidate.origin == "register" and not candidate.ats_provider:
+            return await self._domain_check(candidate)
         located = await self._locate_board(candidate, roles)
         if isinstance(located, RejectReason):
             return located
@@ -243,6 +275,16 @@ class CandidateProof:
         )
         self._writes.append(asyncio.ensure_future(self._persist(proven, ref, scan)))
         return await self._with_evidence(proven, scan) if relocation else proven
+
+    async def _domain_check(self, candidate: Candidate) -> Candidate | RejectReason:
+        if not candidate.domain or not await self._pages.check_domain_reachable(candidate.domain):
+            return RejectReason.DOMAIN_UNREACHABLE
+        return replace(
+            candidate,
+            resolution=Resolution.DOMAIN_CHECK,
+            verified_via="domain_check",
+            posting=None,
+        )
 
     async def _with_evidence(self, candidate: Candidate, scan: BoardScan | None) -> Candidate:
         """Company-level visa and relocation statements, cheapest source first:

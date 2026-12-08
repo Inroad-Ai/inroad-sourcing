@@ -95,6 +95,10 @@ class DiscoveredPosting(BaseModel):
     workplace_type: str | None = None
     employment_type: str | None = None
     posted_at: datetime | None = None
+    # The first location's city when it reads "City, Region", else None.
+    city: str | None = None
+    # The posting text cut to 2000 characters, for skill matching.
+    description: str | None = None
     # offered | not_offered | not_stated: what the posting text says
     visa_sponsorship: str = "not_stated"
     relocation_support: str = "not_stated"
@@ -117,10 +121,17 @@ class DiscoveredCompany(BaseModel):
     # ats_board | company_site | job_board | search_title | index
     source: str
     # How the domain was proven to own the board: known_board |
-    # careers_page_link | board_site_link | site_link | posting_link
+    # careers_page_link | board_site_link | site_link | posting_link |
+    # careers_page_posting | domain_check
     resolution: str
-    # Always high: an unproven candidate is never returned.
+    # high for a board proof; medium for a domain_check (a site that answers,
+    # no open role verified).
     confidence: str
+    # ats_proof (a posting read from the company's own board) | domain_check
+    # (a register lead whose site answered; posting is null).
+    verified_via: str | None = None
+    # Which search found it: index | ats_search | register (null: open web).
+    origin: str | None = None
     ats_provider: str | None = None
     # The page that proved the domain, when one did.
     proof_url: str | None = None
