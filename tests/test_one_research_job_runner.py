@@ -376,7 +376,7 @@ async def test_an_unknown_provider_is_refused(db_session, monkeypatch):
         db_session, caller_service="inroad-api", request_id="bad-provider", domain="stripe.com"
     )
     with pytest.raises(ValueError, match="unknown extraction provider"):
-        await research_job.research_company({"extraction_provider": "openai"}, str(run.id))
+        await research_job.research_company({"extraction_provider": "cohere"}, str(run.id))
 
 
 async def test_research_limits_validate_input_tokens():

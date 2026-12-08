@@ -33,6 +33,7 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
+from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import careers_openings as careers_openings_db
 from app.db import crawl_result as crawl_result_db
@@ -44,7 +45,7 @@ from app.db import research_run as research_run_db
 from app.db import source_document as source_document_db
 from app.db import structured_fact as structured_fact_db
 from app.db.research_run import ResearchRunClaim, ResearchRunClaimLostError
-from app.domain.llm import LLMCallBudget, StructuredLLMProvider
+from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import DEFAULT_OLOSTEP_POLICY, OlostepCallBudget
 from app.domain.research_limits import DEFAULT_RESEARCH_LIMITS, ResearchLimits
 from app.domain.research_outcomes import (
@@ -59,9 +60,11 @@ from app.domain.website_discovery import DiscoveryFatalError
 from app.jobs.described_jobs import DbDescribedJobs
 from app.jobs.job_scan_sink import PersistingJobScanSink
 from app.llm.anthropic_provider import AnthropicProvider
+from app.llm.failover_provider import FailoverProvider
 from app.llm.gemini_provider import GeminiProvider
 from app.llm.groq_provider import GroqProvider
 from app.llm.modelscope_provider import ModelScopeProvider
+from app.llm.openai_provider import OpenAIProvider
 from app.net.containment import HostContainedTransport
 from app.net.olostep import OlostepClient
 from app.services import research_memory
@@ -102,7 +105,30 @@ def _job_sink(claim: ResearchRunClaim) -> PersistingJobScanSink | None:
     return PersistingJobScanSink(session_factory=_sessions, claim=claim)
 
 
-EXTRACTION_PROVIDERS = frozenset({"anthropic", "gemini", "groq", "modelscope"})
+def _with_fallback(
+    primary: StructuredLLMProvider,
+    primary_name: str,
+    limits: ResearchLimits,
+    budget: LLMCallBudget,
+    run_id: UUID,
+) -> StructuredLLMProvider:
+    """Wrap in a failover when a different second provider is configured and
+    usable. A missing key or model costs the failover, never the run."""
+    name = settings.llm_fallback_provider
+    if not name or name == primary_name or name not in EXTRACTION_PROVIDERS:
+        return primary
+    try:
+        fallback = _extraction_provider(name, limits, budget)
+    except LLMError as exc:
+        logger.warning(
+            "research.fallback_unavailable",
+            extra=_fields(run_id, provider=name, reason=type(exc).__name__),
+        )
+        return primary
+    return FailoverProvider(primary, fallback)
+
+
+EXTRACTION_PROVIDERS = frozenset({"anthropic", "gemini", "groq", "modelscope", "openai"})
 
 
 def _extraction_provider(
@@ -112,6 +138,13 @@ def _extraction_provider(
     classes are looked up at call time, so tests can patch them here."""
     if name == "gemini":
         return GeminiProvider(
+            max_output_tokens=limits.llm_max_output_tokens,
+            max_input_tokens=limits.llm_max_input_tokens,
+            max_attempts=limits.extraction.max_attempts,
+            call_budget=budget,
+        )
+    if name == "openai":
+        return OpenAIProvider(
             max_output_tokens=limits.llm_max_output_tokens,
             max_input_tokens=limits.llm_max_input_tokens,
             max_attempts=limits.extraction.max_attempts,
@@ -166,6 +199,7 @@ def _olostep_augmentation(
         base_url=settings.olostep_base_url,
         budget=budget,
         timeout_seconds=settings.olostep_timeout_seconds,
+        gate=olostep_gate(redis),
     )
     service = SourceAugmentationService(
         olostep=client,
@@ -268,6 +302,8 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
     work: asyncio.Task[CompanyResearchResult] | None = None
     try:
         provider = _extraction_provider(provider_name, limits, budget)
+        if ctx.get("extraction_provider") is None:  # a bounded-runner stub stays as is
+            provider = _with_fallback(provider, provider_name, limits, budget, run_uuid)
         provider_label = getattr(provider, "name", provider_name)
         augmentation, olostep_client = _olostep_augmentation(
             run_uuid, limits, contained, ctx.get("redis")

@@ -110,6 +110,9 @@ ALLOWED_FLAGS = frozenset(
         "uk_sponsor_register_enabled",
         # Discovery's open-web search, read by Gemini under a per-run budget.
         "company_discovery_open_web_enabled",
+        # Discovery's web track when the job index has too few matches
+        # (Olostep, under its own per-run call cap).
+        "runtime_search_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -230,6 +233,17 @@ def build_worker(
     limits = replace(
         TEST_LIMITS,
         allowed_hosts=None,
+        # A paid model answers fast, so these are wider than the first live run's
+        # ceilings: more pages read, more in flight, and time to finish them.
+        crawl=replace(TEST_LIMITS.crawl, max_pages=16, max_total_requests=32),
+        extraction=replace(
+            TEST_LIMITS.extraction,
+            max_documents=16,
+            max_total_tasks=40,
+            per_extractor_task_limit=8,
+            max_concurrent_llm_calls=6,
+            overall_extraction_deadline_seconds=240.0,
+        ),
         olostep_max_calls=MOCK_OLOSTEP_CALLS if mock_olostep else None,
         llm_max_calls=max_llm_calls,
     )
@@ -384,7 +398,7 @@ async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
     parser.add_argument("--mock-olostep", action="store_true")
-    parser.add_argument("--extraction", choices=("stub", "fixture", "gemini"), default="stub")
+    parser.add_argument("--extraction", choices=("stub", "fixture", "gemini", "llm"), default="stub")
     parser.add_argument("--max-llm-calls", type=int, default=MAX_LLM_CALLS_CAP)
     parser.add_argument("--olostep-cassette", type=Path)
     parser.add_argument("--cassette-mode", choices=("record", "replay", "extend"))
@@ -393,8 +407,8 @@ async def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     profile = PROFILES[args.profile]
     problems = problems_for(profile)
-    if args.extraction == "gemini":
-        if not settings.gemini_api_key or not settings.gemini_model:
+    if args.extraction in ("gemini", "llm"):
+        if args.extraction == "gemini" and not (settings.gemini_api_key and settings.gemini_model):
             problems.append("--extraction gemini needs GEMINI_API_KEY and GEMINI_MODEL")
         if not 1 <= args.max_llm_calls <= MAX_LLM_CALLS_CAP:
             problems.append(f"--max-llm-calls must be between 1 and {MAX_LLM_CALLS_CAP}")
@@ -423,6 +437,8 @@ async def main(argv: list[str] | None = None) -> int:
     extraction = (
         f"gemini {settings.gemini_model} ({args.max_llm_calls} calls/run)"
         if args.extraction == "gemini"
+        else f"{settings.llm_provider} with {settings.llm_fallback_provider or 'no'} fallback"
+        if args.extraction == "llm"
         else args.extraction
     )
     collectors = [
