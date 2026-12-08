@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.core.olostep_gate import OlostepGate, OlostepGateClosed
 from app.domain.olostep import (
     OlostepAuthError,
     OlostepBudgetExceeded,
@@ -53,6 +54,7 @@ class OlostepClient:
         budget: OlostepCallBudget,
         timeout_seconds: float = 30.0,
         max_attempts: int = 2,
+        gate: OlostepGate | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -67,6 +69,7 @@ class OlostepClient:
         self._budget = budget
         self._max_attempts = max_attempts
         self._sleep = sleep
+        self._gate = gate
         self._http = httpx.AsyncClient(
             transport=transport or HostContainedTransport({self.host}),
             timeout=httpx.Timeout(timeout_seconds, connect=10.0),
@@ -130,6 +133,12 @@ class OlostepClient:
         raise AssertionError("unreachable")  # pragma: no cover
 
     async def _post_once(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._gate is not None:
+            try:
+                await self._gate.before_call()
+            except OlostepGateClosed as closed:
+                self._log(path.strip("/"), None, closed.reason)
+                raise OlostepUnavailable(closed.reason) from None
         self._budget.reserve()  # before sending: a refused call costs nothing
         operation = path.strip("/")
         try:
@@ -149,16 +158,25 @@ class OlostepClient:
                     chunks.append(chunk)
         except httpx.TimeoutException:
             self._log(operation, None, "timeout")
+            await self._failed()
             raise _Retryable("timeout") from None
         except httpx.TransportError as exc:
             self._log(operation, None, type(exc).__name__)
+            await self._failed()
             raise _Retryable(type(exc).__name__) from None
 
         self._log(operation, status, None)
         if status in _RETRYABLE_STATUSES:
+            await self._failed()
             raise _Retryable(f"http_{status}")
         if status == 504:
+            await self._failed()
             raise OlostepUnavailable("http_504")
+        if status == 402:
+            # Out of credits: every further call would fail the same way.
+            if self._gate is not None:
+                await self._gate.trip()
+            raise OlostepUnavailable("http_402")
         if status in (401, 403):
             raise OlostepAuthError(f"http_{status}")
         if not 200 <= status < 300:
@@ -169,7 +187,13 @@ class OlostepClient:
             raise OlostepRejected("response is not JSON") from None
         if not isinstance(body, dict):
             raise OlostepRejected("response is not a JSON object")
+        if self._gate is not None:
+            await self._gate.record_success()
         return body
+
+    async def _failed(self) -> None:
+        if self._gate is not None:
+            await self._gate.record_failure()
 
     def _log(self, operation: str, status: int | None, error: str | None) -> None:
         # The key, the request and the response body are never logged.

@@ -37,7 +37,7 @@ from app.domain.extraction import (
 from app.domain.extraction import (
     identity_key as compute_identity_key,
 )
-from app.domain.fact_resolution import resolve_facts
+from app.domain.fact_resolution import is_plausible, resolve_facts
 from app.domain.llm import (
     LLMBudgetExceededError,
     LLMCallBudget,
@@ -221,6 +221,9 @@ class CompanyExtractionService:
                     )
                     continue
 
+                if not is_plausible(candidate.fact_type, candidate.value):
+                    stats.facts_rejected += 1
+                    continue
                 name = candidate.value.get("name")
                 text = candidate.value.get("text")
                 key = compute_identity_key(candidate.fact_type, text=text, name=name)

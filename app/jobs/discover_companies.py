@@ -15,6 +15,7 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
+from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import company_discovery_run as discovery_db
 from app.db import job_ingest as job_ingest_db
@@ -79,13 +80,14 @@ def _sessions():
     return async_session_factory()
 
 
-def _client(budget: OlostepCallBudget) -> OlostepClient:
+def _client(budget: OlostepCallBudget, redis: Any = None) -> OlostepClient:
     """Looked up at call time so the local worker can swap in a mock."""
     return OlostepClient(
         api_key=settings.olostep_api_key.get_secret_value(),
         base_url=settings.olostep_base_url,
         budget=budget,
         timeout_seconds=settings.olostep_timeout_seconds,
+        gate=olostep_gate(redis),
     )
 
 
@@ -210,9 +212,9 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
 
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
     llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
-    client = _client(budget)
-    page_fetcher = _page_fetcher()
     redis = ctx.get("redis")
+    client = _client(budget, redis)
+    page_fetcher = _page_fetcher()
     service = CompanyDiscoveryService(
         search=client,
         budget=budget,

@@ -38,7 +38,11 @@ class Settings(BaseSettings):
     # non-env-driven application-policy limits (max_documents, etc).
     # Which StructuredLLMProvider research extraction uses. Only the chosen
     # provider's key is needed.
-    llm_provider: Literal["anthropic", "gemini", "groq", "modelscope"] = "anthropic"
+    llm_provider: Literal["anthropic", "gemini", "groq", "modelscope", "openai"] = "anthropic"
+    # Optional second provider, used only while the first is rate-limited or
+    # down (app/llm/failover_provider.py). Needs its own key and model; unset
+    # or unusable, research runs on the first alone.
+    llm_fallback_provider: Literal["", "anthropic", "gemini", "groq", "modelscope", "openai"] = ""
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-4-5-20251001"
     gemini_api_key: str = ""
@@ -47,6 +51,8 @@ class Settings(BaseSettings):
     # Groq and ModelScope, both OpenAI-compatible (app/llm/groq_provider.py,
     # app/llm/modelscope_provider.py). Keys are SecretStr, never logged; no
     # model default, same as GEMINI_MODEL - name one your key can use.
+    openai_api_key: SecretStr = SecretStr("")
+    openai_model: str = "gpt-4o-mini"
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = ""
     modelscope_api_key: SecretStr = SecretStr("")
@@ -80,6 +86,13 @@ class Settings(BaseSettings):
     olostep_base_url: str = "https://api.olostep.com/v1"
     olostep_timeout_seconds: float = 30.0
     olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
+    # Shared across every run and worker (Redis). 0 = no daily cap. Credits
+    # are spent by the call, so this is the hard stop on the monthly bill.
+    olostep_max_calls_per_day: int = Field(default=0, ge=0)
+    # Consecutive failures (timeouts, 5xx, 504) that open the breaker, and how
+    # long it then refuses calls before letting one probe through.
+    olostep_breaker_threshold: int = Field(default=3, ge=1)
+    olostep_breaker_cooldown_seconds: int = Field(default=300, ge=1)
 
     # Public company discovery (app/services/company_discovery.py): open-web
     # searches through Olostep for companies matching a structured request.

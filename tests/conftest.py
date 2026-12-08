@@ -48,6 +48,7 @@ def _llm_provider_is_anthropic(monkeypatch):
     monkeypatch.setattr(pg_settings, "anthropic_api_key", "")
     monkeypatch.setattr(pg_settings, "groq_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "modelscope_api_key", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "openai_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "uk_companies_house_api_key", SecretStr(""))
     monkeypatch.setattr(pg_settings, "github_token", SecretStr(""))
     # Every collector flag at its default (off), as in CI: a test that needs
