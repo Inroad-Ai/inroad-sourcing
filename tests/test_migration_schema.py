@@ -363,6 +363,7 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "register_discoveries",
             "bluesky_intake_state",
             "ats_boards",
+            "api_quota_usage",
             "people_page_revisions",
             "people_pages",
             "people_provider_attempts",

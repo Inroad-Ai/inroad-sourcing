@@ -38,6 +38,7 @@ def log_outcome(event: str, outcome: IntakeOutcome) -> None:
                 "failed": outcome.failed,
                 "found": outcome.found,
                 "stored": outcome.stored,
+                "quota_exhausted": outcome.quota_exhausted,
             }
         },
     )

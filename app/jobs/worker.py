@@ -35,8 +35,11 @@ from app.jobs.github_org_intake import cron_job as github_org_intake_cron
 from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
 from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
+from app.jobs.job_board_olostep import cron_job as workinluxembourg_jobs_cron
 from app.jobs.job_description_retention import cron_job as job_description_retention_cron
+from app.jobs.lead_enrichment import cron_jobs as lead_enrichment_cron_jobs
 from app.jobs.nl_ind_intake import cron_job as nl_ind_intake_cron
+from app.jobs.open_source_intakes import cron_jobs as open_source_cron_jobs
 from app.jobs.portfolio_intake import cron_job as portfolio_intake_cron
 from app.jobs.refresh_funding_index import cron_job as refresh_funding_index_cron
 from app.jobs.refresh_job_index import cron_job as refresh_job_index_cron
@@ -50,6 +53,7 @@ from app.jobs.sbir_intake import cron_job as sbir_intake_cron
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
+from app.jobs.whois_domain_age import cron_job as whois_domain_age_cron
 from app.jobs.yc_intake import cron_job as yc_intake_cron
 
 
@@ -134,6 +138,15 @@ class WorkerSettings:
         ats_refresh_cron(),
         # Y Combinator directory: off unless YC_INTAKE_ENABLED.
         yc_intake_cron(),
+        # Free, keyless open-data intakes: each does nothing unless its
+        # <source>_INTAKE_ENABLED flag is on.
+        *open_source_cron_jobs(),
+        # WHOIS domain age for leads with a domain (WhoisFreaks, keyed, capped).
+        whois_domain_age_cron(),
+        # Lead enrichment (YC founders, RDAP domain age, HN hiring inboxes), no key.
+        *lead_enrichment_cron_jobs(),
+        # Work in Luxembourg (ADEM) offers, rendered by Olostep.
+        workinluxembourg_jobs_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

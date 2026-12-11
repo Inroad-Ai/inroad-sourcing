@@ -20,11 +20,44 @@ class RegisterSource(StrEnum):
     SBIR = "sbir"
     YC = "yc"
     BETALIST = "betalist"
+    # Free open-data sources (app/discovery/open_sources/).
+    NORWAY_BRREG = "norway_brreg"
+    FINLAND_PRH = "finland_prh"
+    CZECH_ARES = "czech_ares"
+    ESTONIA_ARIREGISTER = "estonia_ariregister"
+    GLEIF_LEI = "gleif_lei"
+    EU_CORDIS = "eu_cordis"
+    US_USASPENDING = "us_usaspending"
+    CLINICALTRIALS = "clinicaltrials"
+    FDA_510K = "fda_510k"
+    EU_TED = "eu_ted"
+    ITUNES_APPS = "itunes_apps"
+    WHOISDS_DOMAINS = "whoisds_domains"
+    FRANCE_SIRENE = "france_sirene"
+    ISRAEL_COMPANIES = "israel_companies"
+    EIC_ACCELERATOR = "eic_accelerator"
+    ATS_BOARD_LIST = "ats_board_list"
+    PYPI_PACKAGES = "pypi_packages"
+    NPM_PACKAGES = "npm_packages"
+    NIH_REPORTER = "nih_reporter"
+    INNOVATE_UK = "innovate_uk"
+    WIKIDATA_FOUNDERS = "wikidata_founders"
+    EF_PORTFOLIO = "ef_portfolio"
+    REMOTIVE_JOBS = "remotive_jobs"
+    REMOTEOK_JOBS = "remoteok_jobs"
+    CRATES_IO = "crates_io"
+    RUBYGEMS = "rubygems"
+    HN_HIRING_CONTACTS = "hn_hiring_contacts"
+    JOBBOARD_DEUTSCHLAND = "jobboard_deutschland"
+    WORKINLUXEMBOURG_JOBS = "workinluxembourg_jobs"
 
 
 @dataclass(frozen=True)
 class RegisterEntry:
-    """One raw lead: a company named by a public register."""
+    """One raw lead: a company named by a public register.
+
+    `domain` is filled only when the source itself publishes the company's
+    website (normalised with company_host); it is never guessed from a name."""
 
     source: str
     external_id: str

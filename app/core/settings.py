@@ -158,6 +158,48 @@ class Settings(BaseSettings):
     # Turns register leads into domains (a verified name search), then starts
     # research for each. Needs OLOSTEP_API_KEY; re-checked on every run.
     register_processing_enabled: bool = False
+    # Free open-data intakes (app/discovery/open_sources/). Each is off by
+    # default; its cron then does nothing, and re-checks on every run.
+    norway_brreg_intake_enabled: bool = False
+    finland_prh_intake_enabled: bool = False
+    czech_ares_intake_enabled: bool = False
+    estonia_ariregister_intake_enabled: bool = False
+    gleif_lei_intake_enabled: bool = False
+    eu_cordis_intake_enabled: bool = False
+    us_usaspending_intake_enabled: bool = False
+    clinicaltrials_intake_enabled: bool = False
+    fda_510k_intake_enabled: bool = False
+    eu_ted_intake_enabled: bool = False
+    itunes_apps_intake_enabled: bool = False
+    whoisds_domains_intake_enabled: bool = False
+    france_sirene_intake_enabled: bool = False
+    israel_companies_intake_enabled: bool = False
+    eic_accelerator_intake_enabled: bool = False
+    ats_board_list_intake_enabled: bool = False
+    pypi_packages_intake_enabled: bool = False
+    npm_packages_intake_enabled: bool = False
+    nih_reporter_intake_enabled: bool = False
+    innovate_uk_intake_enabled: bool = False
+    wikidata_founders_intake_enabled: bool = False
+    ef_portfolio_intake_enabled: bool = False
+    remotive_jobs_intake_enabled: bool = False
+    remoteok_jobs_intake_enabled: bool = False
+    crates_io_intake_enabled: bool = False
+    rubygems_intake_enabled: bool = False
+    # Enrichment crons for existing leads (no key; each capped per day).
+    yc_founders_enabled: bool = False
+    hn_hiring_contacts_enabled: bool = False
+    rdap_domain_age_enabled: bool = False
+    jobboard_deutschland_intake_enabled: bool = False
+    # Rendered through Olostep (needs OLOSTEP_API_KEY); 10 renders a day.
+    workinluxembourg_jobs_enabled: bool = False
+    # Keys for keyed open-data sources and tools. SecretStr: never logged.
+    insee_sirene_api_key: SecretStr = SecretStr("")
+    whoisfreaks_api_key: SecretStr = SecretStr("")
+    # WHOIS domain-age enrichment of register leads (WhoisFreaks gives 500
+    # one-time free credits, so a small weekly cap).
+    whois_domain_age_enabled: bool = False
+    whois_domain_age_per_run: int = Field(default=10, ge=1, le=100)
     # Keys for the two keyed sources. SecretStr: never logged or echoed.
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
