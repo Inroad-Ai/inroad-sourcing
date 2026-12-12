@@ -106,34 +106,89 @@ class _FakeClient:
         return None
 
 
-@pytest.mark.asyncio
-async def test_lu_job_renders_within_its_daily_quota_and_stores_leads(monkeypatch):
-    stored: list = []
-    allowance = iter([True, True, True, False] + [False] * 10)
+class _FakeRedis:
+    def __init__(self):
+        self.members: set[str] = set()
 
+    async def smismember(self, key, values):
+        return [int(v in self.members) for v in values]
+
+    async def sadd(self, key, *values):
+        self.members.update(values)
+
+    async def expire(self, key, seconds):
+        return True
+
+
+class _PagedClient:
+    """Page 0 always holds the same offers; page 1 a different set."""
+
+    renders: list[str] = []
+    page1 = LU_MARKDOWN.replace("Centre Hospitalier", "Hôpital Kirchberg")
+
+    def __init__(self, **kwargs):
+        pass
+
+    async def scrape(self, url):
+        _PagedClient.renders.append(url)
+        if url.endswith("page=0"):
+            return LU_MARKDOWN
+        if url.endswith("page=1"):
+            return _PagedClient.page1
+        return LU_MARKDOWN  # page 2+: nothing new
+
+    async def aclose(self):
+        return None
+
+
+def _patch_lu(monkeypatch, stored):
     async def fake_store(entries):
         stored.extend(entries)
         return len(entries)
 
-    class _Session:
-        async def __aenter__(self):
-            return self
+    async def fake_refresh(entries):
+        return 0
 
-        async def __aexit__(self, *a):
-            return False
-
-    async def fake_spend(db, **kwargs):
-        return next(allowance)
-
-    _FakeClient.renders = []
+    _PagedClient.renders = []
     monkeypatch.setattr(settings, "workinluxembourg_jobs_enabled", True)
     monkeypatch.setattr(settings, "olostep_api_key", type(settings.olostep_api_key)("k"))
-    monkeypatch.setattr(lu_job, "OlostepClient", _FakeClient)
+    monkeypatch.setattr(lu_job, "OlostepClient", _PagedClient)
     monkeypatch.setattr(lu_job, "store_entries", fake_store)
-    monkeypatch.setattr(lu_job, "async_session_factory", _Session)
-    monkeypatch.setattr(lu_job.quota_db, "try_spend", fake_spend)
-    await lu_job.workinluxembourg_jobs_job({})
-    assert len(_FakeClient.renders) == 3  # the 4th render was refused by the quota
+    monkeypatch.setattr(lu_job, "_refresh", fake_refresh)
+
+
+@pytest.mark.asyncio
+async def test_lu_job_reads_on_only_while_pages_hold_new_offers(monkeypatch):
+    stored: list = []
+    _patch_lu(monkeypatch, stored)
+    redis = _FakeRedis()
+    await lu_job.workinluxembourg_jobs_job({"redis": redis})
+    # page 0 and page 1 are new; page 2 repeats seen offers, so the run stops there
+    assert [u.rsplit("=", 1)[1] for u in _PagedClient.renders] == ["0", "1", "2"]
+    assert "Hôpital Kirchberg de Luxembourg" in {e.company_name for e in stored}
+
+
+@pytest.mark.asyncio
+async def test_lu_job_costs_one_render_when_nothing_is_new(monkeypatch):
+    stored: list = []
+    _patch_lu(monkeypatch, stored)
+    redis = _FakeRedis()
+    await lu_job.workinluxembourg_jobs_job({"redis": redis})
+    stored.clear()
+    _PagedClient.renders = []
+    await lu_job.workinluxembourg_jobs_job({"redis": redis})
+    assert len(_PagedClient.renders) == 1
+    assert stored == []
+
+
+@pytest.mark.asyncio
+async def test_lu_job_stops_at_a_failed_render(monkeypatch):
+    stored: list = []
+    _patch_lu(monkeypatch, stored)
+    monkeypatch.setattr(lu_job, "OlostepClient", _FakeClient)
+    _FakeClient.renders = []
+    await lu_job.workinluxembourg_jobs_job({"redis": _FakeRedis()})
+    assert len(_FakeClient.renders) == 2  # page 1 failed: no guessing past it
     assert {e.company_name for e in stored} == {
         "Centre Hospitalier de Luxembourg",
         "Université du Luxembourg",

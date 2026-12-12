@@ -79,7 +79,7 @@ the local test run.
 | `remotive_jobs` | daily 08:10 | Remotive API | **4/day quota** (their terms) | companies hiring remotely, job URLs kept for attribution | hiring now | 12 |
 | `remoteok_jobs` | daily 08:40 | Remote OK API | 24/day quota | companies hiring remotely, job URLs kept for attribution | hiring now | 68 |
 | `jobboard_deutschland` | daily 11:10 | jobboard-deutschland.de category pages (direct, plain HTML; robots blocks only `/stellenanzeigen/`, not used) | **60/day quota**, 3 s gap, 33 pages | employers hiring in Germany: name, city, category, up to 10 job titles; job texts are not kept | German employers hiring now | 136 |
-| `workinluxembourg-jobs` (`WORKINLUXEMBOURG_JOBS_ENABLED`) | daily 11:40 | jobs.workinluxembourg.com (ADEM), a JavaScript app **rendered through Olostep** (needs `OLOSTEP_API_KEY`) | **10 Olostep renders/day** in the ledger, plus a per-run Olostep budget | employers hiring in Luxembourg: name, job titles, contract type | Luxembourg employers hiring now | 23 |
+| `workinluxembourg-jobs` (`WORKINLUXEMBOURG_JOBS_ENABLED`) | hourly at :40, **only reads on when there are new offers** | jobs.workinluxembourg.com (ADEM), a JavaScript app **rendered through Olostep** (needs `OLOSTEP_API_KEY`, paid plan) | renders page 1 (newest offers) and compares each offer with those already seen (Redis set). Nothing new: stops after 1 render. New offers: reads the next pages until one has nothing new, at most 10 pages. No daily cap | employers hiring in Luxembourg: name, job titles, contract type | Luxembourg employers hiring now | 23 |
 
 Remotive and Remote OK terms ask for a link back and naming them as the
 source, and Remotive forbids showing its jobs to collect signups. These are

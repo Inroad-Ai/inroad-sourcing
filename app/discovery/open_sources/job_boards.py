@@ -100,7 +100,7 @@ JOBBOARD_DEUTSCHLAND = OpenSource(
 
 # ---------------------------------------------------------------- Luxembourg (Olostep)
 LU_HOST = "jobs.workinluxembourg.com"
-LU_PAGES = 10  # the newest 100 offers (10 per page)
+LU_PAGES = 10  # at most the newest 100 offers (10 per page) per run
 _LU_META = re.compile(r"(?i)\b(?:posted|publi[ée]|ver[öo]ffentlicht)\b")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # Olostep sometimes leaves raw HTML in the markdown (e.g. "<h5>title</h5>").
@@ -116,20 +116,34 @@ def _clean(line: str) -> str:
     return line.strip().lstrip("#*->_ ").rstrip("*_ ").strip()
 
 
-def lu_parse(markdown: str) -> list[RegisterEntry]:
-    """Offers render as three lines: employer, job title, then "<contract> •
-    Posted <when>". One lead per employer."""
+def lu_offers(markdown: str) -> list[tuple[str, str, str, str]]:
+    """(employer key, employer, job title, contract) per offer, newest first.
+    Offers render as three lines: employer, job title, then "<contract> •
+    Posted <when>"."""
     text = html.unescape(_HTML_TAG.sub("\n", markdown))
     lines = [c for c in (_clean(raw) for raw in text.splitlines()) if c]
-    employers: dict[str, dict] = {}
+    offers: list[tuple[str, str, str, str]] = []
     for i, line in enumerate(lines):
         if i < 2 or "•" not in line or not _LU_META.search(line):
             continue
         employer, title = lines[i - 2], lines[i - 1]
         if not employer or len(employer) > 150 or employer.isdigit():
             continue
-        lead = employers.setdefault(name_key(employer), {"name": employer, "jobs": []})
-        lead["jobs"].append({"title": title, "contract": line.split("•")[0].strip()})
+        offers.append((name_key(employer), employer, title, line.split("•")[0].strip()))
+    return offers
+
+
+def lu_offer_fingerprint(offer: tuple[str, str, str, str]) -> str:
+    """Stable id of one offer: employer key and job title."""
+    return f"{offer[0]}|{offer[2].lower()}"
+
+
+def lu_entries(offers: list[tuple[str, str, str, str]]) -> list[RegisterEntry]:
+    """One lead per employer, with its newest job titles."""
+    employers: dict[str, dict] = {}
+    for key, employer, title, contract in offers:
+        lead = employers.setdefault(key, {"name": employer, "jobs": []})
+        lead["jobs"].append({"title": title, "contract": contract})
     return [
         RegisterEntry(
             source=RegisterSource.WORKINLUXEMBOURG_JOBS,
@@ -141,3 +155,7 @@ def lu_parse(markdown: str) -> list[RegisterEntry]:
         )
         for key, e in employers.items()
     ]
+
+
+def lu_parse(markdown: str) -> list[RegisterEntry]:
+    return lu_entries(lu_offers(markdown))
