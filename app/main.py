@@ -14,6 +14,7 @@ from app.api import (
     company_backers,
     company_discovery,
     company_people,
+    company_profile,
     company_research,
     company_signals,
     domain_queries,
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(company_signals.router)
     app.include_router(funding_rounds.router)
     app.include_router(company_backers.router)
+    app.include_router(company_profile.router)
     app.include_router(domain_queries.router)
     app.include_router(register_discoveries.router)
     app.include_router(visa_sponsors.router)
