@@ -387,7 +387,7 @@ def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
         research_job.GeminiProvider = lambda **_: StubExtractionProvider()  # type: ignore[assignment,misc]
     if mock_olostep:
         research_job.OlostepClient = MockOlostep  # type: ignore[assignment,misc]
-        discovery_job._client = lambda budget: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
+        discovery_job._client = lambda budget, redis=None: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
         discovery_job._scanner = MockBoards  # type: ignore[assignment]
         discovery_job.PageReader = lambda *_args: MockPages()  # type: ignore[assignment,misc]
         if not settings.olostep_api_key.get_secret_value():
