@@ -436,7 +436,8 @@ def landingjobs_parse(body: bytes, today: date) -> ParsedPage:
         jobs.append(
             {
                 "company": _lj_field(author.group(1), "name") if author else "",
-                "region": ", ".join(x for x in (city, country) if x) or None,
+                # The feed writes "false" for a job with no city (remote).
+                "region": ", ".join(x for x in (city, country) if x and x != "false") or None,
                 "title": _lj_field(entry, "title"),
                 "contract": _lj_field(entry, "lj:job_type"),
                 "url": _lj_field(entry, "id"),

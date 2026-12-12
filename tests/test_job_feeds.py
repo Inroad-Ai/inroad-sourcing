@@ -129,6 +129,8 @@ def test_nodesk_and_landing_jobs_read_the_employer_from_title_or_content():
     landing = jf.landingjobs_parse(LANDING, TODAY).entries[0]
     assert (landing.company_name, landing.region) == ("Damia", "Lisbon, Portugal")
     assert landing.raw_data["jobs"][0]["contract"] == "Permanent"
+    remote = LANDING.replace(b"Lisbon", b"false").replace(b"Portugal", b"false")
+    assert jf.landingjobs_parse(remote, TODAY).entries[0].region is None
 
 
 def test_xml_feeds_refuse_entity_expansion_and_junk():
