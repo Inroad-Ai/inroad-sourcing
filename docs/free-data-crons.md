@@ -81,6 +81,26 @@ the local test run.
 | `jobboard_deutschland` | daily 11:10 | jobboard-deutschland.de category pages (direct, plain HTML; robots blocks only `/stellenanzeigen/`, not used) | **60/day quota**, 3 s gap, 33 pages | employers hiring in Germany: name, city, category, up to 10 job titles; job texts are not kept | German employers hiring now | 136 |
 | `workinluxembourg-jobs` (`WORKINLUXEMBOURG_JOBS_ENABLED`) | hourly at :40, **only reads on when there are new offers** | jobs.workinluxembourg.com (ADEM), a JavaScript app **rendered through Olostep** (needs `OLOSTEP_API_KEY`, paid plan) | renders page 1 (newest offers) and compares each offer with those already seen (Redis set). Nothing new: stops after 1 render. New offers: reads the next pages until one has nothing new, at most 10 pages. No daily cap | employers hiring in Luxembourg: name, job titles, contract type | Luxembourg employers hiring now | 23 |
 
+### Free job feeds (employers hiring now)
+
+All no key, robots.txt allows the feed URL (checked 2026-12-12), one run a
+day each. One lead per employer; job texts are not kept, only titles and the
+job URL (for attribution). Flag: `<SOURCE>_INTAKE_ENABLED`.
+
+| Cron | When | Source | Limit handling | Stores | Live |
+|---|---|---|---|---|---|
+| `jobtech_se` | daily 12:10 | Sweden JobTech API (Arbetsförmedlingen), CC0 | 20 pages of 100 (last 24 h), 1 s gap, 100/day quota | employer, **website**, org number, town, job titles | 777 (473 with website) |
+| `weworkremotely` | daily 12:30 | We Work Remotely RSS (100 newest) | 1 request, 24/day quota | employer, **website**, headquarters, job titles | 74 (38 with website) |
+| `himalayas` | daily 12:50 | Himalayas jobs API | 25 pages of 20 (newest 500), 1 s gap, 100/day quota | employer, company slug, job titles, locations | 531 |
+| `jobicy` | daily 13:10 | Jobicy API (credit Jobicy with a link) | 1 request of 100, 24/day quota | employer, job titles, region, industry | 49 |
+| `workingnomads` | daily 13:30 | Working Nomads JSON | 1 request, 24/day quota | employer, job titles, category | 10 |
+| `myjobmag` | daily 13:50 | MyJobMag XML (Nigeria) | 1 request, 24/day quota; only "Jobs at <Employer>" items | employer, industry | 27 |
+| `nodesk` | daily 14:10 | NoDesk RSS (10 newest) | 1 request, 24/day quota | employer, job titles | 7 |
+| `landingjobs` | daily 14:30 | Landing.jobs Atom feed (not well-formed XML; read with fixed patterns) | 1 request, 24/day quota | employer, location, contract, job titles | 13 |
+
+Not built: Authentic Jobs (its feed is blog posts) and Jobspresso (its job
+feed needs a query URL that robots.txt disallows).
+
 Remotive and Remote OK terms ask for a link back and naming them as the
 source, and Remotive forbids showing its jobs to collect signups. These are
 used only as internal company leads; the job URL and source name are kept in

@@ -11,6 +11,7 @@ from app.discovery.open_sources.grants import (
 from app.discovery.open_sources.insee_sirene import FRANCE_INSEE
 from app.discovery.open_sources.israel_companies import ISRAEL_COMPANIES
 from app.discovery.open_sources.job_boards import JOBBOARD_DEUTSCHLAND
+from app.discovery.open_sources.job_feeds import JOB_FEEDS
 from app.discovery.open_sources.people_sources import (
     CRATES_IO,
     EF_PORTFOLIO,
@@ -57,4 +58,5 @@ ALL_SOURCES = (
     CRATES_IO,
     RUBYGEMS,
     JOBBOARD_DEUTSCHLAND,
+    *JOB_FEEDS,
 )

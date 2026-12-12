@@ -24,7 +24,7 @@ from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import api_quota as quota_db
 from app.discovery import open_sources
-from app.discovery.open_sources import insee_sirene
+from app.discovery.open_sources import insee_sirene, job_feeds
 from app.domain.job_board import JobBoardPolicy
 from app.domain.open_sources import OpenSource
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
@@ -181,6 +181,17 @@ SCHEDULES: tuple[Schedule, ...] = (
         600,
         {"hour": {11}, "minute": {10}},
     ),
+    # Free job feeds: one run a day each, 20 minutes apart.
+    Schedule(job_feeds.JOBTECH_SE, "jobtech-se-intake", 600, {"hour": {12}, "minute": {10}}),
+    Schedule(
+        job_feeds.WEWORKREMOTELY, "weworkremotely-intake", 600, {"hour": {12}, "minute": {30}}
+    ),
+    Schedule(job_feeds.HIMALAYAS, "himalayas-intake", 600, {"hour": {12}, "minute": {50}}),
+    Schedule(job_feeds.JOBICY, "jobicy-intake", 600, {"hour": {13}, "minute": {10}}),
+    Schedule(job_feeds.WORKINGNOMADS, "workingnomads-intake", 600, {"hour": {13}, "minute": {30}}),
+    Schedule(job_feeds.MYJOBMAG, "myjobmag-intake", 600, {"hour": {13}, "minute": {50}}),
+    Schedule(job_feeds.NODESK, "nodesk-intake", 600, {"hour": {14}, "minute": {10}}),
+    Schedule(job_feeds.LANDINGJOBS, "landingjobs-intake", 600, {"hour": {14}, "minute": {30}}),
     Schedule(
         open_sources.EIC_ACCELERATOR,
         "eic-accelerator-intake",

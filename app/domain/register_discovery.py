@@ -50,6 +50,14 @@ class RegisterSource(StrEnum):
     HN_HIRING_CONTACTS = "hn_hiring_contacts"
     JOBBOARD_DEUTSCHLAND = "jobboard_deutschland"
     WORKINLUXEMBOURG_JOBS = "workinluxembourg_jobs"
+    JOBTECH_SE = "jobtech_se"
+    WEWORKREMOTELY = "weworkremotely"
+    HIMALAYAS = "himalayas"
+    JOBICY = "jobicy"
+    WORKINGNOMADS = "workingnomads"
+    MYJOBMAG = "myjobmag"
+    NODESK = "nodesk"
+    LANDINGJOBS = "landingjobs"
 
 
 @dataclass(frozen=True)

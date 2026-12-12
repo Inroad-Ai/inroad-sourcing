@@ -191,6 +191,15 @@ class Settings(BaseSettings):
     hn_hiring_contacts_enabled: bool = False
     rdap_domain_age_enabled: bool = False
     jobboard_deutschland_intake_enabled: bool = False
+    # Free job feeds (app/discovery/open_sources/job_feeds.py), no key.
+    jobtech_se_intake_enabled: bool = False
+    weworkremotely_intake_enabled: bool = False
+    himalayas_intake_enabled: bool = False
+    jobicy_intake_enabled: bool = False
+    workingnomads_intake_enabled: bool = False
+    myjobmag_intake_enabled: bool = False
+    nodesk_intake_enabled: bool = False
+    landingjobs_intake_enabled: bool = False
     # Rendered through Olostep (needs OLOSTEP_API_KEY); 10 renders a day.
     workinluxembourg_jobs_enabled: bool = False
     # Keys for keyed open-data sources and tools. SecretStr: never logged.
