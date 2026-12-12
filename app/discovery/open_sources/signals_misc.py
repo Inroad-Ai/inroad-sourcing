@@ -23,10 +23,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.discovery.open_sources._common import (
-    csv_rows,
-    read_zip_member,
+    csv_body,
     site,
     text,
+    zip_csv,
 )
 from app.domain.open_sources import OpenSource, OpenSourceParseError, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry
@@ -54,41 +54,45 @@ def _euros(value: str | None) -> float:
 
 
 def eic_parse(body: bytes, today: date) -> ParsedPage:
-    projects = csv_rows(read_zip_member(body, "project.csv", "CORDIS"), ";")
-    if projects and not {"id", "fundingScheme"} <= projects[0].keys():
-        raise OpenSourceParseError("unexpected CORDIS project columns")
-    grants = {
-        p["id"]: p
-        for p in projects
-        if text(p.get("fundingScheme")).startswith(EIC_SCHEME_PREFIX) and p.get("id")
-    }
-    orgs = csv_rows(read_zip_member(body, "organization.csv", "CORDIS"), ";")
-    if orgs and not {"projectID", "organisationID", "role"} <= orgs[0].keys():
-        raise OpenSourceParseError("unexpected CORDIS organization columns")
+    with zip_csv(
+        body, "project.csv", "CORDIS", ";", frozenset({"id", "fundingScheme"})
+    ) as projects:
+        grants = {
+            p["id"]: p
+            for p in projects
+            if text(p.get("fundingScheme")).startswith(EIC_SCHEME_PREFIX) and p.get("id")
+        }
     by_org: dict[str, dict[str, Any]] = {}
-    for row in orgs:
-        project = grants.get(text(row.get("projectID")))
-        # An EIC Accelerator grant has one beneficiary, the coordinator; the
-        # rest are affiliated third parties.
-        if project is None or row.get("role") != "coordinator":
-            continue
-        org_id, name = text(row.get("organisationID")), text(row.get("name"))
-        if not org_id or not name:
-            continue
-        org = by_org.setdefault(org_id, {"row": row, "grants": []})
-        scheme = text(project.get("fundingScheme"))
-        org["grants"].append(
-            {
-                "project_id": project.get("id"),
-                "acronym": project.get("acronym"),
-                "call": project.get("masterCall"),
-                "blended_finance": scheme.endswith("-BF"),
-                "eu_grant_eur": _euros(row.get("ecContribution")),
-                "status": project.get("status"),
-                "signed": project.get("ecSignatureDate") or None,
-                "start": project.get("startDate") or None,
-            }
-        )
+    with zip_csv(
+        body,
+        "organization.csv",
+        "CORDIS",
+        ";",
+        frozenset({"projectID", "organisationID", "role"}),
+    ) as orgs:
+        for row in orgs:
+            project = grants.get(text(row.get("projectID")))
+            # An EIC Accelerator grant has one beneficiary, the coordinator; the
+            # rest are affiliated third parties.
+            if project is None or row.get("role") != "coordinator":
+                continue
+            org_id, name = text(row.get("organisationID")), text(row.get("name"))
+            if not org_id or not name:
+                continue
+            org = by_org.setdefault(org_id, {"row": row, "grants": []})
+            scheme = text(project.get("fundingScheme"))
+            org["grants"].append(
+                {
+                    "project_id": project.get("id"),
+                    "acronym": project.get("acronym"),
+                    "call": project.get("masterCall"),
+                    "blended_finance": scheme.endswith("-BF"),
+                    "eu_grant_eur": _euros(row.get("ecContribution")),
+                    "status": project.get("status"),
+                    "signed": project.get("ecSignatureDate") or None,
+                    "start": project.get("startDate") or None,
+                }
+            )
     entries = []
     for org_id, org in by_org.items():
         row = org["row"]
@@ -155,34 +159,37 @@ def _name_from_token(token: str) -> str:
 
 
 def ats_parse(body: bytes, today: date) -> ParsedPage:
-    content = body.decode("utf-8-sig", errors="replace")
-    rows = csv_rows(content, ",")
-    if not rows and content.strip():
-        raise OpenSourceParseError("unexpected ATS list body")
-    if rows and not {"name", "url"} <= rows[0].keys():
-        raise OpenSourceParseError("unexpected ATS list columns")
     boards: dict[str, RegisterEntry] = {}
-    for row in rows:
-        board = _board(text(row.get("url")))
-        if board is None:
-            continue
-        provider, token = board
-        token = text(row.get("slug")) or token
-        if not _TOKEN.match(token):
-            continue
-        key = f"{provider}:{token.lower()}"
-        if key in boards:
-            continue
-        template = next(t for p, t in _ATS_BOARDS.values() if p == provider)
-        boards[key] = RegisterEntry(
-            source=ATS_BOARD_LIST_SOURCE,
-            external_id=key,
-            company_name=text(row.get("name")) or _name_from_token(token),
-            country="",
-            industry_hint=f"{provider} job board",
-            raw_data={"ats": provider, "board_token": token, "board_url": template.format(token)},
-        )
-    return ParsedPage(list(boards.values()), len(rows))
+    total = 0
+    with csv_body(body, ",", "ATS list", frozenset({"name", "url"})) as rows:
+        for row in rows:
+            total += 1
+            board = _board(text(row.get("url")))
+            if board is None:
+                continue
+            provider, token = board
+            token = text(row.get("slug")) or token
+            if not _TOKEN.match(token):
+                continue
+            key = f"{provider}:{token.lower()}"
+            if key in boards:
+                continue
+            template = next(t for p, t in _ATS_BOARDS.values() if p == provider)
+            boards[key] = RegisterEntry(
+                source=ATS_BOARD_LIST_SOURCE,
+                external_id=key,
+                company_name=text(row.get("name")) or _name_from_token(token),
+                country="",
+                industry_hint=f"{provider} job board",
+                raw_data={
+                    "ats": provider,
+                    "board_token": token,
+                    "board_url": template.format(token),
+                },
+            )
+    if total == 0 and body.strip():
+        raise OpenSourceParseError("unexpected ATS list body")
+    return ParsedPage(list(boards.values()), total)
 
 
 ATS_BOARD_LIST = OpenSource(

@@ -6,8 +6,11 @@ import csv
 import io
 import json
 import zipfile
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import IO, Any
 
 from app.domain.open_sources import OpenSourceParseError
 from app.domain.register_discovery import company_host
@@ -67,14 +70,51 @@ def name_key(name: str) -> str:
     return " ".join(name.lower().split())
 
 
-def read_zip_member(body: bytes, suffix: str, what: str) -> str:
+@contextmanager
+def _csv_reader(
+    stream: IO[str], delimiter: str, required: frozenset[str], what: str
+) -> Iterator[csv.DictReader]:
+    reader = csv.DictReader(stream, delimiter=delimiter)
+    # fieldnames is None only for an empty file, which just has no rows.
+    if reader.fieldnames is not None and not required <= set(reader.fieldnames):
+        raise OpenSourceParseError(f"unexpected {what} columns")
+    yield reader
+
+
+@contextmanager
+def zip_csv(
+    body: bytes, suffix: str, what: str, delimiter: str, required: frozenset[str] = frozenset()
+) -> Iterator[csv.DictReader]:
+    """The rows of the first member of a zip ending in `suffix`, read one at a
+    time straight off the decompressor: the unzipped bytes, the decoded text
+    and the full list of rows never exist, so memory stays flat however big
+    the file. Use as `with zip_csv(...) as rows: for row in rows: ...`."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(body))
         member = next(n for n in archive.namelist() if n.lower().endswith(suffix))
-        return archive.read(member).decode("utf-8-sig", errors="replace")
+        raw = archive.open(member)
     except (zipfile.BadZipFile, StopIteration, KeyError) as exc:
         raise OpenSourceParseError(f"unexpected {what} archive") from exc
+    with (
+        raw,
+        io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace", newline="") as stream,
+        _csv_reader(stream, delimiter, required, what) as reader,
+    ):
+        try:
+            yield reader
+        except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+            raise OpenSourceParseError(f"unexpected {what} archive") from exc
 
 
-def csv_rows(content: str, delimiter: str) -> list[dict[str, str]]:
-    return list(csv.DictReader(io.StringIO(content), delimiter=delimiter))
+@contextmanager
+def csv_body(
+    body: bytes, delimiter: str, what: str, required: frozenset[str] = frozenset()
+) -> Iterator[csv.DictReader]:
+    """The same for a plain, unzipped CSV body."""
+    with (
+        io.TextIOWrapper(
+            io.BytesIO(body), encoding="utf-8-sig", errors="replace", newline=""
+        ) as stream,
+        _csv_reader(stream, delimiter, required, what) as reader,
+    ):
+        yield reader

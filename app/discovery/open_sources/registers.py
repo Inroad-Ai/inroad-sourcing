@@ -12,14 +12,13 @@ from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from app.discovery.open_sources._common import (
-    csv_rows,
     dig,
     load_json,
     parse_day,
-    read_zip_member,
     site,
     text,
     within,
+    zip_csv,
 )
 from app.domain.open_sources import OpenSource, OpenSourceParseError, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry, RegisterSource, looks_like_tech
@@ -257,32 +256,34 @@ def ariregister_pages(today: date) -> list[Page]:
 
 
 def ariregister_parse(body: bytes, today: date) -> ParsedPage:
-    rows = csv_rows(read_zip_member(body, ".csv", "Estonian register"), ";")
-    if rows and "ariregistri_kood" not in rows[0]:
-        raise OpenSourceParseError("unexpected Estonian register columns")
     entries: list[RegisterEntry] = []
-    for row in rows:
-        name, code = text(row.get("nimi")), text(row.get("ariregistri_kood"))
-        if not name or not code or row.get("ettevotja_staatus") != ARIREGISTER_REGISTERED:
-            continue
-        first_entry = parse_day(row.get("ettevotja_esmakande_kpv"))
-        if not within(first_entry, today, ARIREGISTER_LOOKBACK_DAYS) or not looks_like_tech(name):
-            continue
-        entries.append(
-            RegisterEntry(
-                source=RegisterSource.ESTONIA_ARIREGISTER,
-                external_id=code,
-                company_name=name,
-                country="EE",
-                region=text(row.get("asukoha_ehak_tekstina")) or None,
-                raw_data={
-                    "registered_on": first_entry.isoformat() if first_entry else None,
-                    "form": row.get("ettevotja_oiguslik_vorm"),
-                    "link": row.get("teabesysteemi_link"),
-                },
+    total = 0
+    with zip_csv(body, ".csv", "Estonian register", ";", frozenset({"ariregistri_kood"})) as rows:
+        for row in rows:
+            total += 1
+            name, code = text(row.get("nimi")), text(row.get("ariregistri_kood"))
+            if not name or not code or row.get("ettevotja_staatus") != ARIREGISTER_REGISTERED:
+                continue
+            first_entry = parse_day(row.get("ettevotja_esmakande_kpv"))
+            if not within(first_entry, today, ARIREGISTER_LOOKBACK_DAYS) or not looks_like_tech(
+                name
+            ):
+                continue
+            entries.append(
+                RegisterEntry(
+                    source=RegisterSource.ESTONIA_ARIREGISTER,
+                    external_id=code,
+                    company_name=name,
+                    country="EE",
+                    region=text(row.get("asukoha_ehak_tekstina")) or None,
+                    raw_data={
+                        "registered_on": first_entry.isoformat() if first_entry else None,
+                        "form": row.get("ettevotja_oiguslik_vorm"),
+                        "link": row.get("teabesysteemi_link"),
+                    },
+                )
             )
-        )
-    return ParsedPage(entries, len(rows))
+    return ParsedPage(entries, total)
 
 
 ESTONIA_ARIREGISTER = OpenSource(

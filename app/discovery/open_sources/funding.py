@@ -10,15 +10,14 @@ from datetime import date, timedelta
 from urllib.parse import urlencode
 
 from app.discovery.open_sources._common import (
-    csv_rows,
     dig,
     load_json,
     name_key,
     parse_day,
-    read_zip_member,
     site,
     text,
     within,
+    zip_csv,
 )
 from app.domain.open_sources import OpenSource, OpenSourceParseError, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry, RegisterSource, looks_like_tech
@@ -116,22 +115,22 @@ def _euros(value: str | None) -> float:
 
 
 def cordis_parse(body: bytes, today: date) -> ParsedPage:
-    rows = csv_rows(read_zip_member(body, "organization.csv", "CORDIS"), ";")
-    if rows and "organisationID" not in rows[0]:
-        raise OpenSourceParseError("unexpected CORDIS columns")
     by_org: dict[str, dict] = {}
-    for row in rows:
-        if row.get("SME") != "true" or row.get("activityType") != "PRC":
-            continue  # only private, for-profit SMEs
-        org_id, name = text(row.get("organisationID")), text(row.get("name"))
-        if not org_id or not name:
-            continue
-        org = by_org.setdefault(
-            org_id,
-            {"row": row, "projects": set(), "eu_contribution": 0.0},
-        )
-        org["projects"].add(row.get("projectAcronym") or row.get("projectID"))
-        org["eu_contribution"] += _euros(row.get("ecContribution"))
+    total = 0
+    with zip_csv(body, "organization.csv", "CORDIS", ";", frozenset({"organisationID"})) as rows:
+        for row in rows:
+            total += 1
+            if row.get("SME") != "true" or row.get("activityType") != "PRC":
+                continue  # only private, for-profit SMEs
+            org_id, name = text(row.get("organisationID")), text(row.get("name"))
+            if not org_id or not name:
+                continue
+            org = by_org.setdefault(
+                org_id,
+                {"row": row, "projects": set(), "eu_contribution": 0.0},
+            )
+            org["projects"].add(row.get("projectAcronym") or row.get("projectID"))
+            org["eu_contribution"] += _euros(row.get("ecContribution"))
     entries = [
         RegisterEntry(
             source=RegisterSource.EU_CORDIS,
@@ -149,7 +148,7 @@ def cordis_parse(body: bytes, today: date) -> ParsedPage:
         )
         for org_id, org in by_org.items()
     ]
-    return ParsedPage(entries, len(rows))
+    return ParsedPage(entries, total)
 
 
 EU_CORDIS = OpenSource(
