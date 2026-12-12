@@ -1,8 +1,8 @@
 """Daily crons that add facts to register leads already stored, no key:
 YC founders (company pages), HN hiring inboxes (company role addresses from
-resolved "Who is hiring" posts) and RDAP domain age. Each does nothing
-unless its flag is set, counts every request against its quota in the
-ledger first, and marks a lead once tried so a bad one never blocks the rest."""
+resolved "Who is hiring" posts). Each does nothing unless its flag is set,
+counts every request against its quota in the ledger first, and marks a lead
+once tried so a bad one never blocks the rest."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from arq.cron import CronJob, cron
 
@@ -30,8 +29,6 @@ logger = logging.getLogger(__name__)
 
 # YC asks for nothing specific; one page every 2 s and 150 a day is gentle.
 YC_QUOTAS = (QuotaRule(150, "day"),)
-# RDAP servers are run by each registry; 1 a second and 300 a day overall.
-RDAP_QUOTAS = (QuotaRule(300, "day"),)
 # The official HN API has no published limit; stay modest anyway.
 HN_QUOTAS = (QuotaRule(500, "day"),)
 HN_WINDOW = timedelta(days=45)
@@ -139,63 +136,6 @@ async def hn_hiring_contacts_job(ctx: dict[str, Any]) -> None:
     )
 
 
-async def rdap_domain_age_job(ctx: dict[str, Any]) -> None:
-    if not settings.rdap_domain_age_enabled:
-        return
-    async with async_session_factory() as db:
-        leads = await register_db.leads_missing(
-            db, marker="rdap_checked_on", with_domain=True, limit=250
-        )
-    if not leads:
-        return
-    spend, done, failed = _spender("rdap", RDAP_QUOTAS), 0, 0
-    fetcher = SafeFetcher(API_POLICY)
-    try:
-        if not await spend():
-            return
-        try:
-            bases = parse.rdap_bases(await _get(fetcher, parse.RDAP_BOOTSTRAP_URL, parse.IANA_HOST))
-        except (FetchError, parse.EnrichmentParseError) as exc:
-            logger.warning(
-                "rdap.bootstrap_failed", extra={"extra_fields": {"kind": type(exc).__name__}}
-            )
-            return
-        for lead_id, _, domain in leads:
-            if not domain:
-                continue
-            url = parse.rdap_url(domain, bases)
-            if url is None:  # this TLD has no RDAP server; WhoisFreaks may cover it
-                await _merge(lead_id, {"rdap_checked_on": _today(), "rdap": "no_server"})
-                continue
-            if not await spend():
-                break
-            try:
-                registration = parse.parse_rdap(
-                    await _get(fetcher, url, urlsplit(url).hostname or "")
-                )
-            except FetchError:
-                failed += 1
-                continue
-            except parse.EnrichmentParseError:
-                failed += 1
-                await _merge(lead_id, {"rdap_checked_on": _today(), "rdap": "not_found"})
-                continue
-            facts: dict[str, Any] = {
-                "rdap_checked_on": _today(),
-                "domain_registrar": registration.registrar,
-            }
-            if registration.created_on:
-                facts["domain_created_on"] = registration.created_on.isoformat()
-            if registration.expires_on:
-                facts["domain_expires_on"] = registration.expires_on.isoformat()
-            await _merge(lead_id, facts)
-            done += 1
-            await asyncio.sleep(1.0)
-    finally:
-        await fetcher.aclose()
-    logger.info("rdap_domain_age.done", extra={"extra_fields": {"done": done, "failed": failed}})
-
-
 def cron_jobs() -> list[CronJob]:
     def job(fn: Any, job_id: str, hour: int, minute: int) -> CronJob:
         return cron(
@@ -210,6 +150,5 @@ def cron_jobs() -> list[CronJob]:
 
     return [
         job(yc_founders_job, "yc-founders", 10, 10),
-        job(rdap_domain_age_job, "rdap-domain-age", 10, 40),
         job(hn_hiring_contacts_job, "hn-hiring-contacts", 11, 10),
     ]

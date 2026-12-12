@@ -1,7 +1,6 @@
 """Founder and company sources from the "people and founders" part of the
-sources review that are free and need no key: Wikidata founders, the
-Entrepreneur First portfolio, the Remotive and Remote OK job feeds, and new
-crates.io / RubyGems packages from companies. Pure: builds requests, parses.
+sources review that are free and need no key: Wikidata founders and the
+Remotive and Remote OK job feeds. Pure: builds requests, parses.
 
 Founders are kept as name and role only (no email, phone or profile link):
 personal contact data belongs to the people pipeline, which honours erasure
@@ -10,14 +9,11 @@ and suppression requests."""
 from __future__ import annotations
 
 import csv
-import html
 import io
-import re
 from datetime import date
 from urllib.parse import urlencode
 
-from app.discovery.open_sources._common import load_json, name_key, parse_day, site, text, within
-from app.discovery.open_sources.dev_platforms import company_domain
+from app.discovery.open_sources._common import load_json, name_key, site, text
 from app.domain.api_quota import QuotaRule
 from app.domain.open_sources import OpenSource, OpenSourceParseError, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry, RegisterSource
@@ -98,64 +94,6 @@ WIKIDATA_FOUNDERS = OpenSource(
     licence="CC0 1.0 (Wikidata)",
     pages=wikidata_pages,
     parse=wikidata_parse,
-)
-
-# ---------------------------------------------------------------- Entrepreneur First
-# joinef.com portfolio: one page; robots.txt allows it with a 10 s crawl delay.
-EF_HOST = "www.joinef.com"
-EF_URL = f"https://{EF_HOST}/portfolio/"
-_EF_TILE = re.compile(r'data-companyname="([^"]+)"[^>]*data-companyslug="([^"]+)"')
-_EF_ROLE = re.compile(r"meta__row__role[^>]*>\s*([^<]+?)\s*<")
-_EF_FOUNDER = re.compile(r"meta__row__founder[^>]*>\s*(?:<a [^>]*>)?\s*([^<]+?)\s*<")
-_EF_DESC = re.compile(r"tile__description[^>]*>\s*([^<]+?)\s*<")
-_EF_LOCATION = re.compile(r"class='locationtag'[^>]*>([^<]+)<")
-
-
-def ef_pages(today: date) -> list[Page]:
-    return [Page(url=EF_URL)]
-
-
-def ef_parse(body: bytes, today: date) -> ParsedPage:
-    page = body.decode("utf-8", errors="replace")
-    tiles = list(_EF_TILE.finditer(page))
-    if not tiles and "joinef" not in page:
-        raise OpenSourceParseError("unexpected Entrepreneur First page")
-    entries: dict[str, RegisterEntry] = {}
-    for i, tile in enumerate(tiles):
-        end = tiles[i + 1].start() if i + 1 < len(tiles) else len(page)
-        chunk = page[tile.end() : end]
-        name, slug = html.unescape(tile.group(1)).strip(), tile.group(2).strip()
-        if not name or not slug or slug in entries:
-            continue
-        roles = [html.unescape(r) for r in _EF_ROLE.findall(chunk)]
-        people = [html.unescape(p) for p in _EF_FOUNDER.findall(chunk)]
-        location = _EF_LOCATION.search(chunk)
-        description = _EF_DESC.search(chunk)
-        entries[slug] = RegisterEntry(
-            source=RegisterSource.EF_PORTFOLIO,
-            external_id=slug,
-            company_name=name,
-            country="",
-            region=html.unescape(location.group(1)).strip() if location else None,
-            industry_hint=html.unescape(description.group(1)).strip() if description else None,
-            raw_data={
-                "founders": [
-                    {"name": person, "role": role}
-                    for role, person in zip(roles, people, strict=False)
-                ][:10],
-                "ef_url": f"https://{EF_HOST}/companies/{slug}/",
-            },
-        )
-    return ParsedPage(list(entries.values()), len(tiles))
-
-
-EF_PORTFOLIO = OpenSource(
-    source=RegisterSource.EF_PORTFOLIO,
-    host=EF_HOST,
-    licence="public portfolio page (robots: crawl-delay 10)",
-    pages=ef_pages,
-    parse=ef_parse,
-    min_interval_seconds=10.0,
 )
 
 # ---------------------------------------------------------------- Remotive
@@ -264,111 +202,4 @@ REMOTEOK_JOBS = OpenSource(
     pages=remoteok_pages,
     parse=remoteok_parse,
     quotas=(QuotaRule(24, "day"),),
-)
-
-# ---------------------------------------------------------------- crates.io
-# Its crawler policy: a descriptive User-Agent and at most 1 request a second.
-CRATES_HOST = "crates.io"
-CRATES_URL = f"https://{CRATES_HOST}/api/v1/crates"
-CRATES_PAGE_SIZE = 100
-CRATES_MAX_PAGES = 10
-CRATES_LOOKBACK_DAYS = 7
-
-
-def crates_pages(today: date) -> list[Page]:
-    return [
-        Page(
-            url=f"{CRATES_URL}?"
-            + urlencode({"sort": "new", "per_page": CRATES_PAGE_SIZE, "page": p}),
-            query="new",
-            page_size=CRATES_PAGE_SIZE,
-        )
-        for p in range(1, CRATES_MAX_PAGES + 1)
-    ]
-
-
-# Registry and documentation hosts that serve every package, not one company.
-_SHARED_PACKAGE_HOSTS = frozenset(
-    {"docs.rs", "crates.io", "lib.rs", "rubygems.org", "rubydoc.info", "ruby-doc.org"}
-)
-
-
-def _package_leads(
-    source: str, packages: list[tuple[str, str | None, str | None]]
-) -> list[RegisterEntry]:
-    """One lead per company domain; (package, homepage, created) in."""
-    by_domain: dict[str, RegisterEntry] = {}
-    for package, homepage, created in packages:
-        domain = company_domain(homepage) if homepage else None
-        if not domain or domain in _SHARED_PACKAGE_HOSTS:
-            continue
-        lead = by_domain.get(domain)
-        names = (lead.raw_data["packages"] if lead else []) + [package]
-        by_domain[domain] = RegisterEntry(
-            source=source,
-            external_id=domain,
-            company_name=domain.split(".")[0],
-            country="",
-            industry_hint="software package publisher",
-            raw_data={"packages": names[:20], "first_seen": created},
-            domain=domain,
-        )
-    return list(by_domain.values())
-
-
-def crates_parse(body: bytes, today: date) -> ParsedPage:
-    data = load_json(body, "crates.io")
-    if not isinstance(data, dict) or not isinstance(data.get("crates"), list):
-        raise OpenSourceParseError("unexpected crates.io body")
-    recent = [
-        (text(c.get("name")), c.get("homepage"), c.get("created_at"))
-        for c in data["crates"]
-        if isinstance(c, dict)
-        and within(parse_day(c.get("created_at")), today, CRATES_LOOKBACK_DAYS)
-    ]
-    return ParsedPage(_package_leads(RegisterSource.CRATES_IO, recent), len(data["crates"]))
-
-
-CRATES_IO = OpenSource(
-    source=RegisterSource.CRATES_IO,
-    host=CRATES_HOST,
-    licence="crates.io data access policy (1 request/second)",
-    pages=crates_pages,
-    parse=crates_parse,
-    min_interval_seconds=1.1,
-)
-
-# ---------------------------------------------------------------- RubyGems
-RUBYGEMS_HOST = "rubygems.org"
-RUBYGEMS_URL = f"https://{RUBYGEMS_HOST}/api/v1/activity/latest.json"  # the 50 newest gems
-
-
-def rubygems_pages(today: date) -> list[Page]:
-    return [Page(url=RUBYGEMS_URL)]
-
-
-def rubygems_parse(body: bytes, today: date) -> ParsedPage:
-    data = load_json(body, "RubyGems")
-    if not isinstance(data, list):
-        raise OpenSourceParseError("unexpected RubyGems body")
-    gems = [
-        (
-            text(g.get("name")),
-            g.get("homepage_uri"),
-            g.get("version_created_at"),
-        )
-        for g in data
-        if isinstance(g, dict)
-    ]
-    return ParsedPage(_package_leads(RegisterSource.RUBYGEMS, gems), len(data))
-
-
-RUBYGEMS = OpenSource(
-    source=RegisterSource.RUBYGEMS,
-    host=RUBYGEMS_HOST,
-    licence="RubyGems.org API (public data)",
-    pages=rubygems_pages,
-    parse=rubygems_parse,
-    # RubyGems allows 10 requests a second; one request a run is far below.
-    quotas=(QuotaRule(100, "day"),),
 )

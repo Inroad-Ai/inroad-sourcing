@@ -128,33 +128,6 @@ async def mark_processed(db: AsyncSession, id: uuid.UUID, domain: str | None) ->
     )
 
 
-async def leads_missing_domain_age(db: AsyncSession, limit: int) -> list[tuple[uuid.UUID, str]]:
-    """Newest leads that have a source-provided domain but no WHOIS age yet."""
-    rows = await db.execute(
-        select(RegisterDiscovery.id, RegisterDiscovery.domain)
-        .where(
-            RegisterDiscovery.domain.is_not(None),
-            or_(
-                RegisterDiscovery.raw_data.is_(None),
-                ~RegisterDiscovery.raw_data.has_key("domain_created_on"),
-            ),
-        )
-        .order_by(RegisterDiscovery.discovered_at.desc())
-        .limit(limit)
-    )
-    return [(row.id, row.domain) for row in rows]
-
-
-async def set_domain_age(db: AsyncSession, id: uuid.UUID, facts: dict[str, str | None]) -> None:
-    """Merge WHOIS facts into the lead's raw_data. Does not commit."""
-    current = await db.scalar(select(RegisterDiscovery.raw_data).where(RegisterDiscovery.id == id))
-    await db.execute(
-        update(RegisterDiscovery)
-        .where(RegisterDiscovery.id == id)
-        .values(raw_data={**(current or {}), **facts})
-    )
-
-
 async def leads_missing(
     db: AsyncSession,
     *,
@@ -178,7 +151,12 @@ async def leads_missing(
 
 async def merge_raw_data(db: AsyncSession, id: uuid.UUID, facts: dict) -> None:
     """Merge facts into a lead's raw_data. Does not commit."""
-    await set_domain_age(db, id, facts)
+    current = await db.scalar(select(RegisterDiscovery.raw_data).where(RegisterDiscovery.id == id))
+    await db.execute(
+        update(RegisterDiscovery)
+        .where(RegisterDiscovery.id == id)
+        .values(raw_data={**(current or {}), **facts})
+    )
 
 
 async def resolved_hn_posts(

@@ -1,6 +1,5 @@
-"""Founder and people sources (Wikidata, Entrepreneur First, Remotive,
-Remote OK, crates.io, RubyGems) and the lead-enrichment parsers (YC pages,
-HN hiring inboxes, RDAP). Inline samples shaped like the live answers
+"""Founder and people sources (Wikidata, Remotive, Remote OK) and the
+lead-enrichment parsers (YC pages, HN hiring inboxes). Inline samples shaped like the live answers
 (checked Dec 2026); no network."""
 
 from __future__ import annotations
@@ -42,28 +41,6 @@ def test_wikidata_query_excludes_non_companies_and_old_firms():
     assert "wd:Q4830453" in query and "wd:Q163740" in query and "YEAR(?d) >= 2018" in query
 
 
-def test_ef_portfolio_reads_founders_with_roles_and_no_profile_links():
-    tile = (
-        '<div class="tile__link" data-companyname="Tractable" data-featured="true" '
-        'data-companyslug="tractable">Tractable</div>'
-        "<a class='locationtag' href='x'>London</a>"
-        '<div class="tile__description heading-xsml">AI for accident recovery.</div>'
-        '<div class="meta__row__role text-xsml">Founding CEO</div>'
-        '<div class="meta__row__founder noline text-xsml"> <a class="text-link" '
-        'href="https://www.linkedin.com/in/x/">Alex Dalyac</a> </div>'
-        '<div class="meta__row__role text-xsml">CTO</div>'
-        '<div class="meta__row__founder noline text-xsml"> <a href="y">Razvan Ranca</a></div>'
-    )
-    parsed = ps.ef_parse(f"<html>joinef {tile}</html>".encode(), TODAY)
-    lead = parsed.entries[0]
-    assert (lead.external_id, lead.region) == ("tractable", "London")
-    assert lead.raw_data["founders"] == [
-        {"name": "Alex Dalyac", "role": "Founding CEO"},
-        {"name": "Razvan Ranca", "role": "CTO"},
-    ]
-    assert "linkedin" not in json.dumps(lead.raw_data)
-
-
 def test_remotive_and_remoteok_group_jobs_by_company_and_keep_attribution():
     remotive = json.dumps(
         {
@@ -87,42 +64,7 @@ def test_remotive_and_remoteok_group_jobs_by_company_and_keep_attribution():
     assert parsed.raw_rows == 1 and parsed.entries[0].company_name == "Skydio"
 
 
-def test_package_sources_keep_company_homepages_only():
-    crates = json.dumps(
-        {
-            "crates": [
-                {
-                    "name": "rerun",
-                    "homepage": "https://rerun.io",
-                    "created_at": "2026-12-09T00:00:00Z",
-                },
-                {
-                    "name": "x",
-                    "homepage": "https://docs.rs/x",
-                    "created_at": "2026-12-09T00:00:00Z",
-                },
-                {
-                    "name": "y",
-                    "homepage": "https://github.com/a/y",
-                    "created_at": "2026-12-09T00:00:00Z",
-                },
-                {"name": "old", "homepage": "https://old.io", "created_at": "2020-01-01T00:00:00Z"},
-            ]
-        }
-    ).encode()
-    assert [e.domain for e in ps.crates_parse(crates, TODAY).entries] == ["rerun.io"]
-    gems = json.dumps(
-        [
-            {"name": "webtranslateit", "homepage_uri": "https://webtranslateit.com"},
-            {"name": "z", "homepage_uri": "https://rubygems.org/gems/z"},
-        ]
-    ).encode()
-    assert [e.domain for e in ps.rubygems_parse(gems, TODAY).entries] == ["webtranslateit.com"]
-
-
-@pytest.mark.parametrize(
-    "parse", [ps.remotive_parse, ps.remoteok_parse, ps.crates_parse, ps.rubygems_parse]
-)
+@pytest.mark.parametrize("parse", [ps.remotive_parse, ps.remoteok_parse])
 def test_json_sources_reject_unexpected_bodies(parse):
     with pytest.raises(OpenSourceParseError):
         parse(b"<html>blocked</html>", TODAY)
@@ -159,27 +101,3 @@ def test_hn_inboxes_keep_company_role_addresses_on_the_resolved_domain_only():
     body = json.dumps({"id": 1, "text": html.escape(text)}).encode()
     assert enrich.hiring_inboxes(body, "acme.com") == ["jobs@acme.com", "careers@acme.com"]
     assert enrich.hn_item_id("https://news.ycombinator.com/item?id=41428115") == 41428115
-
-
-def test_rdap_reads_dates_and_registrar_never_contacts():
-    bootstrap = json.dumps({"services": [[["com", "net"], ["https://rdap.verisign.com/com/v1/"]]]})
-    bases = enrich.rdap_bases(bootstrap.encode())
-    assert enrich.rdap_url("acme.com", bases) == "https://rdap.verisign.com/com/v1/domain/acme.com"
-    assert enrich.rdap_url("acme.zz", bases) is None
-    record = {
-        "objectClassName": "domain",
-        "events": [
-            {"eventAction": "registration", "eventDate": "2008-04-17T00:00:00Z"},
-            {"eventAction": "expiration", "eventDate": "2029-04-17T00:00:00Z"},
-        ],
-        "entities": [
-            {"roles": ["registrar"], "vcardArray": ["vcard", [["fn", {}, "text", "GoDaddy"]]]},
-            {"roles": ["registrant"], "vcardArray": ["vcard", [["fn", {}, "text", "Jane Doe"]]]},
-        ],
-    }
-    reg = enrich.parse_rdap(json.dumps(record).encode())
-    assert (str(reg.created_on), str(reg.expires_on), reg.registrar) == (
-        "2008-04-17",
-        "2029-04-17",
-        "GoDaddy",
-    )

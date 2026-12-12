@@ -18,7 +18,6 @@ from app.discovery.open_sources import ALL_SOURCES
 from app.domain.api_quota import QuotaRule, period_start
 from app.domain.open_sources import OpenSource, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry
-from app.jobs import whois_domain_age
 from app.jobs.register_common import API_POLICY
 from app.models.api_quota_usage import ApiQuotaUsage
 from app.net.fetcher import SafeFetcher
@@ -127,11 +126,8 @@ async def test_the_runner_makes_no_request_once_the_quota_is_used_up():
 
 def test_limited_sources_carry_their_published_limits():
     by_name = {s.source: s for s in ALL_SOURCES}
-    assert by_name["fda_510k"].quotas == (QuotaRule(900, "day"),)
     assert by_name["france_sirene"].min_interval_seconds >= 2.0  # 30 a minute
-    assert by_name["itunes_apps"].min_interval_seconds >= 3.0  # ~20 a minute
     assert by_name["nih_reporter"].min_interval_seconds >= 1.0  # 1 a second
-    assert (QuotaRule(480, "total"),) == whois_domain_age.QUOTAS
     for spec in ALL_SOURCES:
         assert all(rule.limit > 0 for rule in spec.quotas)
 

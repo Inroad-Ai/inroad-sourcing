@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from app.core.settings import settings
-from app.discovery.open_sources import ALL_SOURCES, funding, platforms, registers, regulators
+from app.discovery.open_sources import ALL_SOURCES, funding, registers, regulators
 from app.domain.open_sources import OpenSource, OpenSourceParseError, Page, ParsedPage
 from app.domain.register_discovery import RegisterEntry, RegisterSource
 from app.jobs import open_source_intakes, worker
@@ -228,48 +228,6 @@ def test_usaspending_one_lead_per_recipient():
     assert sorted(e.external_id for e in parsed.entries) == ["UEI1", "other llc"]
 
 
-def test_clinicaltrials_groups_trials_by_sponsor():
-    def study(nct, sponsor, country):
-        return {
-            "protocolSection": {
-                "identificationModule": {"nctId": nct},
-                "sponsorCollaboratorsModule": {"leadSponsor": {"name": sponsor}},
-                "contactsLocationsModule": {"locations": [{"country": country}]},
-            }
-        }
-
-    body = _json(
-        {"studies": [study("N1", "Acme Bio", "France"), study("N2", "acme  bio", "Spain")]}
-    )
-    parsed = regulators.ct_parse(body, TODAY)
-    assert len(parsed.entries) == 1
-    assert parsed.entries[0].raw_data == {
-        "trials": ["N1", "N2"],
-        "trial_countries": ["France", "Spain"],
-    }
-
-
-def test_fda_groups_clearances_and_treats_not_found_as_empty():
-    body = _json(
-        {
-            "results": [
-                {
-                    "applicant": "Brightheart",
-                    "country_code": "FR",
-                    "city": "Paris",
-                    "k_number": "K1",
-                },
-                {"applicant": "Brightheart", "country_code": "FR", "k_number": "K2"},
-            ]
-        }
-    )
-    parsed = regulators.fda_parse(body, TODAY)
-    assert [(e.company_name, e.country, len(e.raw_data["clearances"])) for e in parsed.entries] == [
-        ("Brightheart", "FR", 2)
-    ]
-    assert regulators.fda_parse(_json({"error": {"code": "NOT_FOUND"}}), TODAY).entries == []
-
-
 def test_ted_reads_winner_names_in_one_language():
     body = _json(
         {
@@ -289,55 +247,6 @@ def test_ted_reads_winner_names_in_one_language():
     ]
 
 
-def test_itunes_keeps_recent_apps_whose_seller_has_a_website():
-    body = _json(
-        {
-            "results": [
-                {
-                    "artistId": 1,
-                    "sellerName": "More Clues LLC",
-                    "sellerUrl": "https://moreclues.com",
-                    "releaseDate": "2026-06-01T00:00:00Z",
-                    "primaryGenreName": "Games",
-                },
-                {"artistId": 2, "sellerName": "No Site", "releaseDate": "2026-06-01T00:00:00Z"},
-                {
-                    "artistId": 3,
-                    "sellerName": "Old App Co",
-                    "sellerUrl": "https://old.example",
-                    "releaseDate": "2015-01-01T00:00:00Z",
-                },
-            ]
-        }
-    )
-    parsed = platforms.itunes_parse(body, TODAY)
-    assert [(e.external_id, e.domain) for e in parsed.entries] == [("1", "moreclues.com")]
-
-
-def test_whoisds_keeps_brand_like_startup_domains():
-    body = _zip(
-        "domain-names.txt",
-        "\n".join(
-            [
-                "trontis.dev",
-                "amalfi.my.id",
-                "4235.am",
-                "debtteacher.xyz",
-                "a1b2c3d4.ai",
-                "go-fast.io",
-            ]
-        ),
-    )
-    parsed = platforms.whoisds_parse(body, TODAY)
-    assert [e.domain for e in parsed.entries] == ["trontis.dev", "go-fast.io"]
-
-
-def test_whoisds_asks_for_yesterdays_list():
-    assert platforms.whoisds_pages(TODAY)[0].url.endswith(
-        "/MjAyNi0xMi0wOS56aXA=/nrd"
-    )  # 2026-12-09.zip
-
-
 @pytest.mark.parametrize(
     "parse",
     [
@@ -346,9 +255,7 @@ def test_whoisds_asks_for_yesterdays_list():
         registers.ares_parse,
         funding.gleif_parse,
         funding.usaspending_parse,
-        regulators.ct_parse,
         regulators.ted_parse,
-        platforms.itunes_parse,
     ],
 )
 def test_json_parsers_reject_an_unexpected_body(parse):
@@ -356,9 +263,7 @@ def test_json_parsers_reject_an_unexpected_body(parse):
         parse(b"<html>blocked</html>", TODAY)
 
 
-@pytest.mark.parametrize(
-    "parse", [registers.ariregister_parse, funding.cordis_parse, platforms.whoisds_parse]
-)
+@pytest.mark.parametrize("parse", [registers.ariregister_parse, funding.cordis_parse])
 def test_archive_parsers_reject_a_non_zip_body(parse):
     with pytest.raises(OpenSourceParseError):
         parse(b"not a zip", TODAY)

@@ -66,27 +66,6 @@ def _key_header(key: SecretStr, header: str) -> dict[str, str]:
 SCHEDULES: tuple[Schedule, ...] = (
     # Daily
     Schedule(open_sources.GLEIF_LEI, "gleif-lei-intake", 600, {"hour": {1}, "minute": {50}}),
-    Schedule(
-        open_sources.CLINICALTRIALS, "clinicaltrials-intake", 300, {"hour": {2}, "minute": {25}}
-    ),
-    Schedule(
-        open_sources.WHOISDS_DOMAINS, "whoisds-domains-intake", 300, {"hour": {7}, "minute": {10}}
-    ),
-    # PyPI via packages.ecosyste.ms (CC BY-SA 4.0: attribution required).
-    Schedule(
-        open_sources.PYPI_PACKAGES,
-        "pypi-packages-intake",
-        600,
-        {"hour": {7}, "minute": {40}},
-        # ecosyste.ms pages are ~2.4 MB and can take over 30 s to arrive.
-        BULK_POLICY,
-    ),
-    Schedule(
-        open_sources.NPM_PACKAGES,
-        "npm-packages-intake",
-        600,
-        {"weekday": {1}, "hour": {1}, "minute": {40}},
-    ),
     # Weekly (arq weekday: 0 = Monday)
     Schedule(
         open_sources.NORWAY_BRREG,
@@ -107,16 +86,7 @@ SCHEDULES: tuple[Schedule, ...] = (
         {"weekday": {3}, "hour": {2}, "minute": {10}},
     ),
     Schedule(
-        open_sources.FDA_510K, "fda-510k-intake", 300, {"weekday": {4}, "hour": {2}, "minute": {10}}
-    ),
-    Schedule(
         open_sources.EU_TED, "eu-ted-intake", 600, {"weekday": {4}, "hour": {2}, "minute": {40}}
-    ),
-    Schedule(
-        open_sources.ITUNES_APPS,
-        "itunes-apps-intake",
-        600,
-        {"weekday": {5}, "hour": {2}, "minute": {10}},
     ),
     # France from INSEE's official API (keyed; 30 requests/min, 2 per run).
     Schedule(
@@ -159,12 +129,6 @@ SCHEDULES: tuple[Schedule, ...] = (
         300,
         {"weekday": {5}, "hour": {1}, "minute": {10}},
     ),
-    Schedule(
-        open_sources.EF_PORTFOLIO,
-        "ef-portfolio-intake",
-        300,
-        {"weekday": {6}, "hour": {1}, "minute": {10}},
-    ),
     # Remotive asks for at most ~4 requests a day; one run a day uses one.
     Schedule(
         open_sources.REMOTIVE_JOBS, "remotive-jobs-intake", 300, {"hour": {8}, "minute": {10}}
@@ -172,8 +136,6 @@ SCHEDULES: tuple[Schedule, ...] = (
     Schedule(
         open_sources.REMOTEOK_JOBS, "remoteok-jobs-intake", 300, {"hour": {8}, "minute": {40}}
     ),
-    Schedule(open_sources.CRATES_IO, "crates-io-intake", 300, {"hour": {9}, "minute": {10}}),
-    Schedule(open_sources.RUBYGEMS, "rubygems-intake", 300, {"hour": {9}, "minute": {40}}),
     # 33 category pages, 3 s apart, at most 60 requests a day.
     Schedule(
         open_sources.JOBBOARD_DEUTSCHLAND,

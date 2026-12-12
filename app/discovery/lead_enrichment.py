@@ -1,14 +1,11 @@
 """Pure parsers for the lead-enrichment crons: YC company pages (founders),
-HN hiring posts (company hiring inboxes) and RDAP (domain registration date).
-Nothing here fetches."""
+HN hiring posts (company hiring inboxes). Nothing here fetches."""
 
 from __future__ import annotations
 
 import html
 import json
 import re
-from dataclasses import dataclass
-from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -113,69 +110,3 @@ def hiring_inboxes(item_body: bytes, domain: str) -> list[str]:
             if address not in found:
                 found.append(address)
     return found
-
-
-# ---------------------------------------------------------------- RDAP
-IANA_HOST = "data.iana.org"
-RDAP_BOOTSTRAP_URL = f"https://{IANA_HOST}/rdap/dns.json"
-
-
-@dataclass(frozen=True)
-class Registration:
-    created_on: date | None
-    expires_on: date | None
-    registrar: str | None
-
-
-def rdap_bases(bootstrap_body: bytes) -> dict[str, str]:
-    """TLD -> RDAP base URL (https only) from IANA's bootstrap file."""
-    try:
-        services = json.loads(bootstrap_body)["services"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise EnrichmentParseError("unexpected RDAP bootstrap") from exc
-    bases: dict[str, str] = {}
-    for tlds, urls in services:
-        https = [u for u in urls if u.startswith("https://")]
-        if https:
-            for tld in tlds:
-                bases[tld.lower()] = https[0].rstrip("/") + "/"
-    return bases
-
-
-def rdap_url(domain: str, bases: dict[str, str]) -> str | None:
-    base = bases.get(domain.rsplit(".", 1)[-1].lower())
-    return f"{base}domain/{domain}" if base else None
-
-
-def _day(value: object) -> date | None:
-    try:
-        return date.fromisoformat(str(value)[:10]) if value else None
-    except ValueError:
-        return None
-
-
-def parse_rdap(body: bytes) -> Registration:
-    """Registration and expiry dates and the registrar's name. Registrant
-    and contact entities are never read (personal data)."""
-    try:
-        data = json.loads(body)
-    except ValueError as exc:
-        raise EnrichmentParseError("unexpected RDAP body") from exc
-    if not isinstance(data, dict) or data.get("objectClassName") != "domain":
-        raise EnrichmentParseError("unexpected RDAP body")
-    events = {
-        e.get("eventAction"): e.get("eventDate")
-        for e in data.get("events") or []
-        if isinstance(e, dict)
-    }
-    registrar = None
-    for entity in data.get("entities") or []:
-        if isinstance(entity, dict) and "registrar" in (entity.get("roles") or []):
-            for field in (entity.get("vcardArray") or [None, []])[1]:
-                if isinstance(field, list) and field and field[0] == "fn":
-                    registrar = str(field[-1])
-    return Registration(
-        created_on=_day(events.get("registration")),
-        expires_on=_day(events.get("expiration")),
-        registrar=registrar,
-    )

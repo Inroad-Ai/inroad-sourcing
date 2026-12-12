@@ -53,7 +53,6 @@ from app.jobs.sbir_intake import cron_job as sbir_intake_cron
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
-from app.jobs.whois_domain_age import cron_job as whois_domain_age_cron
 from app.jobs.yc_intake import cron_job as yc_intake_cron
 
 
@@ -141,9 +140,7 @@ class WorkerSettings:
         # Free, keyless open-data intakes: each does nothing unless its
         # <source>_INTAKE_ENABLED flag is on.
         *open_source_cron_jobs(),
-        # WHOIS domain age for leads with a domain (WhoisFreaks, keyed, capped).
-        whois_domain_age_cron(),
-        # Lead enrichment (YC founders, RDAP domain age, HN hiring inboxes), no key.
+        # Lead enrichment (YC founders, HN hiring inboxes), no key.
         *lead_enrichment_cron_jobs(),
         # Work in Luxembourg (ADEM) offers, rendered by Olostep.
         workinluxembourg_jobs_cron(),
