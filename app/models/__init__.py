@@ -41,6 +41,8 @@ from app.models.signal_status_event import SignalStatusEvent
 from app.models.source_document import SourceDocument
 from app.models.structured_fact import StructuredFact
 from app.models.uk_sponsor import UkLicensedSponsor
+from app.pipelines.founder_customers.models.customer_search import CustomerSearch
+from app.pipelines.founder_customers.models.place import Place, PlaceArea
 
 __all__ = [
     "AtsBoard",
@@ -49,12 +51,15 @@ __all__ = [
     "CompanyDiscoveryRun",
     "CompanySignal",
     "ContactChannel",
+    "CustomerSearch",
     "DomainJobBoard",
     "EvidenceExcerpt",
     "FundingIndexProgress",
     "FundingRound",
     "FundingRoundSource",
     "InvestorRead",
+    "Place",
+    "PlaceArea",
     "PortfolioEntry",
     "HnHiringThread",
     "JobBoard",

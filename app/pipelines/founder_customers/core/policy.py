@@ -1,0 +1,118 @@
+"""Constants and error codes for a customer search: the founder journey's
+"find competitors, then customers" run (app/pipelines/founder_customers/)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+CUSTOMER_SEARCH_JOB_NAME = "find_customers"
+CUSTOMER_SEARCH_MAX_ATTEMPTS = 2
+
+
+@dataclass(frozen=True)
+class CustomerSearchPolicy:
+    # The whole run, every stage included. Room for web searches, page reads
+    # and model calls once the stages exist.
+    deadline_seconds: float = 600.0
+    # Model requests for the whole search, every retry included: the plan,
+    # competitors, reading customer leads, and room for retries.
+    max_llm_calls: int = 8
+    # Olostep searches for the whole search: 4 for competitors, 3 for
+    # companies (max_customer_web_searches), 4 for groups and people.
+    max_olostep_calls: int = 11
+    # Olostep page reads (1 credit each): competitors' customer pages.
+    max_page_reads: int = 6
+    # Company discovery's own Olostep budget, kept apart so it can't spend
+    # what the other searches need.
+    max_discovery_calls: int = 6
+    discovery_seconds: float = 170.0
+    # Plan limits: each search phrase or keyword is one later search, so
+    # these bound what the plan can make later stages spend.
+    max_competitor_queries: int = 4
+    max_need_phrases: int = 6
+    max_company_words: int = 4
+    max_hiring_roles: int = 4  # company discovery takes at most 4 roles
+    max_tech_terms: int = 4
+    max_place_categories: int = 4
+    max_web_queries: int = 4
+    max_term_chars: int = 80
+    # Competitors: the websites the model chooses from, and how many it keeps.
+    max_competitor_sites: int = 20
+    max_competitors: int = 10
+    max_about_chars: int = 160
+    # What the model reads of each result. 20 results must fit the provider's
+    # input limit (LLM_MAX_INPUT_TOKENS, counted as bytes) with the prompt.
+    max_title_chars: int = 100
+    max_snippet_chars: int = 160
+    # Customer candidates. Searches per source, then what is kept.
+    max_customer_web_searches: int = 3
+    max_customer_page_competitors: int = 3
+    max_names_per_page: int = 40
+    max_github_searches: int = 3
+    max_discovery_candidates: int = 10
+    max_leads_per_search: int = 15  # rows read per phrase from our own data
+    max_lead_results: int = 20  # web results the model reads
+    max_candidates: int = 40  # checked in step 6, which removes some
+    # Of those, how many may be known only from a competitor's customer page.
+    # Such pages show off famous names, which step 6 mostly removes as giants.
+    max_customer_page_candidates: int = 10
+    max_proofs: int = 3
+    max_quote_chars: int = 300
+    funding_window_days: int = 365
+    # When the provider says "too many requests" (Groq's free plan counts
+    # tokens per minute), the lead-reading call waits this long, then tries
+    # once more.
+    rate_limit_wait_seconds: float = 20.0
+    github_active_days: int = 180
+    # Local places, copied from Overture Maps once per city.
+    max_place_cities: int = 2
+    max_places: int = 30
+    place_copy_days: int = 60  # Overture publishes a release every month
+    # The first search in a big city reads for a minute or two; later ones
+    # read our own copy.
+    places_seconds: float = 300.0
+    # With some of the kinds already saved, a founder shouldn't wait for the rest.
+    places_top_up_seconds: float = 60.0
+    # Groups and people, read from web results by one model call.
+    max_group_searches: int = 4
+    max_group_results: int = 24
+    max_groups: int = 20
+    # Reading the pages that name a company without its website, for a link to it.
+    website_seconds: float = 20.0
+    # Research and decide (step 6). Every shortlisted customer's site is read
+    # once with no model, then one model call sees them all together, so that
+    # one call gets its own, larger limits.
+    research_seconds: float = 60.0
+    max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
+    max_chars_per_customer: int = 900
+    decide_max_input: int = 90_000  # bytes, about 25,000 tokens
+    decide_max_output: int = 16_384
+    giant_staff: int = 2_000  # from here on a company is a giant
+    max_customers_per_kind: int = 20  # what the founder sees
+
+
+DEFAULT_CUSTOMER_SEARCH_POLICY = CustomerSearchPolicy()
+
+
+class CustomerSearchErrorCode(StrEnum):
+    SEARCH_DISABLED = "search_disabled"
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+    ABANDONED = "abandoned"
+    DISPATCH_FAILED = "dispatch_failed"
+    DISPATCH_LOST = "dispatch_lost"
+    UNEXPECTED_ERROR = "unexpected_error"
+
+
+CUSTOMER_SEARCH_ERROR_MESSAGES = {
+    CustomerSearchErrorCode.SEARCH_DISABLED: "Customer search is turned off.",
+    CustomerSearchErrorCode.DEADLINE_EXCEEDED: "The search did not finish in time.",
+    CustomerSearchErrorCode.ABANDONED: "The search was interrupted too many times.",
+    CustomerSearchErrorCode.DISPATCH_FAILED: "The search could not be queued.",
+    CustomerSearchErrorCode.DISPATCH_LOST: "The search was queued but never started.",
+    CustomerSearchErrorCode.UNEXPECTED_ERROR: "The search failed unexpectedly.",
+}
+
+
+def customer_search_job_id(search_id: object, attempt: int) -> str:
+    return f"customer-search:{search_id}:{attempt}"

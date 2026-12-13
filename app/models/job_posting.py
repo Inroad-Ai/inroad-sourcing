@@ -20,6 +20,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, in_list
 
 JOB_STATUSES = ("open", "closed")
+# The text app/pipelines/founder_customers/db/company_leads.py matches. The
+# query has to write this exact expression for Postgres to use job_postings_search_idx.
+# Spelled as Postgres stores it, so the model and the database compare equal.
+SEARCH_DOCUMENT = (
+    "to_tsvector('english'::regconfig, "
+    "(title || ' '::text) || COALESCE(description_text, ''::text))"
+)
+SEARCH_WHERE = "status = 'open'"
 
 
 class JobPosting(Base):
@@ -78,5 +86,12 @@ class JobPosting(Base):
             "job_postings_retention_idx",
             "last_seen_at",
             postgresql_where=text("description_text IS NOT NULL"),
+        ),
+        # Full-text search over open posts (customer search).
+        Index(
+            "job_postings_search_idx",
+            text(SEARCH_DOCUMENT),
+            postgresql_using="gin",
+            postgresql_where=text(SEARCH_WHERE),
         ),
     )
