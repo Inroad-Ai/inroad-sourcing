@@ -51,6 +51,16 @@ from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
 from app.jobs.yc_intake import cron_job as yc_intake_cron
+from app.pipelines.founder_customers.jobs.find_customers import (
+    JOB_TIMEOUT_SECONDS as CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.founder_customers.jobs.find_customers import (
+    SWEEP_INTERVAL_MINUTES as CUSTOMER_SEARCH_SWEEP_MINUTES,
+)
+from app.pipelines.founder_customers.jobs.find_customers import (
+    find_customers,
+    recover_customer_searches,
+)
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -67,6 +77,8 @@ class WorkerSettings:
         collect_company_signals,
         # Company discovery: re-checks COMPANY_DISCOVERY_ENABLED itself.
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
+        func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -104,6 +116,11 @@ class WorkerSettings:
         cron(
             recover_discovery_runs,
             minute=set(range(1, 60, DISCOVERY_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_customer_searches,
+            minute=set(range(2, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
             run_at_startup=False,
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
