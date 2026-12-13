@@ -190,7 +190,7 @@ class RoundSourceRow:
     title: str
 
 
-def _has_active_source() -> Any:
+def has_active_source() -> Any:
     """An active signal, or a portfolio entry still on the investor's page."""
     by_signal = exists(
         select(FundingRoundSource.id)
@@ -221,7 +221,7 @@ async def list_rounds(
         FundingRound.amount_usd,
         FundingRound.announced_on,
         FundingRound.date_basis,
-    ).where(FundingRound.announced_on >= since, _has_active_source())
+    ).where(FundingRound.announced_on >= since, has_active_source())
     if after is not None:
         query = query.where(tuple_(FundingRound.announced_on, FundingRound.id) < tuple_(*after))
     query = query.order_by(FundingRound.announced_on.desc(), FundingRound.id.desc()).limit(limit)
