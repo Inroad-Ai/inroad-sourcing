@@ -84,7 +84,10 @@ _JOBS = text(
     WHERE p.status = 'open'
       AND (CAST(:pattern AS text) IS NULL OR p.title ILIKE :pattern)
       AND (CAST(:country AS text) IS NULL OR p.country = :country)
-      AND (NOT CAST(:remote AS boolean) OR p.workplace_type = 'remote')
+      -- Most boards don't say: unknown is not "not remote", so only known
+      -- onsite or hybrid postings are dropped.
+      AND (NOT CAST(:remote AS boolean) OR p.workplace_type IS NULL
+           OR p.workplace_type = 'remote')
     ORDER BY p.posted_at DESC NULLS LAST, p.id
     LIMIT :limit
     """

@@ -194,3 +194,23 @@ async def test_generic_words_do_not_have_to_match(client, db_session):
         )
     ).json()
     assert [c["domain"] for c in body["items"]] == ["genzz.example"]
+
+
+async def test_remote_job_search_keeps_postings_that_do_not_say(client, db_session):
+    from sqlalchemy import text
+
+    await _open_posting(db_session, "remotezz.example")
+    response = await client.get(
+        "/v1/jobs/search", params={"q": "Engineer", "remote": "true"}, headers=_headers()
+    )
+    assert "remotezz.example" in [j["domain"] for j in response.json()["items"]]
+    await db_session.execute(
+        text(
+            "UPDATE sourcing.job_postings SET workplace_type = 'onsite' "
+            "WHERE source_url = 'https://boards.example/1'"
+        )
+    )
+    response = await client.get(
+        "/v1/jobs/search", params={"q": "Engineer", "remote": "true"}, headers=_headers()
+    )
+    assert "remotezz.example" not in [j["domain"] for j in response.json()["items"]]
