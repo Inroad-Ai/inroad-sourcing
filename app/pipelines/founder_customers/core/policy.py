@@ -18,6 +18,10 @@ class CustomerSearchPolicy:
     # Model requests for the whole search, every retry included: the plan,
     # competitors, reading customer leads, and room for retries.
     max_llm_calls: int = 8
+    # Of those, the last ones only the final check may use. Without them, a
+    # provider that keeps answering "busy" lets earlier retries spend it all,
+    # and customers are saved unchecked.
+    reserved_decide_calls: int = 2
     # Olostep searches for the whole search: 4 for competitors, 3 for
     # companies (max_customer_web_searches), 4 for groups and people.
     max_olostep_calls: int = 11

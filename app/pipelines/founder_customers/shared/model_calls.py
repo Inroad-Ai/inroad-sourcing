@@ -11,13 +11,38 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from app.domain.llm import LLMRateLimitError, StructuredLLMProvider
+from app.domain.llm import (
+    LLMBudgetExceededError,
+    LLMCallBudget,
+    LLMRateLimitError,
+    StructuredLLMProvider,
+)
 
 logger = logging.getLogger(__name__)
 Answer = TypeVar("Answer", bound=BaseModel)
 
 # Room the provider adds around source_data (schema, roles, wrapping).
 PROMPT_MARGIN_BYTES = 800
+
+
+class BudgetShare(LLMCallBudget):
+    """Spends from a search's whole budget but never its last `keep` calls,
+    so a later step still has them. Everything is counted on the whole."""
+
+    def __init__(self, whole: LLMCallBudget, *, keep: int) -> None:
+        super().__init__(whole.max_calls - keep)
+        self._whole = whole
+
+    def reserve(self) -> None:
+        if self._whole.calls >= self.max_calls:
+            raise LLMBudgetExceededError("the calls left are kept for a later step")
+        self._whole.reserve()
+
+    def stop(self, reason: str) -> None:
+        self._whole.stop(reason)
+
+    def record(self, input_tokens: int | None, output_tokens: int | None) -> None:
+        self._whole.record(input_tokens, output_tokens)
 
 
 def data_room(system_prompt: str, schema: type[BaseModel], *, max_input: int) -> int:
