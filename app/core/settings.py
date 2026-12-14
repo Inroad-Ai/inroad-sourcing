@@ -158,6 +158,42 @@ class Settings(BaseSettings):
     # Turns register leads into domains (a verified name search), then starts
     # research for each. Needs OLOSTEP_API_KEY; re-checked on every run.
     register_processing_enabled: bool = False
+    # Free open-data intakes (app/discovery/open_sources/). Each is off by
+    # default; its cron then does nothing, and re-checks on every run.
+    norway_brreg_intake_enabled: bool = False
+    finland_prh_intake_enabled: bool = False
+    czech_ares_intake_enabled: bool = False
+    estonia_ariregister_intake_enabled: bool = False
+    gleif_lei_intake_enabled: bool = False
+    eu_cordis_intake_enabled: bool = False
+    us_usaspending_intake_enabled: bool = False
+    eu_ted_intake_enabled: bool = False
+    france_sirene_intake_enabled: bool = False
+    israel_companies_intake_enabled: bool = False
+    eic_accelerator_intake_enabled: bool = False
+    ats_board_list_intake_enabled: bool = False
+    nih_reporter_intake_enabled: bool = False
+    innovate_uk_intake_enabled: bool = False
+    wikidata_founders_intake_enabled: bool = False
+    remotive_jobs_intake_enabled: bool = False
+    remoteok_jobs_intake_enabled: bool = False
+    # Enrichment crons for existing leads (no key; each capped per day).
+    yc_founders_enabled: bool = False
+    hn_hiring_contacts_enabled: bool = False
+    jobboard_deutschland_intake_enabled: bool = False
+    # Free job feeds (app/discovery/open_sources/job_feeds.py), no key.
+    jobtech_se_intake_enabled: bool = False
+    weworkremotely_intake_enabled: bool = False
+    himalayas_intake_enabled: bool = False
+    jobicy_intake_enabled: bool = False
+    workingnomads_intake_enabled: bool = False
+    myjobmag_intake_enabled: bool = False
+    nodesk_intake_enabled: bool = False
+    landingjobs_intake_enabled: bool = False
+    # Rendered through Olostep (needs OLOSTEP_API_KEY); 10 renders a day.
+    workinluxembourg_jobs_enabled: bool = False
+    # Keys for keyed open-data sources and tools. SecretStr: never logged.
+    insee_sirene_api_key: SecretStr = SecretStr("")
     # Keys for the two keyed sources. SecretStr: never logged or echoed.
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")

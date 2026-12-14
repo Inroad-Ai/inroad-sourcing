@@ -1,3 +1,4 @@
+from app.models.api_quota_usage import ApiQuotaUsage
 from app.models.ats_board import AtsBoard
 from app.models.base import Base
 from app.models.bluesky_intake_state import BlueskyIntakeState
@@ -43,6 +44,7 @@ from app.models.structured_fact import StructuredFact
 from app.models.uk_sponsor import UkLicensedSponsor
 
 __all__ = [
+    "ApiQuotaUsage",
     "AtsBoard",
     "Base",
     "BlueskyIntakeState",

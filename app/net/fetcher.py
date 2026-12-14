@@ -7,6 +7,7 @@ Nothing upstream of this module touches httpx directly."""
 
 from __future__ import annotations
 
+import io
 import logging
 import zlib
 from collections.abc import Callable
@@ -285,7 +286,7 @@ class SafeFetcher:
         max_bytes = self._policy.max_response_bytes
         is_gzip = "gzip" in (response.headers.get("content-encoding") or "").lower()
 
-        chunks: list[bytes] = []
+        buffer = io.BytesIO()
         total = 0
         decompressor = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16) if is_gzip else None
         decompressed_total = 0
@@ -309,13 +310,14 @@ class SafeFetcher:
                             f"decompressed body from {response.url} exceeded "
                             "max_decompressed_bytes",
                         )
-                    chunks.append(decompressed)
+                    buffer.write(decompressed)
                 else:
-                    chunks.append(chunk)
+                    buffer.write(chunk)
         finally:
             await response.aclose()
 
-        return b"".join(chunks)
+        # getvalue() shares the buffer: no second full copy of a big body.
+        return buffer.getvalue()
 
 
 def _resolve_redirect(current_url: str, location: str) -> str:

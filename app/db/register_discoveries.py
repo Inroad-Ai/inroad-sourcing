@@ -4,14 +4,14 @@ import uuid
 from dataclasses import asdict
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.register_discovery import RegisterEntry
 from app.models.register_discovery import RegisterDiscovery
 
-_CHUNK = 1000  # 7 columns per row stays far under asyncpg's bind limit
+_CHUNK = 1000  # 8 columns per row stays far under asyncpg's bind limit
 
 
 async def insert_batch(db: AsyncSession, entries: list[RegisterEntry]) -> int:
@@ -126,3 +126,73 @@ async def mark_processed(db: AsyncSession, id: uuid.UUID, domain: str | None) ->
         .where(RegisterDiscovery.id == id)
         .values(processed=True, processed_at=func.now(), domain=domain)
     )
+
+
+async def leads_missing(
+    db: AsyncSession,
+    *,
+    marker: str,
+    limit: int,
+    source: str | None = None,
+    with_domain: bool = False,
+) -> list[tuple[uuid.UUID, str, str | None]]:
+    """Newest leads whose raw_data lacks `marker` (an enrichment not yet
+    attempted): (id, external_id, domain)."""
+    query = select(
+        RegisterDiscovery.id, RegisterDiscovery.external_id, RegisterDiscovery.domain
+    ).where(or_(RegisterDiscovery.raw_data.is_(None), ~RegisterDiscovery.raw_data.has_key(marker)))
+    if source is not None:
+        query = query.where(RegisterDiscovery.source == source)
+    if with_domain:
+        query = query.where(RegisterDiscovery.domain.is_not(None))
+    rows = await db.execute(query.order_by(RegisterDiscovery.discovered_at.desc()).limit(limit))
+    return [(row.id, row.external_id, row.domain) for row in rows]
+
+
+async def merge_raw_data(db: AsyncSession, id: uuid.UUID, facts: dict) -> None:
+    """Merge facts into a lead's raw_data. Does not commit."""
+    current = await db.scalar(select(RegisterDiscovery.raw_data).where(RegisterDiscovery.id == id))
+    await db.execute(
+        update(RegisterDiscovery)
+        .where(RegisterDiscovery.id == id)
+        .values(raw_data={**(current or {}), **facts})
+    )
+
+
+async def resolved_hn_posts(
+    db: AsyncSession, *, since: datetime, limit: int
+) -> list[tuple[str, str]]:
+    """(HN post URL, resolved company domain) for hiring posts seen since
+    `since` whose latest identity decision resolved a domain, skipping
+    domains that already have an hn_hiring_contacts lead."""
+    rows = await db.execute(
+        text(
+            """
+            select distinct on (m.id) i.normalized_url, r.domain, r.status
+            from sourcing.signal_identity_resolutions r
+            join sourcing.signal_mentions m on m.id = r.mention_id
+            join sourcing.signal_source_items i on i.id = m.source_item_id
+            where i.provider = 'hn_hiring' and i.removed_at is null
+              and i.last_observed_at >= :since
+            order by m.id, r.decided_at desc
+            """
+        ),
+        {"since": since},
+    )
+    seen = set(
+        (
+            await db.scalars(
+                select(RegisterDiscovery.external_id).where(
+                    RegisterDiscovery.source == "hn_hiring_contacts"
+                )
+            )
+        ).all()
+    )
+    out: list[tuple[str, str]] = []
+    for url, domain, status in rows:
+        if status == "resolved" and domain and domain not in seen:
+            out.append((url, domain))
+            seen.add(domain)
+        if len(out) >= limit:
+            break
+    return out
