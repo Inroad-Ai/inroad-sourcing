@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import (
+    companies,
     company_backers,
     company_discovery,
     company_people,
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
     app.include_router(company_backers.router)
     app.include_router(domain_queries.router)
     app.include_router(register_discoveries.router)
+    app.include_router(companies.router)
     app.include_router(visa_sponsors.router)
     # Always mounted: without configured A-03 keys every people route
     # answers 503, so a public probe sees a refusal, not an absent route

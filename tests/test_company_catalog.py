@@ -1,0 +1,126 @@
+"""GET /v1/companies/search and /v1/companies/{domain}: what we already hold
+about companies (register leads, open postings, signals), with no crawl and
+no research run. Research-read scope."""
+
+from __future__ import annotations
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.core.database import get_db
+from app.core.service_auth import get_service_auth
+from app.core.service_auth_keys import build_binding
+from app.core.settings import settings
+from app.db import register_discoveries as register_db
+from app.domain.register_discovery import RegisterEntry
+from app.main import app
+from tests.a03_helpers import Issuer, trusted
+
+AGENTS = Issuer("inroad-agents", "k-agents")
+
+
+def _headers(scope: str = "research:read") -> dict[str, str]:
+    return {"Authorization": "Bearer " + AGENTS.token(scope)}
+
+
+@pytest.fixture
+async def client(db_session, monkeypatch):
+    app.dependency_overrides[get_service_auth] = lambda: build_binding(trusted(AGENTS.entry()))
+    app.dependency_overrides[get_db] = lambda: db_session
+    monkeypatch.setattr(settings, "research_read_callers", ["inroad-agents"])
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def _lead(
+    db,
+    source: str,
+    key: str,
+    name: str,
+    domain: str | None,
+    country: str = "GB",
+    industry: str | None = None,
+) -> None:
+    await register_db.insert_batch(
+        db, [RegisterEntry(source, key, name, country, None, industry, {}, domain)]
+    )
+
+
+async def test_search_matches_name_or_industry_and_filters_country(client, db_session):
+    await _lead(
+        db_session, "s1", "1", "Ledger Fintech Ltd", "ledgerzz.example", "GB", "Payments software"
+    )
+    await _lead(db_session, "s1", "2", "Clinic Care", "cliniczz.example", "PK", "Health clinics")
+    await _lead(db_session, "s1", "3", "Payzz Labs", "payzz.example", "US", "Payments software")
+
+    body = (
+        await client.get(
+            "/v1/companies/search", params={"q": "payments", "country": "GB"}, headers=_headers()
+        )
+    ).json()
+
+    assert [c["domain"] for c in body["items"]] == ["ledgerzz.example"]
+    first = body["items"][0]
+    assert first["name"] == "Ledger Fintech Ltd"
+    assert first["sources"] == ["s1"]
+    assert first["open_jobs"] == 0
+
+
+async def test_search_merges_one_domain_across_sources(client, db_session):
+    await _lead(db_session, "yc", "a", "Acmezz", "acmezz.example")
+    await _lead(db_session, "sec_edgar", "b", "ACMEZZ INC", "acmezz.example")
+    body = (
+        await client.get("/v1/companies/search", params={"q": "acmezz"}, headers=_headers())
+    ).json()
+    assert len(body["items"]) == 1
+    assert sorted(body["items"][0]["sources"]) == ["sec_edgar", "yc"]
+
+
+async def test_search_pages_by_cursor(client, db_session):
+    for i in range(3):
+        await _lead(db_session, "s1", str(i), f"Pagezz {i}", f"pagezz{i}.example")
+    first = (
+        await client.get(
+            "/v1/companies/search", params={"q": "pagezz", "limit": 2}, headers=_headers()
+        )
+    ).json()
+    assert len(first["items"]) == 2 and first["next_cursor"]
+    second = (
+        await client.get(
+            "/v1/companies/search",
+            params={"q": "pagezz", "limit": 2, "cursor": first["next_cursor"]},
+            headers=_headers(),
+        )
+    ).json()
+    assert [c["domain"] for c in second["items"]] == ["pagezz2.example"]
+    assert second["next_cursor"] is None
+
+
+async def test_search_needs_a_filter(client):
+    response = await client.get("/v1/companies/search", headers=_headers())
+    assert response.status_code == 422
+
+
+async def test_company_by_domain(client, db_session):
+    await _lead(db_session, "yc", "a", "Readzz", "readzz.example", "US", "Developer tools")
+    body = (await client.get("/v1/companies/readzz.example", headers=_headers())).json()
+    assert body["domain"] == "readzz.example"
+    assert body["names"] == ["Readzz"]
+    assert body["leads"][0]["source"] == "yc"
+    assert body["open_jobs"] == []
+    assert body["signals"] == []
+
+
+async def test_unknown_domain_is_404(client):
+    response = await client.get("/v1/companies/nothing-here.example", headers=_headers())
+    assert response.status_code == 404
+
+
+async def test_needs_research_read_scope(client):
+    response = await client.get(
+        "/v1/companies/search", params={"q": "x"}, headers=_headers("signals:read")
+    )
+    assert response.status_code == 403
