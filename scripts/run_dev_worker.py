@@ -67,6 +67,7 @@ from app.jobs import refresh_funding_index as funding_index_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
+from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
 
@@ -95,6 +96,8 @@ ALLOWED_FLAGS = frozenset(
         "people_provider_first_party_enabled",
         "people_read_enabled",
         "company_discovery_enabled",
+        # Local places: Overture Maps' public files, no key.
+        "customer_search_places_enabled",
         "job_ingestion_enabled",
         # Validated end to end (docs/signals/DESIGN.md section 19): reads the
         # public HN API and company homepages, robots.txt first.
@@ -113,6 +116,8 @@ ALLOWED_FLAGS = frozenset(
         # Discovery's web track when the job index has too few matches
         # (Olostep, under its own per-run call cap).
         "runtime_search_enabled",
+        # Founder customer search; its stages spend from the run's own budgets.
+        "customer_search_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -269,6 +274,11 @@ def build_worker(
                 max_tries=2,
             ),
             func(
+                customer_search_job.find_customers,
+                timeout=customer_search_job.JOB_TIMEOUT_SECONDS,
+                max_tries=2,
+            ),
+            func(
                 people_job.collect_company_people,
                 name=people_job.JOB_NAME,
                 timeout=people_job.JOB_TIMEOUT_SECONDS,
@@ -284,6 +294,11 @@ def build_worker(
             cron(
                 discovery_job.recover_discovery_runs,
                 minute=set(range(1, 60, discovery_job.SWEEP_INTERVAL_MINUTES)),
+                run_at_startup=False,
+            ),
+            cron(
+                customer_search_job.recover_customer_searches,
+                minute=set(range(2, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
                 run_at_startup=False,
             ),
             cron(

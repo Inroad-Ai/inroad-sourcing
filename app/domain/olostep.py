@@ -64,6 +64,12 @@ class OlostepBudgetExceeded(OlostepError):
     pass
 
 
+# Credits Olostep bills per request (docs.olostep.com, features/search and
+# features/scrapes, read 2026-12-12): a search is 15, a markdown scrape 1.
+SEARCH_CREDITS = 15
+SCRAPE_CREDITS = 1
+
+
 class OlostepCallBudget:
     """Per-run ceiling on billable Olostep requests. Reserved before each
     request, retries included, so a refused call is never sent."""

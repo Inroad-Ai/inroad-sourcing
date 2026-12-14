@@ -1,0 +1,599 @@
+"""Customer search: local places, communities and people, and the
+stage that runs every kind together."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from app.domain.llm import LLMRateLimitError, LLMStructuredResult
+from app.domain.olostep import OlostepCallBudget, SearchHit
+from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.state import SearchState
+from app.pipelines.founder_customers.db import places as places_db
+from app.pipelines.founder_customers.models.place import Place, PlaceArea
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+)
+from app.pipelines.founder_customers.schemas.groups import GroupPick
+from app.pipelines.founder_customers.schemas.plan import SearchPlan
+from app.pipelines.founder_customers.shared.ranking import in_turns
+from app.pipelines.founder_customers.shared.result_items import ResultItem
+from app.pipelines.founder_customers.shared.web_search import WebSearch
+from app.pipelines.founder_customers.steps.gather import stage as gather
+from app.pipelines.founder_customers.steps.gather.stage import GatherStage
+from app.pipelines.founder_customers.steps.groups import stage as groups
+from app.pipelines.founder_customers.steps.groups.rules import allowed_results, groups_from_picks
+from app.pipelines.founder_customers.steps.groups.stage import GroupStage
+from app.pipelines.founder_customers.steps.places import stage as places
+from app.pipelines.founder_customers.steps.places.overture import latest_release
+from app.pipelines.founder_customers.steps.places.stage import PlaceStage
+from app.pipelines.founder_customers.steps.places.types import (
+    CityCentre,
+    OvertureError,
+    OverturePlace,
+    radius_km,
+)
+from app.pipelines.founder_customers.steps.plan.rules import check_plan
+
+POLICY = CustomerSearchPolicy()
+SF = CityCentre("San Francisco", "US", 37.788, -122.408, 873_965)
+
+
+def customer_type(type_id: str, kind: str) -> dict:
+    return {
+        "id": type_id,
+        "kind": kind,
+        "name": type_id,
+        "description": "Who we sell to.",
+        "signals": ["a signal"],
+    }
+
+
+def brief(*types: dict, exclude: dict | None = None, where: dict | None = None):
+    return CustomerSearchBrief.model_validate(
+        {
+            "product": {
+                "name": "TableTap",
+                "one_liner": "A till for restaurants.",
+                "description": "A till.",
+                "category": "Restaurant point of sale",
+                "kind": "software",
+            },
+            "customer_types": list(types),
+            "where": where or {"scope": "cities", "countries": ["US"], "cities": ["San Francisco"]},
+            "exclude": exclude or {},
+        }
+    )
+
+
+def place(place_id: str, name: str, **values) -> OverturePlace:
+    defaults = dict(
+        category="restaurant",
+        categories=("restaurant",),
+        confidence=0.9,
+        status="open",
+        website=f"https://{place_id}.example",
+        phone="+1415",
+        address="1 Main St",
+        locality="San Francisco",
+    )
+    return OverturePlace(id=place_id, name=name, **{**defaults, **values})
+
+
+class FakeReader:
+    def __init__(self, found=(), centre: CityCentre | None = SF, error: str | None = None) -> None:
+        self.found = list(found)
+        self.centre = centre
+        self.error = error
+        self.read: list[list[str]] = []
+
+    async def city(self, name, countries):
+        if self.error:
+            raise OvertureError(self.error)
+        return self.centre
+
+    async def places(self, centre, categories):
+        if self.error:
+            raise OvertureError(self.error)
+        self.read.append(list(categories))
+        return [p for p in self.found if set(p.categories) & set(categories)]
+
+
+@pytest.fixture
+def sessions(db_session):
+    @asynccontextmanager
+    async def factory():
+        yield db_session
+
+    return factory
+
+
+def place_state(categories=("restaurant",), **brief_values) -> SearchState:
+    return SearchState(
+        brief=brief(customer_type("busy", "place"), **brief_values),
+        plan=SearchPlan.model_validate(
+            {"customer_types": [{"id": "busy", "place_categories": list(categories)}]}
+        ),
+    )
+
+
+# --- places -------------------------------------------------------------------------------
+
+
+async def test_places_in_the_city_with_a_website_come_first(sessions):
+    reader = FakeReader(
+        [
+            place("a", "Across The Bay", locality="Oakland", confidence=1.0),
+            place("b", "No Website", website=None, confidence=0.99),
+            place("c", "Best Match", confidence=0.8),
+        ]
+    )
+    state = place_state()
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["Best Match", "No Website", "Across The Bay"]
+    best = state.customers[0]
+    assert (best.kind, best.url, best.rank) == ("place", "https://c.example/", 1)
+    assert (best.address, best.phone) == ("1 Main St, San Francisco", "+1415")
+    assert best.found_by == ["overture"]
+    assert best.why == "Restaurant in or near San Francisco, listed in Overture Maps."
+
+
+async def test_closed_places_chains_and_excluded_names_are_dropped_and_counted(sessions):
+    reader = FakeReader(
+        [
+            place("a", "Open One"),
+            place("b", "Shut", status="permanently_closed"),
+            place("c", "Big Brand", brand="Big Brand"),
+            *(place(f"d{i}", "Same Name") for i in range(3)),
+            place("e", "Starbucks Soho"),
+        ]
+    )
+    state = place_state(exclude={"companies": ["Starbucks"], "kinds": ["chains"]})
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["Open One"]
+    assert state.candidates_seen == 7
+    assert dict(state.removed) == {"closed": 1, "chains": 4, "excluded": 1}
+
+
+async def test_branches_with_different_names_are_a_chain_by_their_website(sessions):
+    branches = [
+        place(f"p{i}", f"Pizza Hut {street}", website=f"https://www.pizzahut.co.uk/{i}")
+        for i, street in enumerate(("Strand", "Soho", "Oxford St"))
+    ]
+    shared = [
+        place(f"s{i}", f"Cafe {i}", website=f"https://www.just-eat.co.uk/{i}") for i in range(3)
+    ]
+    state = place_state(exclude={"kinds": ["chains"]})
+
+    await PlaceStage(FakeReader(branches + shared), sessions, POLICY).run(state)
+
+    assert sorted(c.name for c in state.customers) == ["Cafe 0", "Cafe 1", "Cafe 2"]
+    # A delivery app's page is not the cafe's own website.
+    assert {c.url for c in state.customers} == {None}
+
+
+async def test_a_business_listed_twice_is_shown_once(sessions):
+    reader = FakeReader(
+        [
+            place("a", "Mozang Campus", website="http://school.example/"),
+            place("b", "Mozang Campus", website=None),
+            place("c", "Gulberg Campus", website="http://www.school.example/g"),
+        ]
+    )
+    state = place_state()
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert len(state.customers) == 1
+
+
+async def test_the_plans_categories_take_turns(sessions):
+    reader = FakeReader(
+        [
+            place("a", "Diner", confidence=1.0),
+            place("b", "Grill", confidence=0.9),
+            place("c", "Corner Bar", category="bar", categories=("bar",), confidence=0.6),
+        ]
+    )
+    state = place_state(categories=("restaurant", "bar"))
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["Diner", "Corner Bar", "Grill"]
+
+
+async def test_chains_stay_when_the_founder_did_not_exclude_them(sessions):
+    state = place_state()
+
+    await PlaceStage(FakeReader([place("a", "X", brand="X")]), sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["X"]
+    assert "chains" not in state.removed
+
+
+async def test_a_city_is_read_once_and_then_served_from_the_copy(sessions, db_session):
+    reader = FakeReader([place("a", "One"), place("b", "Tea", categories=("cafe",))])
+    stage = PlaceStage(reader, sessions, POLICY)
+
+    await stage.run(place_state())
+    await stage.run(place_state())
+    await stage.run(place_state(categories=("restaurant", "cafe")))
+
+    assert reader.read == [["restaurant"], ["cafe"]]
+    area = await db_session.scalar(select(PlaceArea))
+    assert sorted(area.categories) == ["cafe", "restaurant"]
+
+
+async def test_a_saved_city_is_never_looked_up_again(sessions):
+    await PlaceStage(FakeReader([place("a", "One")]), sessions, POLICY).run(place_state())
+    # This reader knows no city, so it would fail if it were asked for one.
+    reader = FakeReader([place("b", "Tea", categories=("cafe",))], centre=None)
+    state = place_state(categories=("cafe",))
+    await PlaceStage(reader, sessions, POLICY).run(state)
+    assert [c.name for c in state.customers] == ["Tea"]
+
+
+async def test_saved_places_are_used_when_overture_cannot_be_read(sessions):
+    await PlaceStage(FakeReader([place("a", "One")]), sessions, POLICY).run(place_state())
+    state = place_state(categories=("restaurant", "cafe"))
+    await PlaceStage(FakeReader(error="IOException"), sessions, POLICY).run(state)
+    assert [c.name for c in state.customers] == ["One"]
+    assert state.notes == [places.SAVED_ONLY_NOTE.format(city="San Francisco")]
+
+
+async def test_an_old_copy_is_replaced(sessions, db_session):
+    long_ago = datetime.now(UTC) - timedelta(days=POLICY.place_copy_days + 1)
+    stage = PlaceStage(FakeReader([place("old", "Gone")]), sessions, POLICY)
+    await stage.run(place_state())
+    area = await db_session.scalar(select(PlaceArea))
+    area.loaded_at = long_ago
+    await db_session.flush()
+
+    state = place_state()
+    await PlaceStage(FakeReader([place("new", "Here")]), sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["Here"]
+    assert await db_session.scalar(select(func.count()).select_from(Place)) == 1
+
+
+@pytest.mark.parametrize(
+    ("reader", "where", "note"),
+    [
+        (None, None, places.TURNED_OFF_NOTE),
+        (FakeReader(), {"scope": "worldwide"}, places.NO_CITY_NOTE),
+        (
+            FakeReader(centre=None),
+            None,
+            places.CITY_UNKNOWN_NOTE.format(city="San Francisco"),
+        ),
+        (FakeReader(error="IOException"), None, places.FAILED_NOTE.format(city="San Francisco")),
+        (FakeReader(), None, places.NONE_FOUND_NOTE.format(city="San Francisco")),
+    ],
+)
+async def test_places_that_cannot_be_searched_leave_a_note(sessions, reader, where, note):
+    state = place_state(where=where)
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert state.customers == []
+    assert state.notes == [note]
+
+
+async def test_two_types_take_turns_and_never_show_the_same_place(sessions):
+    reader = FakeReader([place(str(i), f"Place {i}", confidence=1 - i / 10) for i in range(4)])
+    state = SearchState(
+        brief=brief(customer_type("busy", "place"), customer_type("new", "place")),
+        plan=SearchPlan.model_validate(
+            {
+                "customer_types": [
+                    {"id": "busy", "place_categories": ["restaurant"]},
+                    {"id": "new", "place_categories": ["restaurant"]},
+                ]
+            }
+        ),
+    )
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert [(c.name, c.customer_type) for c in state.customers] == [
+        ("Place 0", "busy"),
+        ("Place 1", "new"),
+        ("Place 2", "busy"),
+        ("Place 3", "new"),
+    ]
+
+
+async def test_a_large_city_is_stored_in_batches(db_session, monkeypatch):
+    monkeypatch.setattr(places_db, "INSERT_BATCH", 2)
+
+    await places_db.store_places(
+        db_session,
+        centre=SF,
+        categories=["restaurant"],
+        places=[place(str(i), f"P{i}") for i in range(5)],
+        fresh_after=datetime.now(UTC) - timedelta(days=1),
+    )
+
+    assert await db_session.scalar(select(func.count()).select_from(Place)) == 5
+
+
+def test_a_bigger_city_is_searched_wider():
+    assert radius_km(None) < radius_km(873_965) < radius_km(8_908_083)
+
+
+def test_only_a_well_formed_release_is_put_in_the_path():
+    assert latest_release(json.dumps({"latest": "2026-11-18.0"}).encode()) == "2026-11-18.0"
+    for bad in (b"not json", b"{}", json.dumps({"latest": "../x"}).encode()):
+        with pytest.raises(OvertureError):
+            latest_release(bad)
+
+
+# --- groups and people --------------------------------------------------------------------
+
+MEETUP = SearchHit(
+    "https://www.meetup.com/docker-sf/", "Docker SF | Meetup", "Monthly Docker meetup."
+)
+REDDIT = SearchHit("https://www.reddit.com/r/docker", "r/docker", "Docker on Reddit.")
+
+
+class FakeSearch:
+    def __init__(self, hits) -> None:
+        self.hits = hits
+        self.queries: list[str] = []
+
+    async def search(self, query: str):
+        self.queries.append(query)
+        return self.hits
+
+
+class FakeModel:
+    def __init__(self, picks=(), error: Exception | None = None) -> None:
+        self.picks = list(picks)
+        self.error = error
+        self.source_data = ""
+
+    async def generate_structured(self, *, system_prompt, source_data, schema):
+        self.source_data = source_data
+        if self.error:
+            raise self.error
+        return LLMStructuredResult(
+            value=schema.model_validate({"groups": self.picks}),
+            provider="f",
+            model="f",
+            input_tokens=1,
+            output_tokens=1,
+            latency_ms=1,
+        )
+
+
+def group_state() -> SearchState:
+    return SearchState(
+        brief=brief(customer_type("groups", "community"), customer_type("makers", "person")),
+        plan=SearchPlan.model_validate(
+            {
+                "customer_types": [
+                    {"id": "groups", "web_queries": ["docker meetups", "docker forums", "c"]},
+                    {"id": "makers", "web_queries": ["docker youtube", "docker blog", "d"]},
+                ]
+            }
+        ),
+    )
+
+
+def search_of(*hits) -> tuple[WebSearch, FakeSearch]:
+    fake = FakeSearch(list(hits))
+    return WebSearch(fake, OlostepCallBudget(10)), fake
+
+
+PICK = {"name": "Docker SF", "type": "groups", "result": 1, "own_page": True} | {
+    "quote": "Monthly Docker meetup."
+}
+
+
+async def test_a_group_keeps_the_results_link_and_a_real_quote():
+    search, fake = search_of(MEETUP)
+    state = group_state()
+
+    await GroupStage(search, FakeModel([PICK]), POLICY).run(state)
+
+    [group] = state.customers
+    assert (group.kind, group.name, group.url) == ("community", "Docker SF", MEETUP.url)
+    assert group.proof[0].quote == "Monthly Docker meetup."
+    assert fake.queries == ["docker meetups", "docker youtube", "docker forums", "docker blog"]
+
+
+async def test_platforms_we_may_not_use_never_reach_the_model():
+    search, _ = search_of(REDDIT, MEETUP)
+    model = FakeModel([PICK | {"result": 2}])
+
+    await GroupStage(search, model, POLICY).run(group_state())
+
+    assert "reddit" not in model.source_data.lower()
+    assert MEETUP.url in model.source_data
+
+
+async def test_a_failed_model_or_no_results_leaves_a_note():
+    failed, empty, unset = group_state(), group_state(), group_state()
+
+    await GroupStage(
+        search_of(MEETUP)[0], FakeModel(error=LLMRateLimitError("slow down")), POLICY
+    ).run(failed)
+    await GroupStage(search_of()[0], FakeModel(), POLICY).run(empty)
+    await GroupStage(None, FakeModel(), POLICY).run(unset)
+
+    assert failed.notes == [groups.MODEL_FAILED_NOTE]
+    assert empty.notes == [groups.NONE_FOUND_NOTE]
+    assert unset.notes == [groups.NO_WEB_SEARCH_NOTE]
+
+
+async def test_no_search_is_paid_for_when_no_model_can_read_it():
+    search, fake = search_of(MEETUP)
+
+    await GroupStage(search, None, POLICY).run(group_state())
+
+    assert fake.queries == []
+
+
+def test_invented_names_and_repeats_are_dropped_and_an_invented_quote_replaced():
+    item = ResultItem(1, "groups", "q", "meetup.com", MEETUP.url, MEETUP.title, MEETUP.description)
+
+    found = groups_from_picks(
+        [
+            GroupPick(name="Kubernetes Club", type="groups", result=1),
+            GroupPick(name="Docker SF", type="unknown", result=1),
+            GroupPick(name="Docker SF", type="groups", result=9),
+            GroupPick(name="Docker SF", type="groups", result=1, quote="10,000 members"),
+            GroupPick(name="docker sf", type="groups", result=1),
+        ],
+        results=[item],
+        kinds={"groups": "community"},
+        max_quote_chars=300,
+        limit=20,
+    )
+
+    assert [(g.name, g.proof[0].quote) for g in found] == [("Docker SF", "Monthly Docker meetup.")]
+    assert allowed_results([item]) == [item]
+
+
+@pytest.mark.parametrize(
+    ("own_page", "title", "url"),
+    [
+        (True, "Docker SF", "https://docker-sf.example/"),
+        (False, "Docker SF", None),
+        (True, "12 best Docker groups: Docker SF", None),
+    ],
+)
+def test_a_link_is_only_given_for_the_groups_own_page(own_page, title, url):
+    item = ResultItem(
+        1, "groups", "q", "docker-sf.example", "https://docker-sf.example/", title, "Docker SF."
+    )
+
+    [group] = groups_from_picks(
+        [GroupPick(name="Docker SF", type="groups", result=1, own_page=own_page)],
+        results=[item],
+        kinds={"groups": "community"},
+        max_quote_chars=300,
+        limit=20,
+    )
+
+    assert group.url == url
+    assert group.proof[0].url == "https://docker-sf.example/"
+
+
+def test_an_app_store_page_is_not_the_groups_own_page():
+    url = "https://play.google.com/store/apps/details?id=org.pce"
+    item = ResultItem(1, "groups", "q", "google.com", url, "Schools Chamber", "For principals.")
+
+    [group] = groups_from_picks(
+        [GroupPick(name="Schools Chamber", type="groups", result=1, own_page=True)],
+        results=[item],
+        kinds={"groups": "community"},
+        max_quote_chars=300,
+        limit=20,
+    )
+
+    assert (group.url, group.proof[0].url) == (None, url)
+
+
+def test_two_pages_of_one_website_are_one_group():
+    items = [
+        ResultItem(i, "groups", "q", "club.example", f"https://club.example/{i}", title, "")
+        for i, title in enumerate(("The Club", "About the club"), start=1)
+    ]
+
+    found = groups_from_picks(
+        [
+            GroupPick(name="The Club", type="groups", result=1, own_page=True),
+            GroupPick(name="About the club", type="groups", result=2, own_page=True),
+        ],
+        results=items,
+        kinds={"groups": "community"},
+        max_quote_chars=300,
+        limit=20,
+    )
+
+    assert [g.name for g in found] == ["The Club"]
+
+
+def test_a_subreddit_named_by_another_page_is_dropped():
+    item = ResultItem(1, "groups", "q", "blog.example", "https://blog.example/", "Groups", "r/sre")
+
+    assert not groups_from_picks(
+        [GroupPick(name="r/sre", type="groups", result=1)],
+        results=[item],
+        kinds={"groups": "community"},
+        max_quote_chars=300,
+        limit=20,
+    )
+
+
+# --- every kind together ------------------------------------------------------------------
+
+
+def found(kind: str, rank: int) -> FoundCustomer:
+    return FoundCustomer(
+        kind=kind, name=f"{kind}{rank}", customer_type="t", why="", rank=rank, proof=[]
+    )
+
+
+def test_the_kinds_take_turns_in_the_final_order():
+    ordered = in_turns(
+        [found("community", 1), found("company", 2), found("company", 1), found("place", 1)]
+    )
+
+    assert [(c.name, c.rank) for c in ordered] == [
+        ("company1", 1),
+        ("place1", 2),
+        ("community1", 3),
+        ("company2", 4),
+    ]
+
+
+async def test_one_kind_crashing_keeps_the_others():
+    class Good:
+        name = "companies"
+
+        async def run(self, state):
+            state.customers.append(found("company", 1))
+
+    class Bad:
+        name = "places"
+
+        async def run(self, state):
+            raise RuntimeError("boom")
+
+    state = group_state()
+    await GatherStage([Bad(), Good()]).run(state)
+
+    assert [c.name for c in state.customers] == ["company1"]
+    assert state.notes == [gather.FAILED_NOTE.format(name="places")]
+    assert {t["stage"] for t in state.timings} == {"companies", "places"}
+
+
+# --- the plan's web searches for companies ------------------------------------------------
+
+
+def planned_queries(*queries: str) -> list[str]:
+    plan = check_plan(
+        SearchPlan.model_validate({"customer_types": [{"id": "co", "web_queries": list(queries)}]}),
+        brief(customer_type("co", "company")),
+        POLICY,
+    )
+    return plan.customer_types[0].web_queries
+
+
+def test_hiring_searches_are_dropped_because_discovery_covers_them():
+    assert planned_queries("startups hiring first DevOps engineer", "companies on Kubernetes") == [
+        "companies on Kubernetes"
+    ]
+    assert planned_queries("startups hiring engineers") == ["startups hiring engineers"]

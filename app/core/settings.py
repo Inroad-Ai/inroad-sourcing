@@ -103,6 +103,16 @@ class Settings(BaseSettings):
     company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
+    # Customer search for the founder journey (app/pipelines/founder_customers/):
+    # competitors, then customers, for a product brief from inroad-api. Off
+    # by default; the job re-checks it. The research caller allow-lists and
+    # scopes apply.
+    customer_search_enabled: bool = False
+    # Local places for it, read from Overture Maps' public files with DuckDB
+    # (app/pipelines/founder_customers/steps/places/overture.py) and copied once per city.
+    customer_search_places_enabled: bool = False
+    customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
+
     # Company signals (PR #7). All off: collection needs the global flag AND
     # the provider's flag, and must not be enabled before every gate in
     # docs/signals/DESIGN.md section 15 is met (above all: a DML-only runtime

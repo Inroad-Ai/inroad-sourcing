@@ -79,8 +79,12 @@ Same layer split as `inroad-api`:
   testable. These components don't call the network themselves - they're
   called by a `services/` orchestrator that owns the `SafeFetcher`.
 
-A `pipelines/` layer (LangGraph or similar) gets added only once a feature
-actually needs graph orchestration, not ahead of it.
+**User journey pipelines** live in `app/pipelines/<journey>/`, one folder per
+journey, with the same layers inside it (`api/`, `jobs/`, `db/`, ...). Code
+only one journey uses stays in its folder; code others use too stays in the
+layers above and is imported. One journey never imports from another. The
+first is `app/pipelines/founder_customers/` (its README maps every step).
+Migrations stay in `alembic/versions/`.
 
 ## Company research job lifecycle (PR #2)
 
