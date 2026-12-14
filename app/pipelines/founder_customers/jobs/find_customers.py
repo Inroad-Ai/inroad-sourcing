@@ -40,6 +40,7 @@ from app.pipelines.founder_customers.core.runner import (
 from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadSource
@@ -175,7 +176,7 @@ def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]
     policy = DEFAULT_CUSTOMER_SEARCH_POLICY
     cache = RedisOlostepCache(redis) if redis is not None else None
     llm_budget = LLMCallBudget(policy.max_llm_calls)
-    llm = _llm(llm_budget)
+    llm = _llm(BudgetShare(llm_budget, keep=policy.reserved_decide_calls))
     deciding_llm = _llm(
         llm_budget,
         max_input_tokens=policy.decide_max_input,
