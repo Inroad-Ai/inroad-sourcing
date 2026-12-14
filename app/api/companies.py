@@ -18,7 +18,8 @@ router = APIRouter(tags=["companies"])
 _read_caller = require_service_caller(
     ServiceScope.RESEARCH_READ, lambda: settings.research_read_callers
 )
-_DOMAIN = r"^[a-z0-9.-]{3,253}$"
+# Stored domains include internationalised ones (e.g. lähijunat.fi).
+_DOMAIN = r"^[^\s/?#,]{3,253}$"
 
 
 @router.get("/v1/companies/search", response_model=CompanySearchResponse)

@@ -124,3 +124,73 @@ async def test_needs_research_read_scope(client):
         "/v1/companies/search", params={"q": "x"}, headers=_headers("signals:read")
     )
     assert response.status_code == 403
+
+
+async def test_hiring_search_returns_only_companies_with_open_roles(client, db_session):
+    await _lead(db_session, "s1", "h1", "Hirezz", "hirezz.example", "GB", "Payments")
+    await _lead(db_session, "s1", "h2", "Quietzz", "quietzz.example", "GB", "Payments")
+    await _open_posting(db_session, "hirezz.example")
+
+    body = (
+        await client.get(
+            "/v1/companies/search", params={"hiring": "true", "q": "zz"}, headers=_headers()
+        )
+    ).json()
+    assert [(c["domain"], c["open_jobs"]) for c in body["items"]] == [("hirezz.example", 1)]
+
+
+async def test_internationalised_domain_is_accepted(client, db_session):
+    await _lead(db_session, "s1", "i1", "Lähijunat", "lähijunat.fi", "FI")
+    response = await client.get("/v1/companies/lähijunat.fi", headers=_headers())
+    assert response.status_code == 200
+
+
+async def _open_posting(db, domain: str) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    now = datetime.now(UTC)
+    board_id = (
+        await db.execute(
+            text(
+                "INSERT INTO sourcing.job_boards (provider, region, board_token, board_token_key) "
+                "VALUES ('greenhouse', 'us', :t, :t) RETURNING id"
+            ),
+            {"t": f"tok-{domain}"},
+        )
+    ).scalar_one()
+    await db.execute(
+        text(
+            "INSERT INTO sourcing.domain_job_boards (domain, board_id, first_discovered_at, "
+            "last_discovered_at, discovery_source) VALUES (:d, :b, :n, :n, 'site_link')"
+        ),
+        {"d": domain, "b": board_id, "n": now},
+    )
+    await db.execute(
+        text(
+            "INSERT INTO sourcing.job_postings (board_id, external_id, title, source_url, "
+            "content_hash, first_seen_at, last_seen_at) "
+            "VALUES (:b, '1', 'Engineer', 'https://boards.example/1', 'h', :n, :n)"
+        ),
+        {"b": board_id, "n": now},
+    )
+
+
+async def test_every_word_must_match_somewhere_not_the_whole_phrase(client, db_session):
+    await _lead(db_session, "s1", "w1", "Ledgerzz", "wordzz.example", "GB", "Fintech")
+    await _lead(db_session, "s1", "w2", "Otherzz", "otherzz.example", "GB", "Retail")
+    body = (
+        await client.get("/v1/companies/search", params={"q": "fintech wordzz"}, headers=_headers())
+    ).json()
+    assert [c["domain"] for c in body["items"]] == ["wordzz.example"]
+
+
+async def test_generic_words_do_not_have_to_match(client, db_session):
+    await _lead(db_session, "s1", "g1", "Genzz", "genzz.example", "GB", "Fintech")
+    body = (
+        await client.get(
+            "/v1/companies/search", params={"q": "genzz fintech startups"}, headers=_headers()
+        )
+    ).json()
+    assert [c["domain"] for c in body["items"]] == ["genzz.example"]

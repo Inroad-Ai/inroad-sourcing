@@ -8,6 +8,39 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# With `hiring`, start from domains that have open postings (a few thousand)
+# instead of grouping every lead (hundreds of thousands) and probing each one.
+_HIRING_SEARCH = text(
+    """
+    WITH hiring AS (
+      SELECT d.domain, count(*)::int AS open_jobs
+      FROM sourcing.domain_job_boards d
+      JOIN sourcing.job_postings p ON p.board_id = d.board_id AND p.status = 'open'
+      WHERE CAST(:cursor AS text) IS NULL OR d.domain > :cursor
+      GROUP BY d.domain
+    )
+    SELECT h.domain,
+           coalesce((array_agg(r.company_name ORDER BY r.discovered_at DESC))[1], h.domain) AS name,
+           coalesce(array_agg(DISTINCT r.source) FILTER (WHERE r.source IS NOT NULL), '{}')
+             AS sources,
+           (array_agg(r.country ORDER BY r.discovered_at DESC))[1] AS country,
+           (array_agg(r.industry_hint ORDER BY r.discovered_at DESC)
+              FILTER (WHERE r.industry_hint IS NOT NULL))[1] AS industry,
+           h.open_jobs
+    FROM hiring h
+    LEFT JOIN sourcing.register_discoveries r ON r.domain = h.domain
+    GROUP BY h.domain, h.open_jobs
+    HAVING (CAST(:patterns AS text[]) IS NULL
+            OR (h.domain || ' ' || coalesce(string_agg(r.company_name || ' '
+                || coalesce(r.industry_hint, ''), ' '), ''))
+               ILIKE ALL (CAST(:patterns AS text[])))
+       AND (CAST(:country AS text) IS NULL OR bool_or(r.country = :country))
+       AND (CAST(:source AS text) IS NULL OR bool_or(r.source = :source))
+    ORDER BY h.domain
+    LIMIT :limit
+    """
+)
+
 _SEARCH = text(
     """
     WITH grouped AS (
@@ -19,9 +52,11 @@ _SEARCH = text(
                 FILTER (WHERE industry_hint IS NOT NULL))[1] AS industry
       FROM sourcing.register_discoveries
       WHERE domain IS NOT NULL
-        AND (CAST(:pattern AS text) IS NULL
-             OR company_name ILIKE :pattern OR industry_hint ILIKE :pattern
-             OR domain ILIKE :pattern)
+        AND (CAST(:patterns AS text[]) IS NULL
+             OR NOT EXISTS (
+               SELECT 1 FROM unnest(CAST(:patterns AS text[])) AS w(p)
+               WHERE NOT (company_name ILIKE w.p OR coalesce(industry_hint, '') ILIKE w.p
+                          OR domain ILIKE w.p)))
         AND (CAST(:country AS text) IS NULL OR country = :country)
         AND (CAST(:source AS text) IS NULL OR source = :source)
         AND (CAST(:cursor AS text) IS NULL OR domain > :cursor)
@@ -35,7 +70,6 @@ _SEARCH = text(
       JOIN sourcing.job_postings p ON p.board_id = d.board_id AND p.status = 'open'
       WHERE d.domain = g.domain
     ) j
-    WHERE NOT CAST(:hiring AS boolean) OR j.open_jobs > 0
     ORDER BY g.domain
     LIMIT :limit
     """
@@ -57,6 +91,38 @@ _JOBS = text(
 )
 
 
+# Words that say what kind of thing, not what it does: never required to match.
+_GENERIC = frozenset(
+    {
+        "startup",
+        "startups",
+        "company",
+        "companies",
+        "business",
+        "businesses",
+        "firm",
+        "firms",
+        "provider",
+        "providers",
+        "the",
+        "and",
+        "for",
+        "with",
+        "in",
+        "of",
+        "uk",
+        "us",
+    }
+)
+
+
+def _patterns(q: str | None) -> list[str] | None:
+    """One ILIKE pattern per word (at most 5): every word must match the name,
+    the industry or the domain, so "fintech startups" finds Fintech companies."""
+    words = [w for w in (q or "").split() if len(w) >= 2 and w.lower() not in _GENERIC][:5]
+    return [p for w in words if (p := _pattern(w))] or None
+
+
 def _pattern(q: str | None) -> str | None:
     if not q:
         return None
@@ -75,12 +141,11 @@ async def search(
     limit: int,
 ) -> list[dict[str, Any]]:
     rows = await db.execute(
-        _SEARCH,
+        _HIRING_SEARCH if hiring else _SEARCH,
         {
-            "pattern": _pattern(q),
+            "patterns": _patterns(q),
             "country": country,
             "source": source,
-            "hiring": hiring,
             "cursor": cursor,
             "limit": limit,
         },
