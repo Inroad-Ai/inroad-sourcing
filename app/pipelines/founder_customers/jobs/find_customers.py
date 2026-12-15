@@ -24,6 +24,7 @@ from app.jobs.register_common import API_POLICY
 from app.llm.factory import structured_provider
 from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
+from app.pipelines.founder_customers.core import progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     CUSTOMER_SEARCH_MAX_ATTEMPTS,
@@ -263,10 +264,16 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
         return
 
     brief = CustomerSearchBrief.model_validate(claim.brief)
-    pipeline, closables = _pipeline(ctx.get("redis"))
+    redis = ctx.get("redis")
+    pipeline, closables = _pipeline(redis)
+
+    async def report(event: dict[str, Any]) -> None:
+        if redis is not None:
+            await progress.append(redis, search_id, event)
+
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief)
+            state = await pipeline.run(brief, on_progress=report)
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)
         return
