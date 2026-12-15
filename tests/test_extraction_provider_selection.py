@@ -32,11 +32,12 @@ def _patch_provider_classes(monkeypatch):
         ("GeminiProvider", "gemini"),
         ("GroqProvider", "groq"),
         ("ModelScopeProvider", "modelscope"),
+        ("OpenAIProvider", "openai"),
     ):
         monkeypatch.setattr(research_job, attr, _Stub(label))
 
 
-@pytest.mark.parametrize("name", ["anthropic", "gemini", "groq", "modelscope"])
+@pytest.mark.parametrize("name", ["anthropic", "gemini", "groq", "modelscope", "openai"])
 def test_each_provider_value_builds_its_class(name):
     provider = research_job._extraction_provider(name, DEFAULT_RESEARCH_LIMITS, LLMCallBudget(5))
     assert provider.name == name
@@ -48,11 +49,12 @@ def test_all_selectable_values_are_in_the_allow_set():
         "gemini",
         "groq",
         "modelscope",
+        "openai",
     ]
 
 
 def test_the_openai_compatible_providers_get_the_input_limit():
-    for name in ("groq", "modelscope"):
+    for name in ("groq", "modelscope", "openai"):
         provider = research_job._extraction_provider(
             name, DEFAULT_RESEARCH_LIMITS, LLMCallBudget(5)
         )
@@ -60,7 +62,7 @@ def test_the_openai_compatible_providers_get_the_input_limit():
 
 
 def test_an_unknown_value_is_refused_by_the_allow_set():
-    assert "openai" not in research_job.EXTRACTION_PROVIDERS
+    assert "cohere" not in research_job.EXTRACTION_PROVIDERS
 
 
 def test_the_code_default_stays_anthropic():

@@ -35,8 +35,11 @@ from app.jobs.github_org_intake import cron_job as github_org_intake_cron
 from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
 from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
+from app.jobs.job_board_olostep import cron_job as workinluxembourg_jobs_cron
 from app.jobs.job_description_retention import cron_job as job_description_retention_cron
+from app.jobs.lead_enrichment import cron_jobs as lead_enrichment_cron_jobs
 from app.jobs.nl_ind_intake import cron_job as nl_ind_intake_cron
+from app.jobs.open_source_intakes import cron_jobs as open_source_cron_jobs
 from app.jobs.portfolio_intake import cron_job as portfolio_intake_cron
 from app.jobs.refresh_funding_index import cron_job as refresh_funding_index_cron
 from app.jobs.refresh_job_index import cron_job as refresh_job_index_cron
@@ -51,6 +54,16 @@ from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
 from app.jobs.yc_intake import cron_job as yc_intake_cron
+from app.pipelines.founder_customers.jobs.find_customers import (
+    JOB_TIMEOUT_SECONDS as CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.founder_customers.jobs.find_customers import (
+    SWEEP_INTERVAL_MINUTES as CUSTOMER_SEARCH_SWEEP_MINUTES,
+)
+from app.pipelines.founder_customers.jobs.find_customers import (
+    find_customers,
+    recover_customer_searches,
+)
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -67,6 +80,8 @@ class WorkerSettings:
         collect_company_signals,
         # Company discovery: re-checks COMPANY_DISCOVERY_ENABLED itself.
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
+        func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -106,6 +121,11 @@ class WorkerSettings:
             minute=set(range(1, 60, DISCOVERY_SWEEP_MINUTES)),
             run_at_startup=False,
         ),
+        cron(
+            recover_customer_searches,
+            minute=set(range(2, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.
         # Its fixed job id keeps it to one run at a time across workers.
         hn_intake_cron(),
@@ -134,6 +154,13 @@ class WorkerSettings:
         ats_refresh_cron(),
         # Y Combinator directory: off unless YC_INTAKE_ENABLED.
         yc_intake_cron(),
+        # Free, keyless open-data intakes: each does nothing unless its
+        # <source>_INTAKE_ENABLED flag is on.
+        *open_source_cron_jobs(),
+        # Lead enrichment (YC founders, HN hiring inboxes), no key.
+        *lead_enrichment_cron_jobs(),
+        # Work in Luxembourg (ADEM) offers, rendered by Olostep.
+        workinluxembourg_jobs_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

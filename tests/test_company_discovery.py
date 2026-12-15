@@ -952,7 +952,7 @@ async def test_job_completes_and_grows_the_job_index(sessions, monkeypatch):
     )
     await sessions.flush()
     monkeypatch.setattr(
-        job, "_client", lambda budget: _Closing(FakeSearch(budget, {'"Backend': _HITS[:1]}))
+        job, "_client", lambda budget, *_: _Closing(FakeSearch(budget, {'"Backend': _HITS[:1]}))
     )
     monkeypatch.setattr(job, "_scanner", lambda: FakeBoards(_BOARDS))
     monkeypatch.setattr(job, "PageReader", lambda *_args: FakePages())
@@ -989,7 +989,7 @@ async def test_job_records_provider_refusal(sessions, monkeypatch):
 
     monkeypatch.setattr(settings, "company_discovery_enabled", True)
     monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
-    monkeypatch.setattr(job, "_client", lambda budget: _Closing(Refusing(budget, {})))
+    monkeypatch.setattr(job, "_client", lambda budget, *_: _Closing(Refusing(budget, {})))
     run = await _pending(sessions, "d-2")
     await job.discover_companies({}, str(run.id))
     await sessions.refresh(run)
@@ -1004,7 +1004,7 @@ async def test_job_records_a_search_outage_as_provider_unavailable(sessions, mon
 
     monkeypatch.setattr(settings, "company_discovery_enabled", True)
     monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
-    monkeypatch.setattr(job, "_client", lambda budget: _Closing(_TimingOut(budget, {})))
+    monkeypatch.setattr(job, "_client", lambda budget, *_: _Closing(_TimingOut(budget, {})))
     run = await _pending(sessions, "d-3")
     await job.discover_companies({}, str(run.id))
     await sessions.refresh(run)

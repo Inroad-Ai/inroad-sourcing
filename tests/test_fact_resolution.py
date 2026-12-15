@@ -17,7 +17,7 @@ from app.domain.extraction import (
     VerifiedEvidence,
     identity_key,
 )
-from app.domain.fact_resolution import resolve_facts
+from app.domain.fact_resolution import is_plausible, resolve_facts
 
 
 def _evidence(excerpt: str, *, source_document_id: uuid.UUID | None = None) -> VerifiedEvidence:
@@ -148,3 +148,38 @@ def test_no_conflict_warning_when_only_one_candidate_in_group():
     )
     assert len(validated) == 1
     assert warnings == []
+
+
+def test_different_descriptions_keep_the_best_supported_one_without_a_conflict():
+    one = _candidate(FactType.COMPANY_DESCRIPTION, {"text": "A database company"})
+    two = _candidate(FactType.COMPANY_DESCRIPTION, {"text": "Fully remote"})
+    key = identity_key(FactType.COMPANY_DESCRIPTION, text="x")
+    facts, warnings = resolve_facts(
+        [(one, key, [_evidence("a")]), (two, key, [_evidence("b"), _evidence("c")])],
+        provider="p",
+        model="m",
+    )
+    assert [f.value for f in facts] == [{"text": "Fully remote"}]
+    assert warnings == []
+
+
+def test_a_real_contradiction_is_still_a_conflict():
+    one = _candidate(FactType.FOUNDED_YEAR, {"text": "2014"})
+    two = _candidate(FactType.FOUNDED_YEAR, {"text": "2016"})
+    key = identity_key(FactType.FOUNDED_YEAR, text="x")
+    _, warnings = resolve_facts(
+        [(one, key, [_evidence("a")]), (two, key, [_evidence("b")])], provider="p", model="m"
+    )
+    assert [w.code for w in warnings] == [ExtractionWarningCode.CONFLICTING_FACT]
+
+
+def test_company_size_must_be_a_headcount():
+    assert is_plausible(FactType.COMPANY_SIZE, {"text": "2000+ employees"})
+    assert is_plausible(FactType.COMPANY_SIZE, {"text": "51-200 people"})
+    assert not is_plausible(FactType.COMPANY_SIZE, {"text": "100,000+ GitHub stars"})
+    assert not is_plausible(FactType.COMPANY_SIZE, {"text": "a team of developers"})
+
+
+def test_hiring_status_must_say_something_about_hiring():
+    assert is_plausible(FactType.HIRING_STATUS, {"text": "The company is actively hiring."})
+    assert not is_plausible(FactType.HIRING_STATUS, {"text": "We'd love to talk to you."})

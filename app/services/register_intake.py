@@ -19,3 +19,5 @@ class IntakeOutcome:
     failed: int = 0
     found: int = 0
     stored: int = 0
+    # True when the run stopped because a platform quota was used up.
+    quota_exhausted: bool = False

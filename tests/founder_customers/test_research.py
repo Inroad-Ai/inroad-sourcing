@@ -1,0 +1,441 @@
+"""Step 6: every shortlisted customer's site is read once in code, then one
+model call decides for all of them. The network and the model are faked."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.domain.llm import LLMProviderError, LLMRateLimitError, LLMStructuredResult
+from app.net.fetcher import SafeFetcher
+from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.state import SearchState
+from app.pipelines.founder_customers.jobs import find_customers as job
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+    Proof,
+)
+from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
+from app.pipelines.founder_customers.steps.research import stage as research
+from app.pipelines.founder_customers.steps.research.facts import best_lines, stems
+from app.pipelines.founder_customers.steps.research.page_text import (
+    PageText,
+    from_html,
+    from_markdown,
+    second_page,
+)
+from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts, source_data
+from app.pipelines.founder_customers.steps.research.rules import decide
+from app.pipelines.founder_customers.steps.research.site_reader import READ_POLICY, SiteReader
+from app.pipelines.founder_customers.steps.research.stage import ResearchStage
+from tests.founder_customers.test_plan import BRIEF
+from tests.mock_transport import StreamingMockTransport, streaming_response
+
+POLICY = CustomerSearchPolicy()
+TYPE = "moving-to-containers"
+DOCKER = "We run every service on Docker and train each new engineer on it."
+
+
+def customer(name: str, rank: int = 1, **values) -> FoundCustomer:
+    defaults = dict(
+        kind="company",
+        url=f"https://{name.lower()}.example",
+        customer_type=TYPE,
+        why="Found by job posts.",
+        proof=[],
+        found_by=["job_posts"],
+    )
+    return FoundCustomer(name=name, rank=rank, **{**defaults, **values})
+
+
+def brief(*kinds: str) -> CustomerSearchBrief:
+    return CustomerSearchBrief.model_validate(
+        {**BRIEF, "exclude": {"companies": [], "kinds": list(kinds)}}
+    )
+
+
+def page(text: str, url: str = "https://acme.example") -> PageText:
+    return PageText(url=url, title="Acme", text=text)
+
+
+class FakeSites:
+    def __init__(self, pages: dict[str, PageText]) -> None:
+        self.pages = pages
+        self.calls: list[list[str]] = []
+
+    async def read_all(self, urls, *, seconds):
+        self.calls.append(list(urls.values()))
+        return {n: [self.pages[url]] for n, url in urls.items() if url in self.pages}
+
+    def usage(self):
+        return {}
+
+
+class FakeModel:
+    def __init__(self, *answers) -> None:
+        self.answers = list(answers)
+        self.asked: list[str] = []
+
+    async def generate_structured(self, *, system_prompt, source_data, schema):
+        self.asked.append(source_data)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return LLMStructuredResult(Verdicts(customers=answer), "fake", "fake", 1, 1, 1)
+
+
+async def run(customers, model, sites=None, the_brief=None, policy=POLICY) -> SearchState:
+    state = SearchState(brief=the_brief or brief("giants"), customers=list(customers))
+    await ResearchStage(sites or FakeSites({}), model, policy).run(state)
+    return state
+
+
+# --- the stage ---------------------------------------------------------------------------
+
+
+async def test_one_model_call_decides_for_every_customer():
+    customers = [customer("Acme", 1), customer("Globex", 2), customer("Initech", 3)]
+    sites = FakeSites({"https://acme.example": page(DOCKER)})
+    model = FakeModel(
+        [
+            Verdict(number=1, keep=True, fit="strong", why="It trains engineers.", quote=DOCKER),
+            Verdict(number=2, keep=False, reason="not_a_fit"),
+            Verdict(number=3, size="giant", keep=True),
+        ]
+    )
+
+    state = await run(customers, model, sites)
+
+    assert len(model.asked) == 1 and len(sites.calls) == 1
+    assert all(f"CUSTOMER {n} " in model.asked[0] for n in (1, 2, 3))
+    assert DOCKER in model.asked[0]
+    [kept] = state.customers
+    assert kept.name == "Acme"
+    assert kept.why == "It trains engineers. Found by job posts."
+    assert (kept.proof[0].quote, kept.proof[0].url) == (DOCKER, "https://acme.example")
+    assert dict(state.removed) == {"not_a_fit": 1, "giants": 1}
+
+
+async def test_a_failed_model_keeps_the_list_and_says_so():
+    state = await run([customer("Acme")], FakeModel(LLMProviderError("down")))
+
+    assert [c.name for c in state.customers] == ["Acme"]
+    assert state.notes == [research.NOT_CHECKED_NOTE]
+
+
+async def test_without_a_model_no_site_is_read():
+    sites = FakeSites({})
+    state = await run([customer("Acme")], None, sites)
+
+    assert sites.calls == [] and len(state.customers) == 1
+    assert state.notes == [research.NOT_CHECKED_NOTE]
+
+
+async def test_a_rate_limit_is_waited_out_once(monkeypatch):
+    policy = CustomerSearchPolicy(rate_limit_wait_seconds=0)
+    model = FakeModel(LLMRateLimitError("slow down"), [Verdict(number=1, keep=True)])
+
+    state = await run([customer("Acme")], model, policy=policy)
+
+    assert len(model.asked) == 2 and state.notes == []
+
+
+async def test_no_customers_spends_nothing():
+    model, sites = FakeModel(), FakeSites({})
+    await run([], model, sites)
+    assert model.asked == [] and sites.calls == []
+
+
+async def test_at_most_twenty_of_a_kind_are_shown_and_kinds_take_turns():
+    customers = [customer(f"C{i}", i) for i in range(1, 26)]
+    customers.append(customer("Group", 1, kind="community", customer_type="devops-communities"))
+    model = FakeModel([Verdict(number=n, keep=True) for n in range(1, 27)])
+
+    state = await run(customers, model)
+
+    assert len(state.customers) == 21
+    assert [c.name for c in state.customers[:3]] == ["C1", "Group", "C2"]
+    assert [c.rank for c in state.customers] == list(range(1, 22))
+
+
+async def test_every_customer_the_search_can_find_fits_in_the_one_call():
+    """90 customers with full pages: the limits are set for this."""
+    text = "\n".join(f"Line {i} about Docker containers and our platform team." for i in range(60))
+    customers = [customer(f"Company{i}", i) for i in range(1, 91)]
+    sites = FakeSites({c.url: page(text, c.url) for c in customers})
+    model = FakeModel([Verdict(number=n, keep=True) for n in range(1, 91)])
+
+    state = await run(customers, model, sites)
+
+    assert "CUSTOMER 90 " in model.asked[0]
+    assert len(model.asked[0].encode()) < POLICY.decide_max_input
+    assert state.usage["customers_checked"] == 90 and state.notes == []
+
+
+async def test_a_domain_name_becomes_the_name_the_site_declares():
+    sites = FakeSites(
+        {"https://okta.com": PageText("https://okta.com", site_name="Okta", text=DOCKER)}
+    )
+    found = customer("okta.com", url="https://okta.com")
+
+    state = await run([found], FakeModel([Verdict(number=1, keep=True)]), sites)
+
+    assert state.customers[0].name == "Okta"
+
+
+async def test_a_title_gives_the_name_when_the_site_declares_none():
+    title = "Secure identity for everyone | Okta"
+    sites = FakeSites({"https://okta.com": PageText("https://okta.com", title=title, text=DOCKER)})
+    found = customer("okta.com", url="https://okta.com")
+
+    state = await run([found], FakeModel([Verdict(number=1, keep=True)]), sites)
+
+    assert state.customers[0].name == "Okta"
+
+
+# --- the rules -----------------------------------------------------------------------------
+
+
+def verdict_on(
+    verdict: Verdict | None, found: FoundCustomer | None = None, *, excluded=(), lines=(DOCKER,)
+):
+    facts = CustomerFacts(1, found or customer("Acme"), tuple(lines))
+    return decide(
+        [facts],
+        [verdict] if verdict else [],
+        pages={1: [page("\n".join(lines))]},
+        excluded_kinds=excluded,
+        max_quote_chars=300,
+        max_proofs=3,
+        giant_staff=2_000,
+    )
+
+
+def test_a_made_up_quote_never_becomes_proof():
+    made_up = Verdict(
+        number=1, keep=True, fit="strong", why="They want it.", quote="We need LabSprint today."
+    )
+    [kept], _, _ = verdict_on(made_up)
+    assert kept.proof == [] and kept.why == "Found by job posts."
+
+
+def test_a_quote_from_how_it_was_found_backs_the_reason_without_a_second_proof():
+    found = customer("Acme", proof=[Proof(quote=DOCKER, url="https://jobs.example/1")])
+    verdict = Verdict(number=1, keep=True, why="It trains engineers.", quote=DOCKER)
+    [kept], _, _ = verdict_on(verdict, found, lines=())
+    assert len(kept.proof) == 1 and kept.why.startswith("It trains engineers.")
+
+
+@pytest.mark.parametrize("reason", ["giant", "chain", "agency", "government"])
+def test_a_kind_is_removed_only_when_the_founder_excluded_it(reason):
+    removes = Verdict(number=1, keep=False, reason=reason)
+    assert len(verdict_on(removes)[0]) == 1
+    word = {"giant": "giants", "chain": "chains", "agency": "agencies"}.get(reason, reason)
+    kept, removed, _ = verdict_on(removes, excluded=[word])
+    assert kept == [] and removed == {word: 1}
+
+
+def test_size_removes_a_giant_only_when_giants_are_excluded():
+    giant = Verdict(number=1, size="giant", keep=True)
+    assert verdict_on(giant)[1] == {}
+    assert verdict_on(giant, excluded=["giants"])[1] == {"giants": 1}
+
+
+def test_a_staff_estimate_also_makes_a_giant():
+    big = Verdict(number=1, size="normal", staff=5_000, keep=True)
+    assert verdict_on(big, excluded=["giants"])[1] == {"giants": 1}
+    small = Verdict(number=1, size="normal", staff=300, keep=True)
+    assert verdict_on(small, excluded=["giants"])[1] == {}
+
+
+def test_a_community_is_never_removed_as_a_competitor():
+    group = customer("Docker Lahore", kind="community")
+    wrong = Verdict(number=1, keep=False, reason="competitor")
+    assert len(verdict_on(wrong, group)[0]) == 1
+    off_topic = Verdict(number=1, keep=False, reason="not_a_fit")
+    assert verdict_on(off_topic, group)[1] == {"not_a_fit": 1}
+
+
+def test_a_customer_the_model_forgot_stays():
+    kept, removed, missing = verdict_on(None)
+    assert len(kept) == 1 and not removed and missing == 1
+
+
+def test_customers_shown_to_fit_come_first():
+    facts = [CustomerFacts(n, customer(f"C{n}", n), (DOCKER,)) for n in (1, 2, 3)]
+    verdicts = [
+        Verdict(number=1, keep=True, fit="possible"),
+        Verdict(number=3, keep=True, fit="strong", why="It trains engineers.", quote=DOCKER),
+    ]
+    kept, _, _ = decide(
+        facts,
+        verdicts,
+        pages={3: [page(DOCKER)]},
+        excluded_kinds=(),
+        max_quote_chars=300,
+        max_proofs=3,
+        giant_staff=2_000,
+    )
+    assert [(c.name, c.rank) for c in kept] == [("C3", 1), ("C1", 2), ("C2", 3)]
+
+
+# --- what the model is shown -----------------------------------------------------------------
+
+
+def test_the_lines_that_matter_are_picked_and_kept_in_page_order():
+    text = "\n".join(
+        [
+            "Welcome to our lovely website, please look around.",
+            "Founded in 2012, we have 40 employees.",
+            "Subscribe to the newsletter for weekly recipes.",
+            DOCKER,
+        ]
+    )
+    lines = best_lines([page(text)], stems(["Docker training for engineers"]), max_chars=120)
+    assert lines == ["Founded in 2012, we have 40 employees.", DOCKER]
+
+
+def test_an_unread_site_is_said_to_be_unread():
+    data, _ = source_data(brief(), [], [CustomerFacts(1, customer("Acme"))], max_bytes=5000)
+    assert "PAGE: not read" in data
+
+
+def test_the_room_is_shared_so_the_last_customer_is_shown_too():
+    facts = [CustomerFacts(n, customer(f"C{n}"), (DOCKER,) * 50) for n in range(1, 11)]
+    data, sent = source_data(brief(), [], facts, max_bytes=6000)
+    assert len(sent) == 10 and len(data.encode()) <= 6000
+
+
+# --- reading pages ------------------------------------------------------------------------------
+
+HOME = f"""<html><head><title>Acme</title><meta name="description" content="Labs for teams">
+<meta property="og:site_name" content="Acme Inc"><script>var secret = "never text"</script></head>
+<body><a href="/pricing">Pricing</a><a href="/about-us">About us</a>
+<a href="https://other.example/about">About them</a><p>{DOCKER}</p><p>{"More text. " * 30}</p>
+</body></html>"""
+
+
+def test_html_becomes_text_without_scripts():
+    read = from_html(HOME, "https://acme.example")
+    assert (read.title, read.description, read.site_name) == ("Acme", "Labs for teams", "Acme Inc")
+    assert DOCKER in read.text and "never text" not in read.text
+
+
+def test_menu_links_stay_separate_words():
+    read = from_html("<ul><li><a>Salads</a><a>Pizza</a><span>Wine</span></li></ul>", "u")
+    assert read.text == "Salads Pizza Wine"
+
+
+def test_the_second_page_is_the_sites_own_about_page():
+    assert second_page(HOME, "https://acme.example/") == "https://acme.example/about-us"
+
+
+def test_markdown_loses_links_and_marks():
+    read = from_markdown("# Hello\n![logo](x.png) We are [Acme](https://a.example)", "u")
+    assert read.text == "Hello\nWe are Acme"
+
+
+class Site:
+    def __init__(self, robots: str = "", pages: dict[str, str] | None = None) -> None:
+        self.robots, self.pages, self.paths = robots, pages or {}, []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.paths.append(path)
+        if path == "/robots.txt":
+            return streaming_response(
+                200, content=self.robots.encode(), headers={"content-type": "text/plain"}
+            )
+        if path not in self.pages:
+            return streaming_response(404, content=b"", headers={"content-type": "text/html"})
+        return streaming_response(
+            200, content=self.pages[path].encode(), headers={"content-type": "text/html"}
+        )
+
+
+class FakeRendered:
+    def __init__(self, markdown: str | None = None) -> None:
+        self.markdown, self.urls = markdown, []
+
+    async def read(self, url):
+        self.urls.append(url)
+        return self.markdown
+
+
+class MemoryCache:
+    def __init__(self) -> None:
+        self.held: dict[str, str] = {}
+
+    async def get(self, key):
+        return self.held.get(key)
+
+    async def set(self, key, value, ttl_seconds):
+        self.held[key] = value
+
+
+async def read(site: Site, url="https://acme.example", rendered=None, cache=None):
+    fetcher = SafeFetcher(READ_POLICY, transport=StreamingMockTransport(site.handle))
+    reader = SiteReader(fetcher, rendered, cache)
+    try:
+        return await reader.read_all({1: url}, seconds=10), reader
+    finally:
+        await reader.aclose()
+
+
+async def test_the_home_and_about_pages_are_read():
+    site = Site(pages={"": HOME, "/": HOME, "/about-us": f"<p>{'We are ten people. ' * 20}</p>"})
+    found, reader = await read(site)
+    assert [p.url for p in found[1]] == ["https://acme.example", "https://acme.example/about-us"]
+    assert reader.usage()["sites_read"] == 1
+
+
+async def test_robots_txt_is_respected_and_olostep_does_not_go_around_it():
+    site, rendered = Site(robots="User-agent: *\nDisallow: /", pages={"/": HOME}), FakeRendered("x")
+    found, reader = await read(site, rendered=rendered)
+    assert found == {} and site.paths == ["/robots.txt"] and rendered.urls == []
+    assert reader.usage()["sites_unread"] == 1
+
+
+async def test_a_page_that_needs_a_browser_is_read_by_olostep():
+    site = Site(pages={"/": "<html><body><div id=root></div></body></html>"})
+    found, _ = await read(site, rendered=FakeRendered(DOCKER * 5))
+    assert DOCKER in found[1][0].text
+
+
+async def test_a_dead_site_is_never_sent_to_olostep():
+    rendered = FakeRendered(DOCKER * 5)
+    found, _ = await read(Site(pages={}), rendered=rendered)
+    assert found == {} and rendered.urls == []
+
+
+async def test_a_site_that_fails_in_olostep_does_not_switch_searches_off():
+    class Gate:
+        def __init__(self):
+            self.calls = []
+
+        async def before_call(self):
+            self.calls.append("before")
+
+        async def record_failure(self):
+            self.calls.append("failure")
+
+    gate = Gate()
+    site_gate = job._SiteGate(gate)
+    await site_gate.before_call()
+    await site_gate.record_failure()
+    assert gate.calls == ["before"]
+
+
+async def test_a_groups_page_on_a_shared_site_is_the_only_one_read():
+    site = Site(pages={"/docker-lahore": HOME, "/about-us": HOME})
+    found, _ = await read(site, "https://meetup.example/docker-lahore")
+    assert len(found[1]) == 1
+
+
+async def test_a_site_read_today_is_not_read_again():
+    site, cache = Site(pages={"/": HOME, "": HOME}), MemoryCache()
+    first, _ = await read(site, cache=cache)
+    asked = len(site.paths)
+    again, _ = await read(site, cache=cache)
+    assert again == first and len(site.paths) == asked

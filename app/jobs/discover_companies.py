@@ -15,6 +15,7 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
+from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import company_discovery_run as discovery_db
 from app.db import job_ingest as job_ingest_db
@@ -79,13 +80,14 @@ def _sessions():
     return async_session_factory()
 
 
-def _client(budget: OlostepCallBudget) -> OlostepClient:
+def _client(budget: OlostepCallBudget, redis: Any = None) -> OlostepClient:
     """Looked up at call time so the local worker can swap in a mock."""
     return OlostepClient(
         api_key=settings.olostep_api_key.get_secret_value(),
         base_url=settings.olostep_base_url,
         budget=budget,
         timeout_seconds=settings.olostep_timeout_seconds,
+        gate=olostep_gate(redis),
     )
 
 
@@ -187,6 +189,44 @@ def _recorder(claim: discovery_db.DiscoveryClaim) -> RecordScan:
     return record
 
 
+def new_client(budget: OlostepCallBudget, redis: Any = None) -> OlostepClient:
+    """For other jobs that run discovery: the same client, under their budget."""
+    return _client(budget, redis)
+
+
+def new_page_fetcher() -> SafeFetcher:
+    """For other jobs that run discovery; the caller closes it."""
+    return _page_fetcher()
+
+
+def build_service(
+    *,
+    client: OlostepClient,
+    budget: OlostepCallBudget,
+    redis: Any,
+    page_fetcher: SafeFetcher,
+    record: RecordScan | None = None,
+    open_web: OpenWebReader | None = None,
+) -> CompanyDiscoveryService:
+    """The discovery service with its real lookups. Also used by
+    app/pipelines/founder_customers, which records no board scans and has no
+    discovery run to hold."""
+    return CompanyDiscoveryService(
+        search=client,
+        budget=budget,
+        known_board=_known_board,
+        scanner=_scanner(),
+        pages=PageReader(page_fetcher, PROOF_POLICY),
+        record=record,
+        index=_index,
+        hn_headers=_hn_headers,
+        uk_sponsor=_uk_sponsor,
+        open_web=open_web,
+        runtime_search=_runtime_search(),
+        cache=RedisOlostepCache(redis) if redis is not None else None,
+    )
+
+
 async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
     run_uuid = UUID(run_id)
     async with _sessions() as db:
@@ -210,22 +250,16 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
 
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
     llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
-    client = _client(budget)
-    page_fetcher = _page_fetcher()
     redis = ctx.get("redis")
-    service = CompanyDiscoveryService(
-        search=client,
+    client = _client(budget, redis)
+    page_fetcher = _page_fetcher()
+    service = build_service(
+        client=client,
         budget=budget,
-        known_board=_known_board,
-        scanner=_scanner(),
-        pages=PageReader(page_fetcher, PROOF_POLICY),
+        redis=redis,
+        page_fetcher=page_fetcher,
         record=_recorder(claim),
-        index=_index,
-        hn_headers=_hn_headers,
-        uk_sponsor=_uk_sponsor,
         open_web=_open_web_reader(llm_budget),
-        runtime_search=_runtime_search(),
-        cache=RedisOlostepCache(redis) if redis is not None else None,
     )
     try:
         async with asyncio.timeout(DEFAULT_DISCOVERY_POLICY.deadline_seconds):

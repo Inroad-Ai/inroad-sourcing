@@ -38,7 +38,11 @@ class Settings(BaseSettings):
     # non-env-driven application-policy limits (max_documents, etc).
     # Which StructuredLLMProvider research extraction uses. Only the chosen
     # provider's key is needed.
-    llm_provider: Literal["anthropic", "gemini", "groq", "modelscope"] = "anthropic"
+    llm_provider: Literal["anthropic", "gemini", "groq", "modelscope", "openai"] = "anthropic"
+    # Optional second provider, used only while the first is rate-limited or
+    # down (app/llm/failover_provider.py). Needs its own key and model; unset
+    # or unusable, research runs on the first alone.
+    llm_fallback_provider: Literal["", "anthropic", "gemini", "groq", "modelscope", "openai"] = ""
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-4-5-20251001"
     gemini_api_key: str = ""
@@ -47,6 +51,8 @@ class Settings(BaseSettings):
     # Groq and ModelScope, both OpenAI-compatible (app/llm/groq_provider.py,
     # app/llm/modelscope_provider.py). Keys are SecretStr, never logged; no
     # model default, same as GEMINI_MODEL - name one your key can use.
+    openai_api_key: SecretStr = SecretStr("")
+    openai_model: str = "gpt-4o-mini"
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = ""
     modelscope_api_key: SecretStr = SecretStr("")
@@ -80,6 +86,13 @@ class Settings(BaseSettings):
     olostep_base_url: str = "https://api.olostep.com/v1"
     olostep_timeout_seconds: float = 30.0
     olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
+    # Shared across every run and worker (Redis). 0 = no daily cap. Credits
+    # are spent by the call, so this is the hard stop on the monthly bill.
+    olostep_max_calls_per_day: int = Field(default=0, ge=0)
+    # Consecutive failures (timeouts, 5xx, 504) that open the breaker, and how
+    # long it then refuses calls before letting one probe through.
+    olostep_breaker_threshold: int = Field(default=3, ge=1)
+    olostep_breaker_cooldown_seconds: int = Field(default=300, ge=1)
 
     # Public company discovery (app/services/company_discovery.py): open-web
     # searches through Olostep for companies matching a structured request.
@@ -89,6 +102,16 @@ class Settings(BaseSettings):
     company_discovery_enabled: bool = False
     company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
+
+    # Customer search for the founder journey (app/pipelines/founder_customers/):
+    # competitors, then customers, for a product brief from inroad-api. Off
+    # by default; the job re-checks it. The research caller allow-lists and
+    # scopes apply.
+    customer_search_enabled: bool = False
+    # Local places for it, read from Overture Maps' public files with DuckDB
+    # (app/pipelines/founder_customers/steps/places/overture.py) and copied once per city.
+    customer_search_places_enabled: bool = False
+    customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND
     # the provider's flag, and must not be enabled before every gate in
@@ -145,6 +168,42 @@ class Settings(BaseSettings):
     # Turns register leads into domains (a verified name search), then starts
     # research for each. Needs OLOSTEP_API_KEY; re-checked on every run.
     register_processing_enabled: bool = False
+    # Free open-data intakes (app/discovery/open_sources/). Each is off by
+    # default; its cron then does nothing, and re-checks on every run.
+    norway_brreg_intake_enabled: bool = False
+    finland_prh_intake_enabled: bool = False
+    czech_ares_intake_enabled: bool = False
+    estonia_ariregister_intake_enabled: bool = False
+    gleif_lei_intake_enabled: bool = False
+    eu_cordis_intake_enabled: bool = False
+    us_usaspending_intake_enabled: bool = False
+    eu_ted_intake_enabled: bool = False
+    france_sirene_intake_enabled: bool = False
+    israel_companies_intake_enabled: bool = False
+    eic_accelerator_intake_enabled: bool = False
+    ats_board_list_intake_enabled: bool = False
+    nih_reporter_intake_enabled: bool = False
+    innovate_uk_intake_enabled: bool = False
+    wikidata_founders_intake_enabled: bool = False
+    remotive_jobs_intake_enabled: bool = False
+    remoteok_jobs_intake_enabled: bool = False
+    # Enrichment crons for existing leads (no key; each capped per day).
+    yc_founders_enabled: bool = False
+    hn_hiring_contacts_enabled: bool = False
+    jobboard_deutschland_intake_enabled: bool = False
+    # Free job feeds (app/discovery/open_sources/job_feeds.py), no key.
+    jobtech_se_intake_enabled: bool = False
+    weworkremotely_intake_enabled: bool = False
+    himalayas_intake_enabled: bool = False
+    jobicy_intake_enabled: bool = False
+    workingnomads_intake_enabled: bool = False
+    myjobmag_intake_enabled: bool = False
+    nodesk_intake_enabled: bool = False
+    landingjobs_intake_enabled: bool = False
+    # Rendered through Olostep (needs OLOSTEP_API_KEY); 10 renders a day.
+    workinluxembourg_jobs_enabled: bool = False
+    # Keys for keyed open-data sources and tools. SecretStr: never logged.
+    insee_sirene_api_key: SecretStr = SecretStr("")
     # Keys for the two keyed sources. SecretStr: never logged or echoed.
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")

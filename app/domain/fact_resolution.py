@@ -5,13 +5,54 @@ out of scope for this PR; both candidates are preserved)."""
 
 from __future__ import annotations
 
+import re
+
 from app.domain.extraction import (
     CandidateFact,
     ExtractionWarning,
     ExtractionWarningCode,
+    FactType,
     ValidatedFact,
     VerifiedEvidence,
 )
+
+# Different pages word these differently without disagreeing, so they are not
+# conflicts: one value is kept (the one with the most evidence, the earliest on
+# a tie). Workplace policy covers several aspects and keeps every value.
+_ONE_BEST = frozenset(
+    {
+        FactType.COMPANY_DESCRIPTION,
+        FactType.MISSION,
+        FactType.BUSINESS_MODEL,
+        FactType.HIRING_STATUS,
+    }
+)
+_NEVER_CONFLICT = _ONE_BEST | {FactType.WORKPLACE_POLICY}
+
+_HEADCOUNT = re.compile(
+    r"\d[\d,.]*\s*(?:k|\+|-\s*\d[\d,.]*)?\s*(?:full[- ]time\s+)?"
+    r"(?:employees|people|team members|teammates|staff|colleagues|professionals|workers)\b",
+    re.IGNORECASE,
+)
+_HIRING = re.compile(
+    r"\b(hiring|open (?:roles|positions|jobs)|openings|we.re growing|join (?:us|our)|"
+    r"(?:looking|searching) for|recruiting|vacanc|careers?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_plausible(fact_type: FactType, value: dict) -> bool:
+    """Whether a claim is the right kind of thing for its type: a headcount
+    for company size ("100,000+ GitHub stars" is not one), a hiring statement
+    for hiring status ("We'd love to talk to you" is not one)."""
+    text = value.get("text")
+    if not isinstance(text, str):
+        return True
+    if fact_type is FactType.COMPANY_SIZE:
+        return bool(_HEADCOUNT.search(text))
+    if fact_type is FactType.HIRING_STATUS:
+        return bool(_HIRING.search(text))
+    return True
 
 
 def _values_equal(a: dict, b: dict) -> bool:
@@ -54,7 +95,9 @@ def resolve_facts(
                 merged_by_value[value_sig] = (candidate.value, list(evidence))
 
         distinct_values = list(merged_by_value.values())
-        if len(distinct_values) > 1:
+        if fact_type in _ONE_BEST and len(distinct_values) > 1:
+            distinct_values = [max(distinct_values, key=lambda item: len(item[1]))]
+        if len(distinct_values) > 1 and fact_type not in _NEVER_CONFLICT:
             warnings.append(
                 ExtractionWarning(
                     code=ExtractionWarningCode.CONFLICTING_FACT,
