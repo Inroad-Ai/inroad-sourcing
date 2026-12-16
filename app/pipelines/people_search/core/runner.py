@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Protocol
+
+from app.domain.llm import LLMCallBudget
+from app.pipelines.people_search.core import progress
+from app.pipelines.people_search.core.stage import Stage
+from app.pipelines.people_search.core.state import SearchState
+from app.pipelines.people_search.schemas.search import PeopleSearchBrief
+
+logger = logging.getLogger(__name__)
+
+ProgressReport = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class UsageMeter(Protocol):
+    """Anything that spends on a provider. "olostep_credits" is summed."""
+
+    def usage(self) -> dict[str, int]: ...
+
+
+class PeopleSearchPipeline:
+    def __init__(
+        self,
+        stages: Sequence[Stage],
+        *,
+        llm_budget: LLMCallBudget | None = None,
+        meters: Sequence[UsageMeter] = (),
+    ) -> None:
+        self._stages = list(stages)
+        self._llm_budget = llm_budget
+        self._meters = list(meters)
+
+    async def run(
+        self, brief: PeopleSearchBrief, on_progress: ProgressReport | None = None
+    ) -> SearchState:
+        state = SearchState(brief=brief, plan=brief.plan)
+
+        async def report(event: dict[str, Any]) -> None:
+            if on_progress is None:
+                return
+            try:
+                await on_progress(event)
+            except Exception:  # noqa: BLE001 - progress never fails a search
+                logger.warning("people_search.progress_failed")
+
+        for stage in self._stages:
+            if state.stopped:
+                break
+            label = progress.LABELS.get(stage.name, stage.name)
+            await report({"stage": stage.name, "state": "started", "label": label})
+            started = time.perf_counter()
+            await stage.run(state)
+            state.timings.append(
+                {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
+            )
+            await report(
+                {
+                    "stage": stage.name,
+                    "state": "done",
+                    "label": label,
+                    "detail": progress.summary(stage.name, state),
+                }
+            )
+        state.usage.update(_usage(self._llm_budget, self._meters))
+        return state
+
+
+def _usage(budget: LLMCallBudget | None, meters: Sequence[UsageMeter]) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for meter in meters:
+        for key, value in meter.usage().items():
+            merged[key] = merged.get(key, 0) + value
+    return {
+        "olostep_credits": merged.get("olostep_credits", 0),
+        "olostep_searches": merged.get("olostep_searches", 0),
+        "olostep_reads": merged.get("olostep_page_reads", 0),
+        "llm_calls": budget.calls if budget is not None else 0,
+        # inroad-api reads team pages and counts the empty ones itself.
+        "team_pages_empty": 0,
+        "web_search_cache_hits": merged.get("web_search_cache_hits", 0),
+        "page_read_cache_hits": merged.get("page_read_cache_hits", 0),
+    }
+
+
+def result_to_dict(state: SearchState) -> dict[str, Any]:
+    """The stored result: what GET /v1/people-searches/{id} reads back."""
+    return {
+        "companies": [c.model_dump(mode="json") for c in state.companies],
+        "people": [p.model_dump(mode="json") for p in state.people],
+        "removed": dict(state.removed),
+        "notes": state.notes,
+        "usage": state.usage,
+        "needs_detail": state.needs_detail,
+        "timings": state.timings,
+    }
+
+
+def plan_to_dict(state: SearchState) -> dict[str, Any] | None:
+    return state.plan.model_dump(mode="json") if state.plan is not None else None
