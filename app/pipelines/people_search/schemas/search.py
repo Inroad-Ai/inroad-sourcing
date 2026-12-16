@@ -67,6 +67,8 @@ class FoundPerson(BaseModel):
     org: str | None = None
     org_domain: str | None = None
     place: str | None = None
+    # Only an address the person published themselves (a public GitHub email).
+    email: str | None = None
     links: PersonLinks = Field(default_factory=PersonLinks)
     sources: list[PersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)

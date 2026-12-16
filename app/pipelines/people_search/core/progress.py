@@ -17,6 +17,7 @@ LABELS = {
     "plan": "Planning the search",
     "search": "Searching the web",
     "pages": "Reading pages",
+    "github": "Looking for developers on GitHub",
     "gates": "Checking people",
 }
 
@@ -34,6 +35,8 @@ def summary(stage: str, state: SearchState) -> str:
         return _count(len(state.hits), "result", "results") + " kept"
     if stage == "pages":
         return _count(len(state.people), "person named", "people named")
+    if stage == "github":
+        return _count(len(state.people), "person found", "people found") + " so far"
     return _count(len(state.people), "person", "people") + " kept"
 
 

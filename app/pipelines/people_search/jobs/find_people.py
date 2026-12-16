@@ -18,6 +18,7 @@ from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
+from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
 from app.pipelines.people_search.core import progress
 from app.pipelines.people_search.core.policy import (
@@ -37,6 +38,7 @@ from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
+from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,20 @@ def _olostep(budget: OlostepCallBudget, redis: Any) -> OlostepClient | None:
     )
 
 
+def _github_fetcher() -> SafeFetcher | None:
+    """GitHub's API works without a token, at lower limits. Looked up at call
+    time so tests can leave GitHub out or swap the transport."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "inroad-sourcing",
+    }
+    token = settings.github_token.get_secret_value()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return SafeFetcher(FETCH_POLICY, extra_headers=headers)
+
+
 def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, list[Closable]]:
     """Looked up at call time so tests can swap it. Budgets are per round, so
     credits never pass the round's cap."""
@@ -99,8 +115,14 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         closables.append(page_client)
         pages = PageReads(page_client, page_budget, cache)
         meters += [search, pages]
+    github = None
+    github_fetcher = _github_fetcher()
+    if github_fetcher is not None:
+        closables.append(github_fetcher)
+        github = GithubStage(github_fetcher, policy)
+        meters.append(github)
     stages = default_stages(
-        llm=llm, llm_budget=llm_budget, search=search, pages=pages, policy=policy
+        llm=llm, llm_budget=llm_budget, search=search, pages=pages, policy=policy, github=github
     )
     return PeopleSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 

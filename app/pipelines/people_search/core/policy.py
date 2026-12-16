@@ -41,6 +41,9 @@ class PeopleSearchPolicy:
     max_widen_prompts: int = 3
     max_term_chars: int = 80
     rate_limit_wait_seconds: float = 20.0
+    # GitHub developers (free): user searches per round, then profiles read.
+    max_github_searches: int = 2
+    max_github_profiles: int = 10
 
     def __post_init__(self) -> None:
         for searches, reads, cap in (

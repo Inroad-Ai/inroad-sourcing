@@ -109,6 +109,8 @@ def merge(into: FoundPerson, other: FoundPerson) -> None:
     into.title = into.title or other.title
     into.org = into.org or other.org
     into.org_domain = into.org_domain or other.org_domain
+    into.place = into.place or other.place
+    into.email = into.email or other.email
     for field in ("website", "linkedin", "github"):
         if getattr(into.links, field) is None:
             setattr(into.links, field, getattr(other.links, field))
