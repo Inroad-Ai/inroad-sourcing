@@ -37,10 +37,11 @@ class PlanStage:
         if brief.plan is not None:
             plan = check_plan(brief.plan, brief, self._policy)
         else:
-            plan = await self._model_plan(state)
-            if plan is None:
-                plan = fallback_plan(brief, self._policy)
+            planned = await self._model_plan(state)
+            if planned is None:
+                planned = fallback_plan(brief, self._policy)
                 state.notes.append(FALLBACK_NOTE)
+            plan = planned
         state.plan = plan
         if plan.too_vague:
             state.needs_detail = True

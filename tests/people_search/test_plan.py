@@ -31,7 +31,7 @@ async def test_the_model_plan_is_checked_by_code():
 
     assert state.plan is not None
     assert state.plan.kinds == ["product_design_marketing"]
-    assert (state.place, state.roles) == ("Karachi", ["Product Manager"])
+    assert (state.place, state.roles) == ("Karachi", ["Product Manager", "PM"])
     # The user's words go only in the data, never in the instructions.
     _, system, data = model.calls[0]
     assert "fintech startups" in data and "fintech startups" not in system
@@ -100,7 +100,8 @@ def test_rounds_widen_the_place_then_the_roles():
     plan = SearchPlan.model_validate(PLAN)
 
     assert [round_place(plan, r) for r in (0, 1, 2)] == ["Karachi", "Pakistan", "Pakistan"]
-    assert round_roles(plan, 1) == ["Product Manager"]
+    # Synonyms count as the role in every round; round 2 also searches by them.
+    assert round_roles(plan, 0) == ["Product Manager", "PM"]
     assert round_roles(plan, 2) == ["Product Manager", "PM"]
     # The model's own place is swapped for the round's.
     assert round_queries(plan, 1, "Pakistan", POLICY) == [

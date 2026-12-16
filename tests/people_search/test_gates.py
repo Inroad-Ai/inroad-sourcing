@@ -74,6 +74,12 @@ async def test_each_rule_lets_a_good_person_through(good):
     assert [p.name for p in state.people] == [good.name]
 
 
+async def test_a_modifier_in_the_role_is_not_required():
+    state = await gate(person(title="Co-founder & CEO"), roles=("Startup Founder",))
+
+    assert [p.name for p in state.people] == ["Ayesha Khan"]
+
+
 async def test_investors_stay_when_the_plan_asks_for_them():
     state = await gate(person(title="Investor"), kinds=["investor"], roles=())
 
