@@ -95,7 +95,9 @@ def round_place(plan: SearchPlan, round_: int) -> str | None:
 
 
 def round_roles(plan: SearchPlan, round_: int) -> list[str]:
-    return plan.roles + plan.role_synonyms if round_ >= 2 else list(plan.roles)
+    """The titles a person may hold: the roles and their synonyms in every
+    round. Round 2 also searches by the synonyms (round_queries)."""
+    return plan.roles + plan.role_synonyms
 
 
 def round_queries(
