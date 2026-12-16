@@ -7,6 +7,7 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.stage import Stage
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.gates.stage import GatesStage
+from app.pipelines.people_search.steps.github.stage import GithubStage
 from app.pipelines.people_search.steps.pages.stage import PagesStage
 from app.pipelines.people_search.steps.plan.stage import PlanStage
 from app.pipelines.people_search.steps.search.stage import SearchStage
@@ -19,10 +20,14 @@ def default_stages(
     search: WebSearch | None,
     pages: PageReads | None,
     policy: PeopleSearchPolicy,
+    github: GithubStage | None = None,
 ) -> list[Stage]:
-    return [
+    stages: list[Stage] = [
         PlanStage(llm, policy),
         SearchStage(search, policy),
         PagesStage(pages, llm, llm_budget, policy),
-        GatesStage(policy),
     ]
+    if github is not None:
+        stages.append(github)
+    stages.append(GatesStage(policy))
+    return stages

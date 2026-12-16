@@ -26,11 +26,14 @@ class GatesStage:
         skip_domains = {d.lower() for d in brief.skip_domains}
         checked: dict[str, FoundPerson] = {}
         for person in state.people:
+            # A GitHub profile has no job title; the search found them by
+            # language and place, so the title checks do not apply.
+            github_only = person.found_by == ["github"]
             reason = (
                 rules.real_name(person)
                 or rules.name_in_quote(person)
-                or rules.has_title_or_org(person)
-                or rules.role_fit(person, state.roles)
+                or (None if github_only else rules.has_title_or_org(person))
+                or (None if github_only else rules.role_fit(person, state.roles))
                 or rules.not_skipped(person, skip_names, skip_domains)
                 or rules.wanted_kind(person, kinds)
                 or rules.not_left_out(person, brief.leave_out)

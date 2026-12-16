@@ -83,6 +83,9 @@ def _usage(budget: LLMCallBudget | None, meters: Sequence[UsageMeter]) -> dict[s
         "team_pages_empty": 0,
         "web_search_cache_hits": merged.get("web_search_cache_hits", 0),
         "page_read_cache_hits": merged.get("page_read_cache_hits", 0),
+        # Free: GitHub's API costs no credits.
+        "github_searches": merged.get("github_searches", 0),
+        "github_profiles": merged.get("github_profiles", 0),
     }
 
 
