@@ -1,0 +1,214 @@
+"""arq job for a people search. Claims the search, runs the stages under the
+policy's deadline, and records the outcome with the claim held. Re-checks
+the enable flag at run time. Olostep goes through the shared gate and Redis
+cache, as the customer search does."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+from typing import Any, Protocol
+from uuid import UUID
+
+from app.core.database import async_session_factory
+from app.core.olostep_cache import RedisOlostepCache
+from app.core.olostep_gate import olostep_gate
+from app.core.settings import settings
+from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
+from app.domain.olostep import OlostepCallBudget
+from app.llm.factory import structured_provider
+from app.net.fetcher import SafeFetcher
+from app.net.olostep import OlostepClient
+from app.pipelines.people_search.core import progress
+from app.pipelines.people_search.core.policy import (
+    DEFAULT_PEOPLE_SEARCH_POLICY,
+    PEOPLE_SEARCH_JOB_NAME,
+    PEOPLE_SEARCH_MAX_ATTEMPTS,
+    PeopleSearchErrorCode,
+    people_search_job_id,
+)
+from app.pipelines.people_search.core.runner import (
+    PeopleSearchPipeline,
+    UsageMeter,
+    plan_to_dict,
+    result_to_dict,
+)
+from app.pipelines.people_search.core.steps import default_stages
+from app.pipelines.people_search.db import people_search as search_db
+from app.pipelines.people_search.schemas.search import PeopleSearchBrief
+from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
+from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
+
+logger = logging.getLogger(__name__)
+
+JOB_NAME = PEOPLE_SEARCH_JOB_NAME
+JOB_TIMEOUT_SECONDS = int(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds) + 60
+CLAIM_TTL = timedelta(seconds=JOB_TIMEOUT_SECONDS + 60)
+SWEEP_INTERVAL_MINUTES = 5
+PENDING_ABANDONED_AFTER = timedelta(minutes=30)
+
+
+class Closable(Protocol):
+    async def aclose(self) -> None: ...
+
+
+def _sessions():
+    return async_session_factory()
+
+
+def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
+    """None when the selected provider has no key or model: the plan is then
+    built from the user's words and no page is read for names."""
+    try:
+        return structured_provider(budget)
+    except LLMError as exc:
+        logger.warning("people_search.llm_unavailable", extra={"extra_fields": {"code": exc.code}})
+        return None
+
+
+def _olostep(budget: OlostepCallBudget, redis: Any) -> OlostepClient | None:
+    if not settings.olostep_api_key.get_secret_value():
+        return None
+    return OlostepClient(
+        api_key=settings.olostep_api_key.get_secret_value(),
+        base_url=settings.olostep_base_url,
+        budget=budget,
+        timeout_seconds=settings.olostep_timeout_seconds,
+        gate=olostep_gate(redis),
+        max_attempts=2,
+    )
+
+
+def _github_fetcher() -> SafeFetcher | None:
+    """GitHub's API works without a token, at lower limits. Looked up at call
+    time so tests can leave GitHub out or swap the transport."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "inroad-sourcing",
+    }
+    token = settings.github_token.get_secret_value()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return SafeFetcher(FETCH_POLICY, extra_headers=headers)
+
+
+def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, list[Closable]]:
+    """Looked up at call time so tests can swap it. Budgets are per round, so
+    credits never pass the round's cap."""
+    policy = DEFAULT_PEOPLE_SEARCH_POLICY
+    cache = RedisOlostepCache(redis) if redis is not None else None
+    llm_budget = LLMCallBudget(policy.max_llm_calls)
+    llm = _llm(llm_budget)
+    closables: list[Closable] = []
+    meters: list[UsageMeter] = []
+    search = pages = None
+    search_budget = OlostepCallBudget(policy.searches_for(round_))
+    client = _olostep(search_budget, redis)
+    if client is not None:
+        closables.append(client)
+        search = WebSearch(client, search_budget, cache)
+        page_budget = OlostepCallBudget(policy.reads_for(round_))
+        page_client = _olostep(page_budget, redis)
+        assert page_client is not None
+        closables.append(page_client)
+        pages = PageReads(page_client, page_budget, cache)
+        meters += [search, pages]
+    github = None
+    github_fetcher = _github_fetcher()
+    if github_fetcher is not None:
+        closables.append(github_fetcher)
+        github = GithubStage(github_fetcher, policy)
+        meters.append(github)
+    stages = default_stages(
+        llm=llm, llm_budget=llm_budget, search=search, pages=pages, policy=policy, github=github
+    )
+    return PeopleSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
+
+
+async def find_people(ctx: dict[str, Any], search_id: str) -> None:
+    search_uuid = UUID(search_id)
+    async with _sessions() as db:
+        claim = await search_db.claim_search(
+            db, search_id=search_uuid, ttl=CLAIM_TTL, max_attempts=PEOPLE_SEARCH_MAX_ATTEMPTS
+        )
+    if claim is None:
+        logger.info(
+            "people_search.duplicate_delivery_ignored",
+            extra={"extra_fields": {"search": search_id}},
+        )
+        return
+
+    async def fail(code: PeopleSearchErrorCode) -> None:
+        async with _sessions() as db:
+            await search_db.fail_search(db, claim=claim, code=code)
+
+    if not settings.people_search_enabled:
+        await fail(PeopleSearchErrorCode.SEARCH_DISABLED)
+        return
+
+    brief = PeopleSearchBrief.model_validate(claim.brief)
+    redis = ctx.get("redis")
+    pipeline, closables = _pipeline(brief.round, redis)
+
+    async def report(event: dict[str, Any]) -> None:
+        if redis is not None:
+            await progress.append(redis, search_id, event)
+
+    try:
+        async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
+            state = await pipeline.run(brief, on_progress=report)
+    except TimeoutError:
+        await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
+        return
+    except Exception:
+        logger.exception("people_search.failed", extra={"extra_fields": {"search": search_id}})
+        await fail(PeopleSearchErrorCode.UNEXPECTED_ERROR)
+        raise
+    finally:
+        for closable in closables:
+            try:
+                await closable.aclose()
+            except Exception:  # noqa: BLE001 - closing never fails the search
+                logger.warning("people_search.close_failed")
+
+    async with _sessions() as db:
+        written = await search_db.complete_search(
+            db, claim=claim, result=result_to_dict(state), plan=plan_to_dict(state)
+        )
+    logger.info(
+        "people_search.completed" if written else "people_search.stale_result_discarded",
+        extra={
+            "extra_fields": {
+                "search": search_id,
+                "people": len(state.people),
+                "companies": len(state.companies),
+                "credits": state.usage.get("olostep_credits", 0),
+            }
+        },
+    )
+
+
+async def recover_people_searches(ctx: dict[str, Any]) -> None:
+    async with _sessions() as db:
+        abandoned = await search_db.abandon_exhausted(db, max_attempts=PEOPLE_SEARCH_MAX_ATTEMPTS)
+        lost = await search_db.fail_lost_dispatches(db, older_than=PENDING_ABANDONED_AFTER)
+        stale = await search_db.stale_running(
+            db, max_attempts=PEOPLE_SEARCH_MAX_ATTEMPTS, limit=100
+        )
+    for search_id, attempt in stale:
+        await ctx["redis"].enqueue_job(
+            JOB_NAME, str(search_id), _job_id=people_search_job_id(search_id, attempt)
+        )
+    if abandoned or lost or stale:
+        logger.warning(
+            "people_search.recovery_sweep",
+            extra={
+                "extra_fields": {
+                    "abandoned": abandoned,
+                    "dispatch_lost": lost,
+                    "requeued": len(stale),
+                }
+            },
+        )

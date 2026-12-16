@@ -1,0 +1,127 @@
+"""Stage 1, the plan: the model's answer is trimmed by code, the fallback
+plan comes from the user's words, a vague "who" stops the search."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from app.domain.llm import LLMCallBudget, LLMProviderError
+from app.pipelines.people_search.core.policy import PeopleSearchPolicy
+from app.pipelines.people_search.core.state import SearchState
+from app.pipelines.people_search.schemas.plan import SearchPlan
+from app.pipelines.people_search.schemas.search import PeopleSearchRequest
+from app.pipelines.people_search.steps.plan.rules import (
+    check_plan,
+    round_place,
+    round_queries,
+    round_roles,
+)
+from app.pipelines.people_search.steps.plan.stage import FALLBACK_NOTE, VAGUE_NOTE, PlanStage
+from tests.people_search.fakes import PLAN, FakeModel, brief
+
+POLICY = PeopleSearchPolicy()
+
+
+async def test_the_model_plan_is_checked_by_code():
+    state = SearchState(brief=brief())
+    model = FakeModel(LLMCallBudget(4))
+
+    await PlanStage(model, POLICY).run(state)
+
+    assert state.plan is not None
+    assert state.plan.kinds == ["product_design_marketing"]
+    assert (state.place, state.roles) == ("Karachi", ["Product Manager"])
+    # The user's words go only in the data, never in the instructions.
+    _, system, data = model.calls[0]
+    assert "fintech startups" in data and "fintech startups" not in system
+
+
+async def test_without_the_model_the_plan_comes_from_the_users_words():
+    state = SearchState(brief=brief())
+
+    await PlanStage(FakeModel(error=LLMProviderError("down")), POLICY).run(state)
+
+    assert state.plan is not None
+    assert state.plan.roles == ["Product", "managers", "fintech", "startups"]
+    assert state.plan.places == ["Karachi"]
+    assert state.plan.queries == [
+        "Product managers at fintech startups Karachi",
+        "Product managers at fintech startups team",
+        "Product managers at fintech startups speakers",
+    ]
+    assert FALLBACK_NOTE in state.notes
+
+
+async def test_no_model_at_all_also_falls_back():
+    state = SearchState(brief=brief())
+
+    await PlanStage(None, POLICY).run(state)
+
+    assert state.plan is not None and state.plan.queries
+
+
+async def test_a_vague_who_needs_detail():
+    state = SearchState(brief=brief(who="interesting people"))
+    vague = {"too_vague": True, "widen_prompts": ["What field?"]}
+
+    await PlanStage(FakeModel(plan=vague), POLICY).run(state)
+
+    assert state.needs_detail and VAGUE_NOTE in state.notes
+    assert state.plan is not None and state.plan.widen_prompts == ["What field?"]
+
+
+async def test_a_wider_round_uses_the_plan_it_was_sent():
+    plan = SearchPlan.model_validate(PLAN)
+    state = SearchState(brief=brief(round=1, plan=plan.model_dump()))
+    model = FakeModel()
+
+    await PlanStage(model, POLICY).run(state)
+
+    assert model.calls == []
+    assert state.place == "Pakistan"
+
+
+def test_code_enforces_the_limits_and_drops_unsafe_items():
+    long = SearchPlan(
+        roles=[f"Role {n}" for n in range(20)],
+        queries=["", "  ", "visit https://x.io", "mail a@b.co", *[f"q {n}" for n in range(20)]],
+        places=[],
+    )
+
+    plan = check_plan(long, brief(), POLICY)
+
+    assert len(plan.roles) == POLICY.max_roles
+    assert plan.queries == [f"q {n}" for n in range(POLICY.max_queries)]
+    assert plan.places == ["Karachi"]
+
+
+def test_rounds_widen_the_place_then_the_roles():
+    plan = SearchPlan.model_validate(PLAN)
+
+    assert [round_place(plan, r) for r in (0, 1, 2)] == ["Karachi", "Pakistan", "Pakistan"]
+    assert round_roles(plan, 1) == ["Product Manager"]
+    assert round_roles(plan, 2) == ["Product Manager", "PM"]
+    # The model's own place is swapped for the round's.
+    assert round_queries(plan, 1, "Pakistan", POLICY) == [
+        "fintech product managers Pakistan",
+        "fintech product speakers Pakistan",
+    ]
+    assert round_queries(plan, 2, "Pakistan", POLICY)[0] == "PM Pakistan"
+
+
+def test_a_wider_round_without_a_plan_is_refused():
+    with pytest.raises(ValidationError):
+        PeopleSearchRequest.model_validate({"request_id": "r:1", "who": "PMs", "round": 1})
+
+
+def test_an_email_anywhere_in_the_request_is_refused():
+    with pytest.raises(ValidationError):
+        PeopleSearchRequest.model_validate(
+            {"request_id": "r:0", "who": "PMs", "why": "write to me at a@b.io"}
+        )
+
+
+def test_no_user_fields_cross():
+    with pytest.raises(ValidationError):
+        PeopleSearchRequest.model_validate({"request_id": "r:0", "who": "PMs", "user_id": "u"})

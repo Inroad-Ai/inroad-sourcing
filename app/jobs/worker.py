@@ -64,6 +64,13 @@ from app.pipelines.founder_customers.jobs.find_customers import (
     find_customers,
     recover_customer_searches,
 )
+from app.pipelines.people_search.jobs.find_people import (
+    JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.people_search.jobs.find_people import (
+    SWEEP_INTERVAL_MINUTES as PEOPLE_SEARCH_SWEEP_MINUTES,
+)
+from app.pipelines.people_search.jobs.find_people import find_people, recover_people_searches
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -82,6 +89,8 @@ class WorkerSettings:
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
         # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
         func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # People search (meet people journey): re-checks PEOPLE_SEARCH_ENABLED.
+        func(find_people, timeout=PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -124,6 +133,11 @@ class WorkerSettings:
         cron(
             recover_customer_searches,
             minute=set(range(2, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_people_searches,
+            minute=set(range(3, 60, PEOPLE_SEARCH_SWEEP_MINUTES)),
             run_at_startup=False,
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.

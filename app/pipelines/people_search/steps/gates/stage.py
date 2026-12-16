@@ -1,0 +1,65 @@
+"""Stage 4: code checks every person the pages named, merges repeats, and
+keeps at most a few per organization. No model."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from app.pipelines.people_search.core.policy import PeopleSearchPolicy
+from app.pipelines.people_search.core.state import SearchState
+from app.pipelines.people_search.schemas.search import FoundPerson
+from app.pipelines.people_search.steps.gates import rules
+
+NONE_KEPT_NOTE = "No person passed the checks in this round."
+
+
+class GatesStage:
+    name = "gates"
+
+    def __init__(self, policy: PeopleSearchPolicy) -> None:
+        self._policy = policy
+
+    async def run(self, state: SearchState) -> None:
+        brief = state.brief
+        kinds = state.plan.kinds if state.plan else []
+        skip_names = {rules.norm_name(n) for n in brief.skip_names}
+        skip_domains = {d.lower() for d in brief.skip_domains}
+        checked: dict[str, FoundPerson] = {}
+        for person in state.people:
+            # A GitHub profile has no job title; the search found them by
+            # language and place, so the title checks do not apply.
+            github_only = person.found_by == ["github"]
+            reason = (
+                rules.real_name(person)
+                or rules.name_in_quote(person)
+                or (None if github_only else rules.has_title_or_org(person))
+                or (None if github_only else rules.role_fit(person, state.roles))
+                or rules.not_skipped(person, skip_names, skip_domains)
+                or rules.wanted_kind(person, kinds)
+                or rules.not_left_out(person, brief.leave_out)
+            )
+            if reason:
+                state.removed[reason] += 1
+                continue
+            key = rules.dedup_key(person)
+            if key in checked:
+                rules.merge(checked[key], person)
+                state.removed["duplicate"] += 1
+                continue
+            checked[key] = person
+
+        per_org: Counter[str] = Counter()
+        kept: list[FoundPerson] = []
+        for person in checked.values():
+            org = (person.org_domain or person.org or "").lower().strip()
+            if org and per_org[org] >= self._policy.max_per_org:
+                state.removed["too_many_from_org"] += 1
+                continue
+            if len(kept) == self._policy.max_people_per_round:
+                state.removed["over_limit"] += 1
+                continue
+            per_org[org] += 1
+            kept.append(person)
+        state.people = kept
+        if not kept:
+            state.notes.append(NONE_KEPT_NOTE)

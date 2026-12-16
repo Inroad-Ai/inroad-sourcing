@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     # (app/pipelines/founder_customers/steps/places/overture.py) and copied once per city.
     customer_search_places_enabled: bool = False
     customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
+    # People search for the meet people journey (app/pipelines/people_search/):
+    # public people for a "who to meet" brief from inroad-api. Off by default;
+    # the job re-checks it. The research caller allow-lists and scopes apply.
+    people_search_enabled: bool = False
+    people_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
 
     # Company signals (PR #7). All off: collection needs the global flag AND
     # the provider's flag, and must not be enabled before every gate in

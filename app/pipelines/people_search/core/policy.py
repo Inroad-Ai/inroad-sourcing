@@ -1,0 +1,86 @@
+"""Limits and error codes for a people search (app/pipelines/people_search/)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from app.domain.olostep import SCRAPE_CREDITS, SEARCH_CREDITS
+
+PEOPLE_SEARCH_JOB_NAME = "find_people"
+PEOPLE_SEARCH_MAX_ATTEMPTS = 2
+MAX_ROUND = 2
+
+
+@dataclass(frozen=True)
+class PeopleSearchPolicy:
+    deadline_seconds: float = 180.0
+    # Model requests for the whole search, provider retries included.
+    max_llm_calls: int = 4
+    # Olostep per round. Round 0 searches widest; rounds 1 and 2 widen.
+    max_searches_round0: int = 6
+    max_reads_round0: int = 10
+    max_searches_round_n: int = 3
+    max_reads_round_n: int = 3
+    # Credit caps. Searches are 15, reads 1, retries included.
+    max_credits_round0: int = 100
+    max_credits_round_n: int = 48
+    max_people_per_round: int = 40
+    max_pages_per_llm_call: int = 3
+    max_companies_per_round: int = 5
+    max_per_org: int = 3
+    max_quote_chars: int = 300
+    # Page text sent to the model, per page.
+    max_page_chars: int = 12_000
+    # Plan limits. Code trims, the model is only asked.
+    max_roles: int = 6
+    max_role_synonyms: int = 8
+    max_topics: int = 6
+    max_places: int = 4
+    max_queries: int = 6
+    max_widen_prompts: int = 3
+    max_term_chars: int = 80
+    rate_limit_wait_seconds: float = 20.0
+    # GitHub developers (free): user searches per round, then profiles read.
+    max_github_searches: int = 2
+    max_github_profiles: int = 10
+
+    def __post_init__(self) -> None:
+        for searches, reads, cap in (
+            (self.max_searches_round0, self.max_reads_round0, self.max_credits_round0),
+            (self.max_searches_round_n, self.max_reads_round_n, self.max_credits_round_n),
+        ):
+            if searches * SEARCH_CREDITS + reads * SCRAPE_CREDITS > cap:
+                raise ValueError("a round's searches and reads must fit its credit cap")
+
+    def searches_for(self, round_: int) -> int:
+        return self.max_searches_round0 if round_ == 0 else self.max_searches_round_n
+
+    def reads_for(self, round_: int) -> int:
+        return self.max_reads_round0 if round_ == 0 else self.max_reads_round_n
+
+
+DEFAULT_PEOPLE_SEARCH_POLICY = PeopleSearchPolicy()
+
+
+class PeopleSearchErrorCode(StrEnum):
+    SEARCH_DISABLED = "search_disabled"
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+    ABANDONED = "abandoned"
+    DISPATCH_FAILED = "dispatch_failed"
+    DISPATCH_LOST = "dispatch_lost"
+    UNEXPECTED_ERROR = "unexpected_error"
+
+
+PEOPLE_SEARCH_ERROR_MESSAGES = {
+    PeopleSearchErrorCode.SEARCH_DISABLED: "People search is turned off.",
+    PeopleSearchErrorCode.DEADLINE_EXCEEDED: "The search did not finish in time.",
+    PeopleSearchErrorCode.ABANDONED: "The search was interrupted too many times.",
+    PeopleSearchErrorCode.DISPATCH_FAILED: "The search could not be queued.",
+    PeopleSearchErrorCode.DISPATCH_LOST: "The search was queued but never started.",
+    PeopleSearchErrorCode.UNEXPECTED_ERROR: "The search failed unexpectedly.",
+}
+
+
+def people_search_job_id(search_id: object, attempt: int) -> str:
+    return f"people-search:{search_id}:{attempt}"

@@ -78,6 +78,10 @@ class FetchedResponse:
     # Every X-Robots-Tag header value, unparsed (a response may send several).
     # Interpreting them is the caller's business (app/signals/robots_directives.py).
     robots_tags: tuple[str, ...] = ()
+    # Rate-limit headers, for API callers that must stop when told to
+    # (GitHub's X-RateLimit-Remaining, any Retry-After). Unparsed.
+    retry_after: str | None = None
+    rate_limit_remaining: str | None = None
 
     @property
     def is_success(self) -> bool:
@@ -215,6 +219,8 @@ class SafeFetcher:
                 etag=response.headers.get("etag"),
                 last_modified=response.headers.get("last-modified"),
                 robots_tags=tuple(response.headers.get_list("x-robots-tag")),
+                retry_after=response.headers.get("retry-after"),
+                rate_limit_remaining=response.headers.get("x-ratelimit-remaining"),
             )
 
         raise FetchError(
