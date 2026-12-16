@@ -120,3 +120,12 @@ CUSTOMER_SEARCH_ERROR_MESSAGES = {
 
 def customer_search_job_id(search_id: object, attempt: int) -> str:
     return f"customer-search:{search_id}:{attempt}"
+
+
+# Reading the founder's own website to fill the Your product page.
+PRODUCT_READ_JOB_NAME = "read_product"
+PRODUCT_READ_MAX_ATTEMPTS = 2
+
+
+def product_read_job_id(read_id: object, attempt: int) -> str:
+    return f"product-read:{read_id}:{attempt}"

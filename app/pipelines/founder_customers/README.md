@@ -90,3 +90,24 @@ Make `steps/<name>/stage.py` with a class that has a `name` and
 ## Tests
 
 `tests/founder_customers/`, one file per step. No test uses the network.
+
+## Read my site
+
+`POST /v1/product-reads` reads a founder's own website and suggests the Your
+product rows. It is a short run of its own (`jobs/read_product.py`, table
+`product_reads`) and reuses the job seeker's company research instead of new
+reading code:
+
+1. `steps/product/setting.py` gives the shared discovery, crawl and
+   extraction services a product setting: about 10 pages (home, about,
+   product, pricing, customers), and the hiring, leadership and engineering
+   extractors switched off. The job seeker's own defaults do not change.
+2. Our fetcher reads first, robots.txt before anything. Olostep fills only
+   the gaps it leaves (`app/crawl/source_gaps.py`), at most 3 calls.
+3. The company profile and products extractors keep their checked quotes.
+4. `steps/product/prompt.py` makes one summary call, shaped after findaly's
+   product reading: one-liner, category, price, who pays, features, customers
+   named on the site, and up to 4 kinds of customer.
+5. `steps/product/rules.py` keeps a value only when its words are on a page
+   we read; customer names must appear on the site. Kinds of customer and
+   buyer titles without such words are Inroad's judgement and say so.

@@ -396,6 +396,7 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "recover_research_runs",
         "recover_discovery_runs",
         "recover_customer_searches",
+        "recover_product_reads",
         "recover_people_searches",
         "intake_hn_hiring",
         "intake_hn_jobs",
