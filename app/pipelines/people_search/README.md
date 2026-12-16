@@ -14,7 +14,8 @@ scores the people and looks up emails; its half is
 | 2. Plan (AI 1) | Kinds, roles, topics, places and search phrases. Skipped when the request brings the plan (a wider round). Without the model, a plan from the user's words | `steps/plan/` | 1 |
 | 3. Search | The round's searches through Olostep. Code sorts each result: team page, event, article, "Top 10" list, or dropped | `steps/search/` | 0 |
 | 4. Pages (AI 2) | Reads the best event and article pages. One call per 3 pages lists the people named. "Top 10" pages give companies by their links | `steps/pages/` | up to 3 |
-| 5. Gates | Code only: a real name, the name in the quote, a title or org, the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org | `steps/gates/` | 0 |
+| 5. GitHub | Only when the plan wants developers: GitHub's users search by language and place (2 at most), then up to 10 public profiles. Drops no name, fewer than 20 followers, not updated in 12 months. Free, no Olostep credits. On 403 or 429 GitHub stops for this search with a note | `steps/github/` | 0 |
+| 6. Gates | Code only: a real name, the name in the quote, a title or org, the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org. GitHub people skip the title checks: the search found them by language and place | `steps/gates/` | 0 |
 
 A "too vague" plan stops after step 2: nothing is searched, the result says
 `needs_detail`.
@@ -39,6 +40,9 @@ it. 180 seconds for the whole search.
 A person the page does not name, a quote the page does not have, a link or a
 date from the model. `seen_at` is when we read the page; search results carry
 no date. No user id, no user name, no email address (the request refuses one).
+The only email in a result is one a developer made public on GitHub
+(`email`), never a GitHub noreply address. A GitHub quote is the profile's
+name and bio as GitHub shows them.
 
 ## Reused from the founder pipeline
 
@@ -49,7 +53,6 @@ those change, that is the one file to fix, and
 
 ## Not built yet
 
-- GitHub developers as a source (next PR).
 - A fallback for team pages built by JavaScript: `inroad-api` counts empty
   team pages (`team_pages_empty`) so the need can be measured first.
 
