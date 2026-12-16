@@ -51,11 +51,18 @@ def has_title_or_org(person: FoundPerson) -> str | None:
     return None if person.title or person.org else "no_title_or_org"
 
 
+# Words that narrow a role without changing it: a "Startup Founder" is a founder.
+MODIFIERS = frozenset(
+    {"startup", "senior", "junior", "lead", "principal", "staff", "early", "stage", "aspiring"}
+)
+
+
 def role_fits(title: str | None, roles: list[str]) -> bool:
-    """A role fits when all its words are in the title, case-insensitive."""
+    """A role fits when all its words are in the title, case-insensitive.
+    Modifier words are not required."""
     have = set(words(title))
     for role in roles:
-        wanted = [w for w in words(role) if w not in STOP_WORDS]
+        wanted = [w for w in words(role) if w not in STOP_WORDS and w not in MODIFIERS]
         if wanted and all(w in have for w in wanted):
             return True
     return False
