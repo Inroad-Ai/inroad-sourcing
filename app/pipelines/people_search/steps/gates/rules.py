@@ -1,0 +1,114 @@
+"""Code-only checks on each person. Every check returns the reason a person
+is removed, or None, so each is counted in the result's "removed"."""
+
+from __future__ import annotations
+
+import re
+
+from app.pipelines.people_search.schemas.search import FoundPerson
+from app.pipelines.people_search.steps.plan.rules import STOP_WORDS
+
+NOT_NAME_WORDS = frozenset(
+    {"team", "admin", "contact", "support", "hello", "info", "careers", "sales"}
+)
+_NAME_WORD = re.compile(r"^[^\W\d_][^\W\d_'.\-]*(?:['.\-][^\W\d_]*)*\.?$")
+_WORD = re.compile(r"[^\W_]+")
+_NOT_WANTED = re.compile(
+    r"\b(advisor|adviser|advisory|investor|angel|board member|board of directors|"
+    r"non-executive director)\b",
+    re.IGNORECASE,
+)
+
+
+def words(text: str | None) -> list[str]:
+    out = []
+    for word in _WORD.findall((text or "").lower()):
+        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        out.append(word)
+    return out
+
+
+def norm_name(name: str) -> str:
+    return " ".join(name.lower().split())
+
+
+def real_name(person: FoundPerson) -> str | None:
+    parts = person.name.split()
+    if len(parts) < 2 or not all(_NAME_WORD.match(p) for p in parts):
+        return "not_a_name"
+    if any(p.lower().strip(".") in NOT_NAME_WORDS for p in parts):
+        return "not_a_name"
+    return None
+
+
+def name_in_quote(person: FoundPerson) -> str | None:
+    ok = person.sources and all(person.name in s.quote for s in person.sources)
+    return None if ok else "name_not_in_quote"
+
+
+def has_title_or_org(person: FoundPerson) -> str | None:
+    return None if person.title or person.org else "no_title_or_org"
+
+
+def role_fits(title: str | None, roles: list[str]) -> bool:
+    """A role fits when all its words are in the title, case-insensitive."""
+    have = set(words(title))
+    for role in roles:
+        wanted = [w for w in words(role) if w not in STOP_WORDS]
+        if wanted and all(w in have for w in wanted):
+            return True
+    return False
+
+
+def role_fit(person: FoundPerson, roles: list[str]) -> str | None:
+    return None if not roles or role_fits(person.title, roles) else "role_does_not_fit"
+
+
+def not_skipped(person: FoundPerson, skip_names: set[str], skip_domains: set[str]) -> str | None:
+    if norm_name(person.name) in skip_names:
+        return "skipped_name"
+    domain = (person.org_domain or "").lower()
+    if domain and any(domain == d or domain.endswith("." + d) for d in skip_domains):
+        return "skipped_domain"
+    return None
+
+
+def wanted_kind(person: FoundPerson, kinds: list[str]) -> str | None:
+    if "investor" in kinds:
+        return None
+    return "advisor_investor_or_board" if _NOT_WANTED.search(person.title or "") else None
+
+
+def not_left_out(person: FoundPerson, leave_out: list[str]) -> str | None:
+    have = words(f"{person.title or ''} {person.org or ''}")
+    text = " ".join(have)
+    for term in leave_out:
+        wanted = " ".join(words(term))
+        if wanted and re.search(rf"\b{re.escape(wanted)}\b", text):
+            return "left_out"
+    return None
+
+
+def dedup_key(person: FoundPerson) -> str:
+    """Same person: same name, and the same org or the same profile link."""
+    tie = (
+        (person.org or person.org_domain or "").lower().strip()
+        or person.links.linkedin
+        or person.links.github
+        or person.links.website
+        or ""
+    )
+    return f"{norm_name(person.name)}|{tie}"
+
+
+def merge(into: FoundPerson, other: FoundPerson) -> None:
+    urls = {s.url for s in into.sources}
+    into.sources += [s for s in other.sources if s.url not in urls]
+    into.found_by = list(dict.fromkeys(into.found_by + other.found_by))
+    into.title = into.title or other.title
+    into.org = into.org or other.org
+    into.org_domain = into.org_domain or other.org_domain
+    for field in ("website", "linkedin", "github"):
+        if getattr(into.links, field) is None:
+            setattr(into.links, field, getattr(other.links, field))

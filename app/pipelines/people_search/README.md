@@ -1,0 +1,59 @@
+# Meet people: finding people (sourcing side)
+
+A user says who they want to meet, why, and where. This pipeline finds real,
+public people that public pages name, with the page and its words as proof.
+`inroad-api` starts a search, reads the team pages of the companies found,
+scores the people and looks up emails; its half is
+`inroad-api/app/pipelines/meet_people/`.
+
+## The steps
+
+| Step | What it does | Folder | Model calls |
+|---|---|---|---|
+| 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_people.py` | 0 |
+| 2. Plan (AI 1) | Kinds, roles, topics, places and search phrases. Skipped when the request brings the plan (a wider round). Without the model, a plan from the user's words | `steps/plan/` | 1 |
+| 3. Search | The round's searches through Olostep. Code sorts each result: team page, event, article, "Top 10" list, or dropped | `steps/search/` | 0 |
+| 4. Pages (AI 2) | Reads the best event and article pages. One call per 3 pages lists the people named. "Top 10" pages give companies by their links | `steps/pages/` | up to 3 |
+| 5. Gates | Code only: a real name, the name in the quote, a title or org, the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org | `steps/gates/` | 0 |
+
+A "too vague" plan stops after step 2: nothing is searched, the result says
+`needs_detail`.
+
+## Rounds
+
+`inroad-api` widens when too few people pass. It sends the same brief with
+`round` 1 or 2 and the plan of round 0, under a new `request_id`
+(`run_id:round`). Round 0 searches the narrowest place; rounds 1 and 2 the
+next place; round 2 also takes the role synonyms.
+
+## Limits
+
+`core/policy.py`. Round 0: 6 searches (15 credits each) and 10 page reads
+(1 each), so at most 100 credits. Rounds 1 and 2: 3 and 3, at most 48. The
+budgets count every request, retries included, and a refused call is never
+sent. At most 4 model calls; no page is read when no call is left to look at
+it. 180 seconds for the whole search.
+
+## What a result never holds
+
+A person the page does not name, a quote the page does not have, a link or a
+date from the model. `seen_at` is when we read the page; search results carry
+no date. No user id, no user name, no email address (the request refuses one).
+
+## Reused from the founder pipeline
+
+Web search, page reads and the model call helper come from
+`founder_customers/shared/`, only through `shared/founder_helpers.py`. If
+those change, that is the one file to fix, and
+`tests/people_search/test_founder_helpers.py` fails first.
+
+## Not built yet
+
+- GitHub developers as a source (next PR).
+- A fallback for team pages built by JavaScript: `inroad-api` counts empty
+  team pages (`team_pages_empty`) so the need can be measured first.
+
+## Tests
+
+`tests/people_search/`. No test uses the network: Olostep is the real client
+over `httpx.MockTransport`, the model is a fake.

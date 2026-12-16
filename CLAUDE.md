@@ -84,6 +84,11 @@ journey, with the same layers inside it (`api/`, `jobs/`, `db/`, ...). Code
 only one journey uses stays in its folder; code others use too stays in the
 layers above and is imported. One journey never imports from another. The
 first is `app/pipelines/founder_customers/` (its README maps every step).
+The second is `app/pipelines/people_search/` (meet people). One agreed
+exception: it reuses the founder pipeline's web search, page reads and model
+call helpers through a single file, `people_search/shared/founder_helpers.py`,
+whose contract tests (`tests/people_search/test_founder_helpers.py`) fail on
+any founder change that would break it.
 Migrations stay in `alembic/versions/`.
 
 ## Company research job lifecycle (PR #2)
@@ -539,8 +544,8 @@ decision - see "Ambiguity".
 
 ## Security boundary
 
-`/v1/company-research`, `/v1/company-discovery`, `/v1/company-people` and
-`/v1/company-signals` require an A-03 service token: an Ed25519-signed JWT from `inroad-api`
+`/v1/company-research`, `/v1/company-discovery`, `/v1/company-people`,
+`/v1/customer-searches`, `/v1/people-searches` and `/v1/company-signals` require an A-03 service token: an Ed25519-signed JWT from `inroad-api`
 (`inroad-api/app/core/service_tokens.py`), verified here against public
 keys in `SERVICE_AUTH_TRUSTED_ISSUERS` (`app/core/service_auth_keys.py`),
 then held to `app/core/service_auth.py`'s claims policy: trusted issuer and
@@ -619,8 +624,10 @@ people a company's own site lists, their roles, and contact channels that
 page publishes for them - deterministic, no LLM, no vendor. Company discovery
 and Olostep gap-filling exist (see above). Still out of scope until a task
 asks for them by name: **other ATS providers**, **following custom-domain or
-embedded boards**, **people discovery beyond the company's own site**
-(search engines, LinkedIn, vendors), **contact enrichment** (Apollo/Hunter
+embedded boards**, **people discovery beyond the company's own site and the
+meet people search** (the people search, `/v1/people-searches`, reads public
+event pages and articles found by Olostep web search; LinkedIn, other search
+engines and vendors stay out), **contact enrichment** (Apollo/Hunter
 stays in `inroad-api`, per user; no vendor adapter here, D1 in
 `docs/people/DESIGN.md`), **contact ranking or reachability** (that is
 `inroad-intelligence`'s), **browser automation** (Playwright/Selenium), **any fetch
