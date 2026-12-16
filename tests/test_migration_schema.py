@@ -373,6 +373,7 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "people_pages",
             "people_provider_attempts",
             "people_runs",
+            "people_searches",
             "people_suppressions",
             "person_affiliations",
             "person_listing_absences",
