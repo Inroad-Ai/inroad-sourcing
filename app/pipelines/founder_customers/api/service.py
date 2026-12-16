@@ -15,6 +15,7 @@ from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
+from app.pipelines.founder_customers.core import progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     customer_search_job_id,
@@ -101,7 +102,12 @@ async def get_search(
     search = await search_db.get_for_caller(db, caller_service=caller.service, search_id=search_id)
     if search is None:
         raise _NOT_FOUND
-    return to_result(search)
+    result = to_result(search)
+    try:
+        result.progress = await progress.read(get_redis_pool(), str(search.id))
+    except Exception:  # noqa: BLE001 - progress is a view; the search reads without it
+        logger.warning("customer_search.progress_unreadable")
+    return result
 
 
 def to_result(search: CustomerSearch) -> CustomerSearchResult:

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Index, Text, UniqueConstraint, false, func
+from sqlalchemy import Boolean, DateTime, Index, Text, UniqueConstraint, false, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,4 +37,9 @@ class RegisterDiscovery(Base):
     __table_args__ = (
         UniqueConstraint("source", "external_id", name="register_discoveries_source_ext_key"),
         Index("register_discoveries_processed_source_idx", "processed", "source"),
+        Index(
+            "register_discoveries_domain_idx",
+            "domain",
+            postgresql_where=text("domain IS NOT NULL"),
+        ),
     )
