@@ -59,6 +59,7 @@ class GithubStage:
         self._clock = clock
         self.searches = 0
         self.profiles = 0
+        self.repo_reads = 0
 
     async def run(self, state: SearchState) -> None:
         if self._fetcher is None or state.plan is None or "developer" not in state.plan.kinds:
@@ -80,10 +81,21 @@ class GithubStage:
                 self.profiles += 1
                 if response is None:
                     continue
+                user, reason = rules.profile(response.body)
+                if user is None:
+                    state.removed[reason or "github_unreadable"] += 1
+                    continue
+                # Activity is the newest push, read only for people worth it.
+                repos_url = rules.repos_url(login)
+                repos_response = await self._get(repos_url, budget) if repos_url else None
+                self.repo_reads += 1
+                repos = rules.parse_repos(repos_response.body) if repos_response else None
                 person, reason = rules.to_person(
                     response.body,
+                    repos=repos,
                     seen_at=self._clock(),
                     max_quote_chars=self._policy.max_quote_chars,
+                    max_context_chars=self._policy.max_context_chars,
                     now=self._clock(),
                 )
                 if person is None:
@@ -130,4 +142,8 @@ class GithubStage:
         return None
 
     def usage(self) -> dict[str, int]:
-        return {"github_searches": self.searches, "github_profiles": self.profiles}
+        return {
+            "github_searches": self.searches,
+            "github_profiles": self.profiles,
+            "github_repo_reads": self.repo_reads,
+        }
