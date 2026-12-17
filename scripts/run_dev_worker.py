@@ -68,6 +68,7 @@ from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
 from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
+from app.pipelines.founder_customers.jobs import read_product as product_read_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
 
@@ -279,6 +280,11 @@ def build_worker(
                 max_tries=2,
             ),
             func(
+                product_read_job.read_product,
+                timeout=product_read_job.JOB_TIMEOUT_SECONDS,
+                max_tries=2,
+            ),
+            func(
                 people_job.collect_company_people,
                 name=people_job.JOB_NAME,
                 timeout=people_job.JOB_TIMEOUT_SECONDS,
@@ -299,6 +305,11 @@ def build_worker(
             cron(
                 customer_search_job.recover_customer_searches,
                 minute=set(range(2, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
+                run_at_startup=False,
+            ),
+            cron(
+                product_read_job.recover_product_reads,
+                minute=set(range(4, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
                 run_at_startup=False,
             ),
             cron(

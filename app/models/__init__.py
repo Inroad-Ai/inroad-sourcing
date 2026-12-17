@@ -44,6 +44,7 @@ from app.models.structured_fact import StructuredFact
 from app.models.uk_sponsor import UkLicensedSponsor
 from app.pipelines.founder_customers.models.customer_search import CustomerSearch
 from app.pipelines.founder_customers.models.place import Place, PlaceArea
+from app.pipelines.founder_customers.models.product_read import ProductRead
 from app.pipelines.people_search.models.people_search import PeopleSearch
 
 __all__ = [
@@ -64,6 +65,7 @@ __all__ = [
     "Place",
     "PlaceArea",
     "PortfolioEntry",
+    "ProductRead",
     "HnHiringThread",
     "JobBoard",
     "JobBoardScan",

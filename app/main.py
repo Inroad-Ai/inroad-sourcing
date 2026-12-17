@@ -30,6 +30,7 @@ from app.core.redis import shutdown_redis_pool, startup_redis_pool
 from app.core.service_auth import install_service_auth
 from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
+from app.pipelines.founder_customers.api import product_routes as product_reads
 from app.pipelines.founder_customers.api import routes as customer_searches
 from app.pipelines.people_search.api import routes as people_searches
 
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     app.include_router(company_research.router)
     app.include_router(company_discovery.router)
     app.include_router(customer_searches.router)
+    app.include_router(product_reads.router)
     app.include_router(people_searches.router)
     app.include_router(company_signals.router)
     app.include_router(funding_rounds.router)

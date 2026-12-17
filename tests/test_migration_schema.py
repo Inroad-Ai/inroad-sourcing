@@ -359,6 +359,8 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "company_discovery_runs",
             # Customer search for the founder journey (b7c4e2a9f1d3).
             "customer_searches",
+            # A founder's own website, read to suggest the product (d8a3f6c2e941).
+            "product_reads",
             # Local places copied from Overture Maps (e6a9c3d7f5b1).
             "place_areas",
             "places",
