@@ -6,7 +6,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.domain.llm import LLMCallBudget, LLMProviderError
+from app.domain.llm import (
+    LLMAuthenticationError,
+    LLMCallBudget,
+    LLMError,
+    LLMInvalidResponseError,
+    LLMProviderError,
+)
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.schemas.plan import SearchPlan
@@ -51,6 +57,50 @@ async def test_without_the_model_the_plan_comes_from_the_users_words():
         "Product managers at fintech startups speakers",
     ]
     assert FALLBACK_NOTE in state.notes
+
+
+class FlakyModel(FakeModel):
+    """Fails the first `failures` calls, then answers."""
+
+    def __init__(self, failures: int, error: LLMError, **kwargs) -> None:
+        super().__init__(LLMCallBudget(POLICY.plan_llm_attempts), **kwargs)
+        self.failures = failures
+        self.flaky_error = error
+
+    async def generate_structured(self, *, system_prompt, source_data, schema):
+        self.error = self.flaky_error if len(self.calls) < self.failures else None
+        return await super().generate_structured(
+            system_prompt=system_prompt, source_data=source_data, schema=schema
+        )
+
+
+async def test_a_failed_plan_call_is_tried_once_more():
+    state = SearchState(brief=brief())
+    model = FlakyModel(1, LLMProviderError("flaky"))
+
+    await PlanStage(model, POLICY).run(state)
+
+    assert len(model.calls) == 2 and FALLBACK_NOTE not in state.notes
+    assert state.roles == ["Product Manager", "PM"]
+
+
+async def test_two_failed_plan_calls_fall_back_to_the_users_words():
+    state = SearchState(brief=brief())
+    model = FlakyModel(5, LLMInvalidResponseError("bad json"))
+
+    await PlanStage(model, POLICY).run(state)
+
+    assert len(model.calls) == POLICY.plan_llm_attempts == 2
+    assert FALLBACK_NOTE in state.notes and state.plan is not None
+
+
+async def test_an_auth_error_is_not_tried_again():
+    state = SearchState(brief=brief())
+    model = FlakyModel(5, LLMAuthenticationError("no key"))
+
+    await PlanStage(model, POLICY).run(state)
+
+    assert len(model.calls) == 1 and FALLBACK_NOTE in state.notes
 
 
 async def test_no_model_at_all_also_falls_back():

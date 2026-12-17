@@ -21,9 +21,12 @@ def default_stages(
     pages: PageReads | None,
     policy: PeopleSearchPolicy,
     github: GithubStage | None = None,
+    plan_llm: StructuredLLMProvider | None = None,
 ) -> list[Stage]:
+    """`plan_llm` is the plan's own provider, on its own budget; without one
+    the plan shares `llm`."""
     stages: list[Stage] = [
-        PlanStage(llm, policy),
+        PlanStage(plan_llm or llm, policy),
         SearchStage(search, policy),
         PagesStage(pages, llm, llm_budget, policy),
     ]

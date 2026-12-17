@@ -29,9 +29,11 @@ class PeopleSearchPipeline:
         *,
         llm_budget: LLMCallBudget | None = None,
         meters: Sequence[UsageMeter] = (),
+        plan_budget: LLMCallBudget | None = None,
     ) -> None:
         self._stages = list(stages)
         self._llm_budget = llm_budget
+        self._plan_budget = plan_budget
         self._meters = list(meters)
 
     async def run(
@@ -66,6 +68,8 @@ class PeopleSearchPipeline:
                 }
             )
         state.usage.update(_usage(self._llm_budget, self._meters))
+        if self._plan_budget is not None:
+            state.usage["llm_calls"] += self._plan_budget.calls
         return state
 
 
@@ -86,6 +90,7 @@ def _usage(budget: LLMCallBudget | None, meters: Sequence[UsageMeter]) -> dict[s
         # Free: GitHub's API costs no credits.
         "github_searches": merged.get("github_searches", 0),
         "github_profiles": merged.get("github_profiles", 0),
+        "github_repo_reads": merged.get("github_repo_reads", 0),
     }
 
 
