@@ -40,6 +40,20 @@ STOP_WORDS = frozenset(
 )
 
 
+# Words that mean the people wanted write software. The model is asked for the
+# kind, but a model that answers "other" must not switch GitHub off.
+_DEVELOPER_WORDS = re.compile(
+    r"\b(developers?|engineers?|programmers?|maintainers?|contributors?|open[- ]source|"
+    r"software|devops|sre|coders?|hackers?)\b",
+    re.IGNORECASE,
+)
+
+
+def _developer_wanted(plan: SearchPlan, brief: PeopleSearchBrief) -> bool:
+    text = " ".join([brief.who, *plan.roles, *plan.role_synonyms])
+    return bool(_DEVELOPER_WORDS.search(text))
+
+
 def _clean(items: list[str], limit: int, max_chars: int) -> list[str]:
     seen: set[str] = set()
     kept: list[str] = []
@@ -59,6 +73,8 @@ def check_plan(
 ) -> SearchPlan:
     cap = policy.max_term_chars
     kinds = [k for k in dict.fromkeys(k.strip().lower() for k in plan.kinds) if k in PERSON_KINDS]
+    if "developer" not in kinds and _developer_wanted(plan, brief):
+        kinds.append("developer")
     checked = SearchPlan(
         kinds=kinds,
         roles=_clean(plan.roles, policy.max_roles, cap),
