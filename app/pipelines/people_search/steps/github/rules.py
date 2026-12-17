@@ -64,7 +64,7 @@ def search_terms(plan: SearchPlan, who: str, limit: int) -> list[str]:
 
 
 def search_url(term: str, place: str | None) -> str:
-    parts = [term]
+    parts = [term, "type:user"]
     if place:
         parts.append(f'location:"{place}"' if " " in place else f"location:{place}")
     parts.append(f"followers:>{MIN_FOLLOWERS}")
@@ -164,6 +164,8 @@ def profile(body: bytes) -> tuple[dict[str, Any] | None, str | None]:
         return None, "github_unreadable"
     if not isinstance(user, dict):
         return None, "github_unreadable"
+    if user.get("type", "User") != "User":
+        return None, "github_not_a_person"
     if not _text(user.get("name"), 120):
         return None, "github_no_name"
     followers = user.get("followers")

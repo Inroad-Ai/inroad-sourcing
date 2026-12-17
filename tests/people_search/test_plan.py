@@ -146,6 +146,20 @@ def test_code_enforces_the_limits_and_drops_unsafe_items():
     assert plan.places == ["Karachi"]
 
 
+def test_developers_are_added_when_the_words_say_so_whatever_the_model_answered():
+    plan = SearchPlan(kinds=["other"], roles=["Open Source Maintainer"], queries=["q"])
+
+    checked = check_plan(plan, brief(who="Open source maintainers"), POLICY)
+
+    assert checked.kinds == ["other", "developer"]
+
+
+def test_nobody_is_called_a_developer_without_a_software_word():
+    plan = SearchPlan(kinds=["founder"], roles=["Founder"], queries=["q"])
+
+    assert check_plan(plan, brief(who="Climate founders"), POLICY).kinds == ["founder"]
+
+
 def test_rounds_widen_the_place_then_the_roles():
     plan = SearchPlan.model_validate(PLAN)
 
