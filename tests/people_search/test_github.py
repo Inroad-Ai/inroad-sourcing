@@ -63,8 +63,34 @@ USERS = {
     "anna": user("anna", email="anna@ferrous.dev"),
     "ben": user("ben", name=None),
     "cara": user("cara", followers=3),
-    "dan": user("dan", updated_at="2024-01-01T00:00:00Z"),
+    # Profile last edited three years ago, but still pushing: active.
+    "dan": user("dan", updated_at="2023-12-01T00:00:00Z"),
     "eve": user("eve", email="eve@users.noreply.github.com", company=None),
+    # No push for two years: inactive.
+    "fay": user("fay"),
+}
+
+
+def repo(name: str, pushed_at: str, stars: int = 10, **values) -> dict:
+    return {
+        "name": name,
+        "language": "Rust",
+        "description": f"{name} does things.",
+        "stargazers_count": stars,
+        "pushed_at": pushed_at,
+        "fork": False,
+    } | values
+
+
+REPOS = {
+    "anna": [
+        repo("tiny", "2026-12-10T00:00:00Z", 4),
+        repo("ferris-db", "2026-11-20T00:00:00Z", 1200),
+        repo("fork-of-x", "2026-12-12T00:00:00Z", 9000, fork=True),
+    ],
+    "dan": [repo("dan-lib", "2026-10-01T00:00:00Z")],
+    "eve": [repo("eve-cli", "2026-09-01T00:00:00Z")],
+    "fay": [repo("old-thing", "2024-12-01T00:00:00Z", 500)],
 }
 
 
@@ -96,6 +122,8 @@ class GithubFake:
                 )
         if path == "/search/users":
             return _json(200, {"items": [{"login": x} for x in USERS]})
+        if path.endswith("/repos"):
+            return _json(200, REPOS.get(path.split("/")[2], []))
         login = path.rsplit("/", 1)[-1]
         if login in USERS:
             return _json(200, USERS[login])
@@ -127,16 +155,57 @@ async def test_developers_are_searched_by_language_and_place():
     state, stage = await run(fake)
 
     assert fake.queries() == ["language:rust location:Berlin followers:>20"]
-    assert [p.name for p in state.people] == ["Anna Tester", "Eve Tester"]
+    assert [p.name for p in state.people] == ["Anna Tester", "Dan Tester", "Eve Tester"]
     anna = state.people[0]
     assert (anna.org, anna.place, anna.email) == ("ferrous", "Berlin", "anna@ferrous.dev")
     assert anna.links.github == "https://github.com/anna"
     assert anna.links.website == "https://ferrous.dev"
     assert anna.sources[0].kind == "github" and "Anna Tester" in anna.sources[0].quote
     assert anna.sources[0].seen_at == NOW
-    assert state.people[1].email is None  # a noreply address is not an email
+    assert state.people[2].email is None  # a noreply address is not an email
     assert state.removed == {"github_no_name": 1, "github_few_followers": 1, "github_inactive": 1}
-    assert stage.usage() == {"github_searches": 1, "github_profiles": 5}
+    # Repositories are read only for people who passed the profile checks.
+    assert stage.usage() == {"github_searches": 1, "github_profiles": 6, "github_repo_reads": 4}
+
+
+async def test_activity_is_the_newest_push_not_the_profile_edit():
+    state, _ = await run(GithubFake())
+
+    names = [p.name for p in state.people]
+    assert "Dan Tester" in names  # profile edited 3 years ago, pushed this year
+    assert "Fay Tester" not in names  # last push 2 years ago
+    assert state.removed["github_inactive"] == 1
+
+
+async def test_the_quote_and_context_show_the_repositories_best_known_first():
+    state, _ = await run(GithubFake())
+
+    anna = state.people[0]
+    assert anna.sources[0].quote == (
+        "Anna Tester. Rust compiler contributor. "
+        "Repositories: ferris-db (Rust, 1.2k stars), tiny (Rust, 4 stars)."
+    )
+    assert anna.context is not None
+    assert anna.context.startswith("Bio: Rust compiler contributor.")
+    assert "- ferris-db (Rust, 1.2k stars): ferris-db does things." in anna.context
+    assert "fork-of-x" not in anna.context  # forks are not their work
+    assert len(anna.sources[0].quote) <= POLICY.max_quote_chars
+    assert len(anna.context) <= POLICY.max_context_chars
+
+
+def test_no_public_repositories_means_inactive():
+    body = json.dumps(USERS["anna"]).encode()
+
+    person, reason = rules.to_person(body, repos=[], seen_at=NOW, max_quote_chars=300, now=NOW)
+
+    assert person is None and reason == "github_inactive"
+
+
+def test_the_repositories_url_sorts_by_push():
+    assert rules.repos_url("anna") == (
+        "https://api.github.com/users/anna/repos?sort=pushed&per_page=5"
+    )
+    assert rules.repos_url("../x") is None
 
 
 async def test_nothing_is_asked_of_github_unless_developers_are_wanted():
@@ -159,7 +228,11 @@ async def test_at_most_two_searches_and_ten_profiles():
             USERS.pop(login)
 
     assert len(fake.queries()) == 2
-    assert sum(1 for r in fake.requests if r.url.path.startswith("/users/")) == 10
+    profiles = [r for r in fake.requests if r.url.path.startswith("/users/")]
+    assert sum(1 for r in profiles if not r.url.path.endswith("/repos")) == 10
+    # 2 searches + 10 profiles + up to 10 repository reads fit 24 requests.
+    assert sum(1 for r in profiles if r.url.path.endswith("/repos")) <= 10
+    assert FETCH_POLICY.max_total_requests >= 2 + 10 + 10
 
 
 @pytest.mark.parametrize("status", [403, 429])
@@ -178,7 +251,7 @@ async def test_a_5xx_is_tried_once_more():
 
     state, _ = await run(fake)
 
-    assert len(fake.queries()) == 2 and len(state.people) == 2 and state.notes == []
+    assert len(fake.queries()) == 2 and len(state.people) == 3 and state.notes == []
 
 
 async def test_two_5xx_stop_github_with_a_note():
@@ -195,7 +268,7 @@ async def test_github_people_pass_the_gates_without_a_title():
 
     await GatesStage(POLICY).run(state)
 
-    assert [p.name for p in state.people] == ["Anna Tester", "Eve Tester"]
+    assert [p.name for p in state.people] == ["Anna Tester", "Dan Tester", "Eve Tester"]
 
 
 def test_search_words_fall_back_to_topics_without_a_language():
@@ -250,9 +323,14 @@ async def test_the_job_sends_githubs_headers_and_adds_developers(sessions, monke
     assert headers["accept"] == "application/vnd.github+json"
     assert headers["x-github-api-version"] == "2022-11-28"
     assert headers["user-agent"] == "inroad-sourcing"
-    assert [p["name"] for p in search.result["people"]] == ["Anna Tester", "Eve Tester"]
+    assert [p["name"] for p in search.result["people"]] == [
+        "Anna Tester",
+        "Dan Tester",
+        "Eve Tester",
+    ]
     usage = search.result["usage"]
-    assert usage["github_searches"] == 1 and usage["github_profiles"] == 5
+    assert usage["github_searches"] == 1 and usage["github_profiles"] == 6
+    assert usage["github_repo_reads"] == 4
     # GitHub is free: only the Olostep searches cost credits.
     assert usage["olostep_credits"] == 15 * olostep.count("searches")
     assert "gh-test-token" not in json.dumps(search.result)

@@ -1,6 +1,7 @@
-"""Stage 3 (AI 2): reads the best event and article pages, and one model call
-per few pages lists the people they name. Code keeps a person only when the
-exact name is on the page (rules.py). "Top 10" pages give companies, by code."""
+"""Stage 3 (AI 2): reads the team pages the search found, then the best event
+and article pages, and one model call per few pages lists the people they
+name. Code keeps a person only when the exact name is on the page (rules.py).
+"Top 10" pages give companies, by code."""
 
 from __future__ import annotations
 
@@ -55,9 +56,13 @@ class PagesStage:
             if state.hits:
                 state.notes.append(NO_READER_NOTE)
             return
-        reads = self._policy.reads_for(state.brief.round)
+        round_ = state.brief.round
+        reads = self._policy.reads_for(round_)
         per_call = self._policy.max_pages_per_llm_call
-        people_hits = [h for h in state.hits if h.kind in ("event", "article")]
+        # The team page the search found is the best source, then events, then articles.
+        team = [h for h in state.hits if h.kind == "company_site"]
+        team = team[: self._policy.team_page_reads_for(round_)]
+        people_hits = team + [h for h in state.hits if h.kind in ("event", "article")]
         if self._llm is None:
             if people_hits:
                 state.notes.append(MODEL_FAILED_NOTE)
@@ -72,16 +77,30 @@ class PagesStage:
             if text:
                 read.append((hit, text, self._clock()))
         for start in range(0, len(read), per_call):
-            if not await self._name_people(state, read[start : start + per_call]):
+            batch = read[start : start + per_call]
+            if not await self._name_people(state, batch):
                 break
+            self._mark_team_pages_read(state, batch)
         await self._list_companies(state, reads - len(people_hits))
+
+    @staticmethod
+    def _mark_team_pages_read(state: SearchState, batch: list[tuple[Hit, str, datetime]]) -> None:
+        hosts = {hit.host for hit, _, _ in batch if hit.kind == "company_site"}
+        for company in state.companies:
+            if company.domain in hosts:
+                company.team_page_read = True
 
     async def _name_people(
         self, state: SearchState, batch: list[tuple[Hit, str, datetime]]
     ) -> bool:
         assert self._llm is not None
         pages = [
-            ReadPage(i + 1, hit.url, text[: self._policy.max_page_chars])
+            ReadPage(
+                i + 1,
+                hit.url,
+                text[: self._policy.max_page_chars],
+                "team page" if hit.kind == "company_site" else "page",
+            )
             for i, (hit, text, _) in enumerate(batch)
         ]
         system = page_prompt.system_prompt(self._policy)
@@ -103,6 +122,9 @@ class PagesStage:
                 PARTIAL_NOTE if isinstance(exc, LLMBudgetExceededError) else MODEL_FAILED_NOTE
             )
             return False
+        on_page: dict[int, list[str]] = {}
+        for named in answer.people:
+            on_page.setdefault(named.page, []).append(" ".join(named.name.split()))
         for named in answer.people:
             if not 1 <= named.page <= len(batch):
                 state.removed["unknown_page"] += 1
@@ -114,6 +136,7 @@ class PagesStage:
                 text,
                 seen_at=seen_at,
                 max_quote_chars=self._policy.max_quote_chars,
+                others=on_page.get(named.page, []),
             )
             if person is None:
                 state.removed["name_not_on_page"] += 1

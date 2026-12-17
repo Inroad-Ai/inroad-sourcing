@@ -9,13 +9,13 @@ from contextlib import asynccontextmanager
 import pytest
 
 from app.core.settings import settings
-from app.domain.llm import LLMCallBudget
+from app.domain.llm import LLMCallBudget, LLMProviderError
 from app.pipelines.people_search.api import service as people_api
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.jobs import find_people as job
 from app.pipelines.people_search.schemas.plan import SearchPlan
-from tests.people_search.fakes import PLAN, FakeModel, OlostepFake
+from tests.people_search.fakes import PEOPLE, PLAN, FakeModel, OlostepFake
 from tests.test_research_ownership import API, as_, client, pool  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -56,7 +56,8 @@ async def _pending(db, brief=None, request_id="run-1:0"):
 async def test_end_to_end_brief_job_result(pool, sessions, monkeypatch):  # noqa: F811
     monkeypatch.setattr(people_api, "get_redis_pool", lambda: pool)
     fake = OlostepFake()
-    use(monkeypatch, fake)
+    # The team page is read first, so the event page is page 2.
+    use(monkeypatch, fake, {"people": [p | {"page": 2} for p in PEOPLE]})
     async with client() as c:
         created = await c.post(
             "/v1/people-searches", json={"request_id": "run-1:0", **BRIEF}, headers=as_(API)
@@ -82,6 +83,34 @@ async def test_end_to_end_brief_job_result(pool, sessions, monkeypatch):  # noqa
     assert usage["olostep_searches"] == fake.count("searches") == 2
     assert usage["olostep_reads"] == fake.count("scrapes")
     assert usage["llm_calls"] == 2
+
+
+async def test_the_plan_retries_on_its_own_budget(sessions, monkeypatch):
+    fake = OlostepFake()
+    models = use(monkeypatch, fake)
+    search = await _pending(sessions)
+    # The job builds the pages model first, then the plan model.
+    real_llm = job._llm
+
+    def llm(budget: LLMCallBudget) -> FakeModel:
+        model = real_llm(budget)
+        if len(models) == 2:
+            model.error = LLMProviderError("down")
+        return model
+
+    monkeypatch.setattr(job, "_llm", llm)
+
+    await job.find_people({}, str(search.id))
+
+    await sessions.refresh(search)
+    pages_model, plan_model = models
+    policy = PeopleSearchPolicy()
+    assert plan_model.budget.max_calls == policy.plan_llm_attempts == 2
+    assert [c[0] for c in plan_model.calls] == ["SearchPlan", "SearchPlan"]
+    # Planning never takes from the page-reading calls.
+    assert pages_model.budget.max_calls == policy.max_llm_calls
+    assert all(c[0] == "PagePeople" for c in pages_model.calls)
+    assert search.result["usage"]["llm_calls"] == 2 + len(pages_model.calls)
 
 
 async def test_a_vague_who_spends_nothing(sessions, monkeypatch):

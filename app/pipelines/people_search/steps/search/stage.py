@@ -8,7 +8,13 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import Hit, SearchState
 from app.pipelines.people_search.shared.founder_helpers import WebSearch
 from app.pipelines.people_search.steps.plan.rules import round_queries
-from app.pipelines.people_search.steps.search.rules import classify, company_of, host_of
+from app.pipelines.people_search.steps.search.rules import (
+    classify,
+    company_of,
+    host_of,
+    is_directory_host,
+    not_a_company,
+)
 
 NO_WEB_SEARCH_NOTE = "The web was not searched, because web search is not set up."
 SEARCH_DOWN_NOTE = "Web search did not answer this time."
@@ -35,11 +41,18 @@ class SearchStage:
                     continue
                 seen.add(result.url)
                 title, snippet = result.title or "", result.description or ""
+                host = host_of(result.url)
+                if not_a_company(result.url, title, snippet):
+                    state.removed["not_a_company"] += 1
+                    continue
+                if is_directory_host(host):
+                    state.removed["directory_page"] += 1
+                    continue
                 kind = classify(result.url, title, snippet, state.roles)
                 if kind is None:
                     state.removed["not_about_people"] += 1
                     continue
-                state.hits.append(Hit(result.url, host_of(result.url), title, snippet, kind))
+                state.hits.append(Hit(result.url, host, title, snippet, kind))
         if self._search.is_down:
             state.notes.append(SEARCH_DOWN_NOTE)
         self._companies(state)

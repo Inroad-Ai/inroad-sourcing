@@ -41,9 +41,16 @@ class PeopleSearchPolicy:
     max_widen_prompts: int = 3
     max_term_chars: int = 80
     rate_limit_wait_seconds: float = 20.0
-    # GitHub developers (free): user searches per round, then profiles read.
+    # Team pages read with Olostep and the page model, out of the round's reads.
+    max_team_page_reads_round0: int = 3
+    max_team_page_reads_round_n: int = 1
+    # The plan call's own budget, apart from the page-reading calls.
+    plan_llm_attempts: int = 2
+    # GitHub developers (free): user searches per round, then profiles read,
+    # then one repository list per profile for the newest push.
     max_github_searches: int = 2
     max_github_profiles: int = 10
+    max_context_chars: int = 1000
 
     def __post_init__(self) -> None:
         for searches, reads, cap in (
@@ -58,6 +65,9 @@ class PeopleSearchPolicy:
 
     def reads_for(self, round_: int) -> int:
         return self.max_reads_round0 if round_ == 0 else self.max_reads_round_n
+
+    def team_page_reads_for(self, round_: int) -> int:
+        return self.max_team_page_reads_round0 if round_ == 0 else self.max_team_page_reads_round_n
 
 
 DEFAULT_PEOPLE_SEARCH_POLICY = PeopleSearchPolicy()

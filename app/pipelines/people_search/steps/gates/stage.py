@@ -33,6 +33,7 @@ class GatesStage:
                 rules.real_name(person)
                 or rules.name_in_quote(person)
                 or (None if github_only else rules.has_title_or_org(person))
+                or rules.current_role(person)
                 or (None if github_only else rules.role_fit(person, state.roles))
                 or rules.not_skipped(person, skip_names, skip_domains)
                 or rules.wanted_kind(person, kinds)

@@ -6,7 +6,13 @@ from __future__ import annotations
 
 import logging
 
-from app.domain.llm import LLMError, StructuredLLMProvider
+from app.domain.llm import (
+    LLMAuthenticationError,
+    LLMBudgetExceededError,
+    LLMError,
+    LLMInputTooLargeError,
+    StructuredLLMProvider,
+)
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.schemas.plan import SearchPlan
@@ -23,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 FALLBACK_NOTE = "The search was planned from your own words, because the model was unavailable."
 VAGUE_NOTE = "Say a little more about who you want to meet, so the search knows where to look."
+# Trying again would get the same answer, or cannot be sent.
+_FINAL = (LLMBudgetExceededError, LLMAuthenticationError, LLMInputTooLargeError)
 
 
 class PlanStage:
@@ -51,19 +59,28 @@ class PlanStage:
         state.roles = round_roles(plan, brief.round)
 
     async def _model_plan(self, state: SearchState) -> SearchPlan | None:
+        """Up to plan_llm_attempts tries, on the plan's own budget (the job
+        gives it one), so a flaky answer does not leave a weak plan."""
         if self._llm is None:
             return None
-        try:
-            answer = await ask(
-                self._llm,
-                system_prompt=plan_prompt.system_prompt(self._policy),
-                source_data=plan_prompt.source_data(state.brief),
-                schema=SearchPlan,
-                rate_limit_wait=self._policy.rate_limit_wait_seconds,
-            )
-        except LLMError as exc:
-            logger.warning(
-                "people_search.plan_model_failed", extra={"extra_fields": {"code": exc.code}}
-            )
-            return None
-        return check_plan(answer, state.brief, self._policy)
+        for _ in range(self._policy.plan_llm_attempts):
+            try:
+                answer = await ask(
+                    self._llm,
+                    system_prompt=plan_prompt.system_prompt(self._policy),
+                    source_data=plan_prompt.source_data(state.brief),
+                    schema=SearchPlan,
+                    rate_limit_wait=self._policy.rate_limit_wait_seconds,
+                )
+            except _FINAL as exc:
+                logger.warning(
+                    "people_search.plan_model_failed", extra={"extra_fields": {"code": exc.code}}
+                )
+                return None
+            except LLMError as exc:
+                logger.warning(
+                    "people_search.plan_model_retry", extra={"extra_fields": {"code": exc.code}}
+                )
+                continue
+            return check_plan(answer, state.brief, self._policy)
+        return None
