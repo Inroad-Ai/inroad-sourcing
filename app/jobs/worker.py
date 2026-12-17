@@ -64,6 +64,13 @@ from app.pipelines.founder_customers.jobs.find_customers import (
     find_customers,
     recover_customer_searches,
 )
+from app.pipelines.founder_customers.jobs.read_product import (
+    JOB_TIMEOUT_SECONDS as PRODUCT_READ_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.founder_customers.jobs.read_product import (
+    read_product,
+    recover_product_reads,
+)
 from app.pipelines.people_search.jobs.find_people import (
     JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
 )
@@ -89,6 +96,8 @@ class WorkerSettings:
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
         # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
         func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Read my site (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
+        func(read_product, timeout=PRODUCT_READ_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People search (meet people journey): re-checks PEOPLE_SEARCH_ENABLED.
         func(find_people, timeout=PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People runs (PR #8): retries belong to the run's claim, not arq.
@@ -133,6 +142,11 @@ class WorkerSettings:
         cron(
             recover_customer_searches,
             minute=set(range(2, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_product_reads,
+            minute=set(range(4, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
             run_at_startup=False,
         ),
         cron(
