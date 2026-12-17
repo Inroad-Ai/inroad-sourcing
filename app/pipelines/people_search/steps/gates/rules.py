@@ -55,17 +55,35 @@ def has_title_or_org(person: FoundPerson) -> str | None:
 MODIFIERS = frozenset(
     {"startup", "senior", "junior", "lead", "principal", "staff", "early", "stage", "aspiring"}
 )
+# What a person does, as opposed to the field they do it in.
+FUNCTION_WORDS = frozenset(
+    {"manager", "engineer", "developer", "designer", "director", "head", "lead", "officer",
+     "founder", "cofounder", "co", "ceo", "cto", "cfo", "coo", "cmo", "cpo", "vp", "vice",
+     "president", "chief", "specialist", "analyst", "consultant", "partner", "owner"}
+)  # fmt: skip
+# A leader of a field: "Head of Product" leads product, so it fits "Product Manager".
+LEAD_WORDS = frozenset({"head", "lead", "director", "vp", "chief"})
+_NOT_CURRENT = re.compile(r"\b(former|formerly|previously|retired)\b|\bex-", re.IGNORECASE)
 
 
 def role_fits(title: str | None, roles: list[str]) -> bool:
-    """A role fits when all its words are in the title, case-insensitive.
-    Modifier words are not required."""
+    """A role fits when all its words are in the title, or when the title
+    leads the role's field (head, lead, director, vp, chief). Case-insensitive;
+    modifier words are not required. The API's team_pages.title_fits is the
+    same rule."""
     have = set(words(title))
     for role in roles:
         wanted = [w for w in words(role) if w not in STOP_WORDS and w not in MODIFIERS]
         if wanted and all(w in have for w in wanted):
             return True
+        field = [w for w in wanted if w not in FUNCTION_WORDS]
+        if field and all(w in have for w in field) and have & LEAD_WORDS:
+            return True
     return False
+
+
+def current_role(person: FoundPerson) -> str | None:
+    return "not_current" if _NOT_CURRENT.search(person.title or "") else None
 
 
 def role_fit(person: FoundPerson, roles: list[str]) -> str | None:
@@ -118,6 +136,7 @@ def merge(into: FoundPerson, other: FoundPerson) -> None:
     into.org_domain = into.org_domain or other.org_domain
     into.place = into.place or other.place
     into.email = into.email or other.email
+    into.context = into.context or other.context
     for field in ("website", "linkedin", "github"):
         if getattr(into.links, field) is None:
             setattr(into.links, field, getattr(other.links, field))

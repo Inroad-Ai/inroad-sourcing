@@ -99,8 +99,11 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
     credits never pass the round's cap."""
     policy = DEFAULT_PEOPLE_SEARCH_POLICY
     cache = RedisOlostepCache(redis) if redis is not None else None
+    # The plan has its own small budget, so the page reads keep all of theirs.
+    plan_budget = LLMCallBudget(policy.plan_llm_attempts)
     llm_budget = LLMCallBudget(policy.max_llm_calls)
     llm = _llm(llm_budget)
+    plan_llm = _llm(plan_budget)
     closables: list[Closable] = []
     meters: list[UsageMeter] = []
     search = pages = None
@@ -122,9 +125,18 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         github = GithubStage(github_fetcher, policy)
         meters.append(github)
     stages = default_stages(
-        llm=llm, llm_budget=llm_budget, search=search, pages=pages, policy=policy, github=github
+        llm=llm,
+        llm_budget=llm_budget,
+        search=search,
+        pages=pages,
+        policy=policy,
+        github=github,
+        plan_llm=plan_llm,
     )
-    return PeopleSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
+    pipeline = PeopleSearchPipeline(
+        stages, llm_budget=llm_budget, meters=meters, plan_budget=plan_budget
+    )
+    return pipeline, closables
 
 
 async def find_people(ctx: dict[str, Any], search_id: str) -> None:

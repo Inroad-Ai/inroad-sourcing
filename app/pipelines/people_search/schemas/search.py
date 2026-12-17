@@ -69,6 +69,8 @@ class FoundPerson(BaseModel):
     place: str | None = None
     # Only an address the person published themselves (a public GitHub email).
     email: str | None = None
+    # More about the person than the quote holds: a GitHub bio and repositories.
+    context: str | None = None
     links: PersonLinks = Field(default_factory=PersonLinks)
     sources: list[PersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)
@@ -82,6 +84,9 @@ class FoundCompany(BaseModel):
     name: str
     source_url: str
     why: str
+    # Its team page was read here, with Olostep and the page model, so
+    # inroad-api need not read it again.
+    team_page_read: bool = False
 
 
 class PeopleSearchResult(BaseModel):
