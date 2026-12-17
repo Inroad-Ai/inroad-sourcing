@@ -123,3 +123,44 @@ async def test_at_most_three_per_org():
     state = await gate(*(person(name=n) for n in names))
 
     assert len(state.people) == 3 and state.removed == {"too_many_from_org": 1}
+
+
+# --- title matching (S0) ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "role", "kept"),
+    [
+        ("Head of Product", "Product Manager", True),
+        ("Marketing Manager", "Product Manager", False),
+        ("Founder & CEO", "Founder", True),
+        ("CTO", "Software Engineer", False),
+    ],
+)
+async def test_a_title_fits_the_role_by_its_field(title, role, kept):
+    state = await gate(person(title=title), roles=(role,))
+
+    assert bool(state.people) is kept
+    if not kept:
+        assert state.removed == {"role_does_not_fit": 1}
+
+
+async def test_github_people_are_exempt_from_title_checks():
+    dev = person(title=None, org=None)
+    dev.found_by = ["github"]
+    dev.sources[0].kind = "github"
+
+    state = await gate(dev, roles=("Maintainer",))
+
+    assert [p.name for p in state.people] == ["Ayesha Khan"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Former Product Manager", "Ex-Product Manager", "Product Manager, previously at Uber",
+     "Retired Product Manager"],
+)  # fmt: skip
+async def test_a_past_role_is_not_current(title):
+    state = await gate(person(title=title))
+
+    assert state.people == [] and state.removed == {"not_current": 1}
