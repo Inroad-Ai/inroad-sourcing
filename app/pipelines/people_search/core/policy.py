@@ -16,7 +16,7 @@ MAX_ROUND = 2
 class PeopleSearchPolicy:
     deadline_seconds: float = 180.0
     # Model requests for the whole search, provider retries included.
-    max_llm_calls: int = 4
+    max_llm_calls: int = 8
     # Olostep per round. Round 0 searches widest; rounds 1 and 2 widen.
     max_searches_round0: int = 6
     max_reads_round0: int = 10

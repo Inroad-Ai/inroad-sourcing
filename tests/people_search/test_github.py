@@ -154,7 +154,7 @@ async def test_developers_are_searched_by_language_and_place():
 
     state, stage = await run(fake)
 
-    assert fake.queries() == ["language:rust location:Berlin followers:>20"]
+    assert fake.queries() == ["language:rust type:user location:Berlin followers:>20"]
     assert [p.name for p in state.people] == ["Anna Tester", "Dan Tester", "Eve Tester"]
     anna = state.people[0]
     assert (anna.org, anna.place, anna.email) == ("ferrous", "Berlin", "anna@ferrous.dev")
@@ -191,6 +191,16 @@ async def test_the_quote_and_context_show_the_repositories_best_known_first():
     assert "fork-of-x" not in anna.context  # forks are not their work
     assert len(anna.sources[0].quote) <= POLICY.max_quote_chars
     assert len(anna.context) <= POLICY.max_context_chars
+
+
+def test_an_organisation_account_is_not_a_person():
+    body = json.dumps(user("oneplus", name="OnePlus Open Source Software", type="Organization"))
+
+    person, reason = rules.to_person(
+        body.encode(), repos=[], seen_at=NOW, max_quote_chars=300, now=NOW
+    )
+
+    assert person is None and reason == "github_not_a_person"
 
 
 def test_no_public_repositories_means_inactive():
