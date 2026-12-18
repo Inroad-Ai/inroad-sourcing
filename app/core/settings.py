@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     customer_search_places_enabled: bool = False
     customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
 
+    # Explore the industry (app/pipelines/industry_explore/): one shared
+    # package per open industry, refreshed daily, read by inroad-api with the
+    # signals read scope. Off by default; every job re-checks it.
+    industry_explore_enabled: bool = False
+
     # Company signals (PR #7). All off: collection needs the global flag AND
     # the provider's flag, and must not be enabled before every gate in
     # docs/signals/DESIGN.md section 15 is met (above all: a DML-only runtime

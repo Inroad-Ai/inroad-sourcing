@@ -64,6 +64,13 @@ from app.pipelines.founder_customers.jobs.find_customers import (
     find_customers,
     recover_customer_searches,
 )
+from app.pipelines.industry_explore.jobs.refresh_industries import (
+    JOB_TIMEOUT_SECONDS as INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.industry_explore.jobs.refresh_industries import (
+    cron_jobs as industry_explore_cron_jobs,
+)
+from app.pipelines.industry_explore.jobs.refresh_industries import refresh_industry
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -82,6 +89,9 @@ class WorkerSettings:
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
         # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
         func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Explore the industry: re-checks INDUSTRY_EXPLORE_ENABLED; retries
+        # belong to the refresh row's claim, not arq.
+        func(refresh_industry, timeout=INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS, max_tries=1),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -161,6 +171,9 @@ class WorkerSettings:
         *lead_enrichment_cron_jobs(),
         # Work in Luxembourg (ADEM) offers, rendered by Olostep.
         workinluxembourg_jobs_cron(),
+        # Explore the industry: daily start (does nothing unless
+        # INDUSTRY_EXPLORE_ENABLED) and the refresh recovery sweep.
+        *industry_explore_cron_jobs(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

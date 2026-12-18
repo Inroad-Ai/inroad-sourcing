@@ -49,6 +49,8 @@ class RegisterSource(StrEnum):
     MYJOBMAG = "myjobmag"
     NODESK = "nodesk"
     LANDINGJOBS = "landingjobs"
+    # The merged company CSV, loaded by hand (scripts/load_company_dataset.py).
+    COMPANY_DATASET = "company_dataset"
 
 
 @dataclass(frozen=True)

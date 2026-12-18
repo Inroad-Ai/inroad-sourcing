@@ -1,0 +1,313 @@
+"""Explore end to end against the test database: register leads in, a
+checked package out, the claim/publish/approve rules, and the read side.
+The model is a fake; nothing touches the network."""
+
+from __future__ import annotations
+
+import re
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+
+import pytest
+
+from app.core.errors import AppError
+from app.models.register_discovery import RegisterDiscovery
+from app.pipelines.industry_explore.api import service
+from app.pipelines.industry_explore.core import industry_list
+from app.pipelines.industry_explore.core.policy import IndustryRefreshPolicy, RefreshErrorCode
+from app.pipelines.industry_explore.core.runner import IndustryRefreshPipeline
+from app.pipelines.industry_explore.core.state import RefreshState
+from app.pipelines.industry_explore.core.steps import default_stages
+from app.pipelines.industry_explore.db import refresh as refresh_db
+from app.pipelines.industry_explore.jobs import refresh_industries as job
+from app.pipelines.industry_explore.models.industry_company import IndustryLabel
+from app.pipelines.industry_explore.schemas.answers import (
+    ApproachGroup,
+    PrimerAnswer,
+    PrimerSectionAnswer,
+    PrimerSentenceAnswer,
+    ProblemGroup,
+    ProblemsAnswer,
+    SortAnswer,
+    SortLabel,
+)
+from app.pipelines.industry_explore.shared.model_calls import ModelStep
+from tests.fake_llm_provider import FakeStructuredLLMProvider
+
+CLIMATE = industry_list.BY_SLUG["climate-tech"]
+POLICY = IndustryRefreshPolicy()
+TODAY = date(2026, 12, 15)
+COMPANIES = {
+    "volt.io": ("Volt", "Volt builds batteries for solar farms."),
+    "gridly.io": ("Gridly", "Gridly makes software that plans the power grid for renewables."),
+    "cool.io": ("Cool", "Cool stores solar energy as heat for factories."),
+    "fizz.io": ("Fizz", "Fizz makes sustainable energy drinks in recycled cans."),
+}
+
+
+@pytest.fixture
+def sessions(db_session):
+    @asynccontextmanager
+    async def open_session():
+        yield db_session
+
+    return open_session
+
+
+async def seed(db_session):
+    for domain, (name, text) in COMPANIES.items():
+        db_session.add(
+            RegisterDiscovery(
+                source="yc_directory",
+                external_id=domain,
+                company_name=name,
+                country="US",
+                industry_hint="Climate; Energy",
+                domain=domain,
+                raw_data={"one_liner": text, "tags": ["Climate"]},
+            )
+        )
+    db_session.add(
+        RegisterDiscovery(
+            source="yc_directory",
+            external_id="nodomain",
+            company_name="No Site",
+            country="US",
+            industry_hint="Climate",
+            raw_data={"one_liner": "Solar for everyone."},
+        )
+    )
+    await db_session.commit()
+
+
+def fake_model() -> FakeStructuredLLMProvider:
+    def handler(system_prompt, source_data, schema):
+        if schema is SortAnswer:
+            labels = []
+            for number, domain in re.findall(r"^(\d+)\. \w+ \(([\w.]+)\)$", source_data, re.M):
+                name, text = COMPANIES[domain]
+                if domain == "fizz.io":
+                    labels.append(SortLabel(number=int(number), industry=None))
+                    continue
+                labels.append(
+                    SortLabel(
+                        number=int(number),
+                        industry="climate-tech",
+                        sub_industry="energy-storage" if domain != "gridly.io" else "grid-software",
+                        problem="Storing renewable energy is hard"
+                        if domain != "gridly.io"
+                        else "Planning the grid is slow",
+                        one_line=text,
+                        quote=text.split(" ", 1)[1].rstrip("."),
+                    )
+                )
+            return SortAnswer(labels=labels)
+        if schema is ProblemsAnswer:
+            numbers = {
+                name: int(n) for n, name in re.findall(r"^(\d+)\. (\w+):", source_data, re.M)
+            }
+            return ProblemsAnswer(
+                problems=[
+                    ProblemGroup(
+                        title="Storing renewable energy",
+                        summary="Sun and wind come and go.",
+                        approaches=[
+                            ApproachGroup(name="Batteries", numbers=[numbers["Volt"]]),
+                            ApproachGroup(name="Heat storage", numbers=[numbers["Cool"]]),
+                        ],
+                    )
+                ],
+                unclear=[numbers["Gridly"]],
+                summary="Inroad knows 3 companies.",
+            )
+        if schema is PrimerAnswer:
+            return PrimerAnswer(
+                sections=[
+                    PrimerSectionAnswer(
+                        heading="Why it matters",
+                        sentences=[PrimerSentenceAnswer(text="It is growing.", sources=[1, 2, 3])],
+                    )
+                ]
+            )
+        return schema()
+
+    return FakeStructuredLLMProvider(handler=handler)
+
+
+def steps(llm):
+    def step(name):
+        return ModelStep(
+            name, max_calls=5, max_input_bytes=60_000, max_output_tokens=1000,
+            rate_limit_wait=0, llm=llm,
+        )  # fmt: skip
+
+    return step("sort"), step("problems"), step("primer")
+
+
+async def run(sessions, llm, *, previous=None, previous_totals=None, policy=POLICY):
+    sort, problems, primer = steps(llm)
+    state = RefreshState(industry=CLIMATE, policy=policy, run_date=TODAY, previous=previous)
+    pipeline = IndustryRefreshPipeline(
+        default_stages(
+            sessions=sessions,
+            sites=None,
+            sort=sort,
+            problems=problems,
+            primer=primer,
+            previous_totals=previous_totals,
+        ),
+        meters=[sort, problems, primer],
+    )
+    return await pipeline.run(state)
+
+
+async def test_a_refresh_builds_a_checked_package(db_session, sessions):
+    await seed(db_session)
+    llm = fake_model()
+    state = await run(sessions, llm, policy=IndustryRefreshPolicy(primer_min_sources=1))
+
+    assert state.candidates_seen == 4
+    package = state.package
+    assert package is not None
+    assert sorted(c.domain for c in package.companies) == ["cool.io", "gridly.io", "volt.io"]
+    assert package.counts.companies == 3
+    # Without a funding or job index the counts say "not known yet", not 0.
+    assert package.counts.funding_rounds_12m is None
+    assert package.counts.hiring_posts_90d is None
+    placed = sorted(d for p in package.problems for d in p.domains)
+    assert placed == ["cool.io", "gridly.io", "volt.io"]
+    assert [p.kind for p in package.problems] == ["other", "unknown"]
+    assert package.summary == "Inroad knows 3 companies."
+    assert package.primer.status == "ready"
+    assert state.publish is False and state.hold_reason == "first_version"
+    assert state.usage["sort_llm_calls"] == 0  # the fake keeps no budget
+    labels = await db_session.get(IndustryLabel, "fizz.io")
+    assert labels is not None and labels.verdict == "none"
+
+
+async def test_unchanged_companies_are_not_sorted_again(db_session, sessions):
+    await seed(db_session)
+    first = await run(sessions, fake_model())
+    llm = fake_model()
+    second = await run(sessions, llm, previous=first.package, previous_totals=first.totals)
+    assert [call[2] for call in llm.calls if call[2] is SortAnswer] == []
+    assert [call[2] for call in llm.calls if call[2] is ProblemsAnswer] == []
+    assert second.publish is True
+    slugs = [p.slug for p in second.package.problems]
+    assert slugs == [p.slug for p in first.package.problems]
+
+
+async def test_with_no_model_the_refresh_still_publishes_what_it_knows(db_session, sessions):
+    await seed(db_session)
+    sort, problems, primer = steps(None)
+    for step in (sort, problems, primer):
+        step.llm = None
+    state = RefreshState(industry=CLIMATE, policy=POLICY, run_date=TODAY)
+    pipeline = IndustryRefreshPipeline(
+        default_stages(
+            sessions=sessions, sites=None, sort=sort, problems=problems, primer=primer,
+            previous_totals=None,
+        )
+    )  # fmt: skip
+    await pipeline.run(state)
+    assert state.package is not None and state.package.companies == []
+    assert state.package.primer.status == "not_ready"
+    assert any("No model" in note for note in state.notes)
+
+
+async def test_claim_publish_approve_and_read(db_session):
+    row, created = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY
+    )
+    again, created_again = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY
+    )
+    assert created and not created_again and again.id == row.id
+
+    claim = await refresh_db.claim(
+        db_session, refresh_id=row.id, ttl=timedelta(minutes=5), max_attempts=3
+    )
+    assert claim is not None and claim.attempt == 1
+    assert (
+        await refresh_db.claim(
+            db_session, refresh_id=row.id, ttl=timedelta(minutes=5), max_attempts=3
+        )
+        is None
+    )
+    state = await run_package(db_session)
+    totals = state.totals
+    assert await refresh_db.complete(
+        db_session, claim=claim, result=state.package.model_dump(mode="json"),
+        totals=totals, publish=False, hold_reason="first_version",
+    )  # fmt: skip
+    # Held: nothing to read yet.
+    assert (await service.list_industries(db_session)).industries == []
+    with pytest.raises(AppError):
+        await service.get_industry(db_session, slug="climate-tech")
+
+    assert await refresh_db.approve(db_session, refresh_id=row.id) == 1
+    assert await refresh_db.approve(db_session, refresh_id=row.id) is None
+    listed = (await service.list_industries(db_session)).industries
+    assert [(i.slug, i.version) for i in listed] == [("climate-tech", 1)]
+    detail = await service.get_industry(db_session, slug="climate-tech")
+    assert detail.package.slug == "climate-tech"
+
+    tomorrow, _ = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY + timedelta(days=1)
+    )
+    claim2 = await refresh_db.claim(
+        db_session, refresh_id=tomorrow.id, ttl=timedelta(minutes=5), max_attempts=3
+    )
+    assert await refresh_db.complete(
+        db_session, claim=claim2, result=state.package.model_dump(mode="json"),
+        totals=totals, publish=True, hold_reason=None,
+    )  # fmt: skip
+    assert (await service.get_industry(db_session, slug="climate-tech")).version == 2
+
+
+async def run_package(db_session):
+    @asynccontextmanager
+    async def sessions():
+        yield db_session
+
+    await seed(db_session)
+    return await run(sessions, fake_model())
+
+
+async def test_a_lost_claim_writes_nothing(db_session):
+    row, _ = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY
+    )
+    claim = await refresh_db.claim(
+        db_session, refresh_id=row.id, ttl=timedelta(minutes=5), max_attempts=3
+    )
+    assert await refresh_db.fail(db_session, claim=claim, code=RefreshErrorCode.ABANDONED)
+    assert not await refresh_db.complete(
+        db_session, claim=claim, result={}, totals={}, publish=True, hold_reason=None
+    )
+    await db_session.refresh(row)
+    assert row.status == "failed" and row.version is None
+
+
+async def test_the_job_does_nothing_while_explore_is_off(db_session, monkeypatch):
+    @asynccontextmanager
+    async def sessions():
+        yield db_session
+
+    monkeypatch.setattr(job, "_sessions", sessions)
+    monkeypatch.setattr(job.settings, "industry_explore_enabled", False)
+    row, _ = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY
+    )
+    await job.refresh_industry({}, str(row.id))
+    await db_session.refresh(row)
+    assert row.status == "failed" and row.error_code == "industry_explore_disabled"
+
+    class Redis:
+        jobs: list[str] = []
+
+        async def enqueue_job(self, *args, **kwargs):
+            self.jobs.append(kwargs["_job_id"])
+
+    await job.start_industry_refreshes({"redis": Redis()})
+    assert Redis.jobs == []

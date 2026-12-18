@@ -1,0 +1,201 @@
+"""The company list Explore reads (industry_companies_raw) and the label
+the sort step gave each company (industry_labels), plus the read of the
+register leads they come from. register_discoveries and portfolio_entries
+are only read here, never written."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Text, cast, func, literal, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.portfolio import PortfolioEntry
+from app.models.register_discovery import RegisterDiscovery
+from app.pipelines.industry_explore.models.industry_company import IndustryCompanyRaw, IndustryLabel
+
+
+@dataclass(frozen=True)
+class LeadRow:
+    source: str
+    external_id: str
+    name: str
+    domain: str
+    hint: str | None
+    tags: str | None
+    description: str | None
+    url: str | None
+
+
+def _data(key: str) -> Any:
+    return RegisterDiscovery.raw_data[key].astext
+
+
+def _tags() -> Any:
+    data = RegisterDiscovery.raw_data
+    return (
+        func.coalesce(cast(data["tags"], Text), "")
+        + literal(" ")
+        + func.coalesce(cast(data["industries"], Text), "")
+    )
+
+
+async def leads(db: AsyncSession, *, pattern: str, limit: int) -> list[LeadRow]:
+    """Register leads with a website whose industry hint, tags or industries
+    match `pattern` (a case-insensitive Postgres regex). Most recent first,
+    so a capped read keeps the live sources."""
+    hint_text = func.coalesce(RegisterDiscovery.industry_hint, "") + literal(" ") + _tags()
+    statement = (
+        select(
+            RegisterDiscovery.source,
+            RegisterDiscovery.external_id,
+            RegisterDiscovery.company_name,
+            RegisterDiscovery.domain,
+            RegisterDiscovery.industry_hint,
+            _tags(),
+            func.coalesce(
+                _data("one_liner"),
+                _data("tagline"),
+                _data("long_description"),
+                _data("description"),
+            ),
+            func.coalesce(_data("yc_url"), _data("betalist_url"), _data("url")),
+        )
+        .where(RegisterDiscovery.domain.is_not(None), hint_text.op("~*")(pattern))
+        .order_by(RegisterDiscovery.discovered_at.desc())
+        .limit(limit)
+    )
+    return [
+        LeadRow(source=s, external_id=e, name=n, domain=d, hint=h, tags=t, description=x, url=u)
+        for s, e, n, d, h, t, x, u in await db.execute(statement)
+    ]
+
+
+async def portfolio_listings(db: AsyncSession, *, domains: Sequence[str]) -> dict[str, list[str]]:
+    """Investors whose portfolio page still lists each domain."""
+    if not domains:
+        return {}
+    rows = await db.execute(
+        select(PortfolioEntry.domain, PortfolioEntry.investor_slug).where(
+            PortfolioEntry.domain.in_(domains), PortfolioEntry.gone_at.is_(None)
+        )
+    )
+    found: dict[str, list[str]] = {}
+    for domain, slug in rows:
+        found.setdefault(domain, []).append(slug)
+    return found
+
+
+async def stored(db: AsyncSession, *, domains: Sequence[str]) -> dict[str, IndustryCompanyRaw]:
+    if not domains:
+        return {}
+    rows = await db.scalars(
+        select(IndustryCompanyRaw).where(IndustryCompanyRaw.domain.in_(domains))
+    )
+    return {row.domain: row for row in rows}
+
+
+# Rows per insert: 9 columns each stays far under the 32,767 bind limit.
+SAVE_CHUNK = 1000
+
+_RAW_UPDATED = (
+    "name",
+    "description",
+    "description_source",
+    "description_url",
+    "hints",
+    "sources",
+    "content_hash",
+)
+
+
+async def save_companies(db: AsyncSession, *, rows: Iterable[dict[str, Any]]) -> int:
+    """Inserts or updates by domain. Rows whose content is unchanged are not
+    rewritten, so updated_at says when a company really changed."""
+    values = list(rows)
+    for start in range(0, len(values), SAVE_CHUNK):
+        statement = insert(IndustryCompanyRaw).values(values[start : start + SAVE_CHUNK])
+        excluded = statement.excluded
+        await db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["domain"],
+                set_={**{c: excluded[c] for c in _RAW_UPDATED}, "updated_at": func.now()},
+                where=(IndustryCompanyRaw.content_hash != excluded.content_hash)
+                | (IndustryCompanyRaw.sources != excluded.sources),
+            )
+        )
+    await db.commit()
+    return len(values)
+
+
+async def save_site_read(
+    db: AsyncSession,
+    *,
+    domain: str,
+    status: str,
+    description: str | None,
+    url: str | None,
+    content_hash: str | None,
+    checked_at: datetime,
+) -> None:
+    values: dict[str, Any] = {"site_status": status, "last_checked_at": checked_at}
+    if description:
+        values |= {
+            "description": description,
+            "description_source": "homepage",
+            "description_url": url,
+            "content_hash": content_hash,
+            "updated_at": func.now(),
+        }
+    await db.execute(
+        update(IndustryCompanyRaw).where(IndustryCompanyRaw.domain == domain).values(**values)
+    )
+    await db.commit()
+
+
+async def labels(db: AsyncSession, *, domains: Sequence[str]) -> dict[str, IndustryLabel]:
+    if not domains:
+        return {}
+    rows = await db.scalars(select(IndustryLabel).where(IndustryLabel.domain.in_(domains)))
+    return {row.domain: row for row in rows}
+
+
+async def save_labels(db: AsyncSession, *, rows: Iterable[dict[str, Any]]) -> int:
+    values = list(rows)
+    if not values:
+        return 0
+    statement = insert(IndustryLabel).values(values)
+    excluded = statement.excluded
+    columns = [c for c in values[0] if c != "domain"]
+    await db.execute(
+        statement.on_conflict_do_update(
+            index_elements=["domain"],
+            set_={**{c: excluded[c] for c in columns}, "labeled_at": func.now()},
+        )
+    )
+    await db.commit()
+    return len(values)
+
+
+async def accepted(
+    db: AsyncSession, *, industry_slug: str
+) -> list[tuple[IndustryLabel, IndustryCompanyRaw]]:
+    """Every company the sort step put in the industry whose label still
+    matches its text, with its row. A closed site (unreadable on its last
+    check) is left out."""
+    rows = await db.execute(
+        select(IndustryLabel, IndustryCompanyRaw)
+        .join(IndustryCompanyRaw, IndustryCompanyRaw.domain == IndustryLabel.domain)
+        .where(
+            IndustryLabel.industry_slug == industry_slug,
+            IndustryLabel.verdict == "accepted",
+            IndustryLabel.content_hash == IndustryCompanyRaw.content_hash,
+            IndustryCompanyRaw.site_status.is_distinct_from("unreadable"),
+        )
+        .order_by(IndustryCompanyRaw.domain)
+    )
+    return [(label, company) for label, company in rows.all()]

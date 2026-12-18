@@ -67,6 +67,14 @@ async def existing_external_ids(db: AsyncSession, source: str, external_ids: lis
     return set((await db.scalars(stmt)).all())
 
 
+async def existing_domains(db: AsyncSession, domains: list[str]) -> set[str]:
+    """Which of these domains any source already has a lead for."""
+    if not domains:
+        return set()
+    stmt = select(RegisterDiscovery.domain).where(RegisterDiscovery.domain.in_(domains))
+    return {domain for domain in (await db.scalars(stmt)).all() if domain}
+
+
 async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[RegisterDiscovery]:
     """Oldest unprocessed rows of one source. SKIP LOCKED keeps two workers
     from claiming the same row."""

@@ -44,6 +44,11 @@ from app.models.structured_fact import StructuredFact
 from app.models.uk_sponsor import UkLicensedSponsor
 from app.pipelines.founder_customers.models.customer_search import CustomerSearch
 from app.pipelines.founder_customers.models.place import Place, PlaceArea
+from app.pipelines.industry_explore.models.industry_company import (
+    IndustryCompanyRaw,
+    IndustryLabel,
+)
+from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh
 
 __all__ = [
     "ApiQuotaUsage",
@@ -64,6 +69,9 @@ __all__ = [
     "PlaceArea",
     "PortfolioEntry",
     "HnHiringThread",
+    "IndustryCompanyRaw",
+    "IndustryLabel",
+    "IndustryRefresh",
     "JobBoard",
     "JobBoardScan",
     "JobPosting",
