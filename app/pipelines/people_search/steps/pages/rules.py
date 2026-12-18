@@ -166,6 +166,33 @@ def checked_org(org: str | None, page_title: str, page: str) -> str | None:
     return org if words and all(w in page.lower() for w in words) else None
 
 
+_PAGE_TITLE_PARTS = re.compile(r"\s+[|\u2013\u2014]\s+|\s+-\s+")
+_AT_WORD = re.compile(r"\s+(?:at|@)\s+", re.IGNORECASE)
+MIN_PAGE_TITLE_CHARS = 12
+
+
+def title_without_page_title(title: str | None, page_title: str) -> str | None:
+    """A job title the model glued the page's own headline onto ("Head of
+    Product at Google at Director of Product: A Career ...") is cut back to the
+    role. A second "at" starts the headline, and so does any part of the page
+    title found inside the title. None when nothing of a role is left."""
+    title = " ".join(repair(title or "").split())
+    if not title:
+        return None
+    lowered = title.lower()
+    parts = [page_title, *_PAGE_TITLE_PARTS.split(page_title)]
+    for part in sorted({" ".join(p.split()) for p in parts}, key=len, reverse=True):
+        if len(part) >= MIN_PAGE_TITLE_CHARS and (at := lowered.find(part.lower())) != -1:
+            title, lowered = title[:at].rstrip(" ,;:-|"), lowered[:at]
+            break
+    seen = list(_AT_WORD.finditer(title))
+    if len(seen) > 1:
+        title = title[: seen[1].start()]
+    title = title.rstrip(" ,;:-|")
+    title = re.sub(r"\s+(?:at|@)$", "", title, flags=re.IGNORECASE)
+    return title or None
+
+
 def split_title(title: str | None, org: str | None) -> tuple[str | None, str | None]:
     """'Product Lead at Acme' -> ('Product Lead', 'Acme') when the org is
     empty. Never split on commas."""
@@ -196,7 +223,9 @@ def to_person(
     quote = quote_for(name, text, max_quote_chars, others)
     if quote is None:
         return None
-    title, org = split_title(named.title, (named.org or "").strip() or None)
+    title, org = split_title(
+        title_without_page_title(named.title, hit.title), (named.org or "").strip() or None
+    )
     domain: str | None
     if hit.kind == "company_site":
         # The company is the site itself, never a page title.
