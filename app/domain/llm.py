@@ -123,9 +123,20 @@ class LLMCallBudget:
         if self.stopped_reason is None:
             self.stopped_reason = reason
 
+    def refund(self) -> None:
+        """Gives back a reserved call the provider refused unbilled (a 429),
+        so a rate-limited retry does not use up a later step's share."""
+        if self.calls > 0:
+            self.calls -= 1
+
     def record(self, input_tokens: int | None, output_tokens: int | None) -> None:
         self.input_tokens += input_tokens or 0
         self.output_tokens += output_tokens or 0
+
+
+def refused_unbilled(exc: BaseException) -> bool:
+    """A 429: the provider turned the request away before running it."""
+    return 429 in (getattr(exc, "status_code", None), getattr(exc, "code", None))
 
 
 @dataclass(frozen=True)
