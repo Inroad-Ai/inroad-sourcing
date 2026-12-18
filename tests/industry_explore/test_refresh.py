@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import date, timedelta
 
 import pytest
+from sqlalchemy import select, update
 
 from app.core.errors import AppError
 from app.models.register_discovery import RegisterDiscovery
@@ -20,7 +21,10 @@ from app.pipelines.industry_explore.core.state import RefreshState
 from app.pipelines.industry_explore.core.steps import default_stages
 from app.pipelines.industry_explore.db import refresh as refresh_db
 from app.pipelines.industry_explore.jobs import refresh_industries as job
-from app.pipelines.industry_explore.models.industry_company import IndustryLabel
+from app.pipelines.industry_explore.models.industry_company import (
+    IndustryCompanyRaw,
+    IndustryLabel,
+)
 from app.pipelines.industry_explore.schemas.answers import (
     ApproachGroup,
     PrimerAnswer,
@@ -311,3 +315,68 @@ async def test_the_job_does_nothing_while_explore_is_off(db_session, monkeypatch
 
     await job.start_industry_refreshes({"redis": Redis()})
     assert Redis.jobs == []
+
+
+async def test_people_come_from_yc_pages_and_investor_portfolios(db_session, sessions):
+    from datetime import UTC, datetime
+
+    from app.models.portfolio import PortfolioEntry
+
+    await seed(db_session)
+    volt = await db_session.scalar(
+        select(RegisterDiscovery).where(RegisterDiscovery.external_id == "volt.io")
+    )
+    volt.raw_data = {
+        **volt.raw_data,
+        "yc_url": "https://www.ycombinator.com/companies/volt",
+        "founders": [{"name": "Ada Volt", "role": "CEO"}, {"name": "Ada  Volt", "role": "CEO"}],
+    }
+    now = datetime.now(UTC)
+    for domain in ("volt.io", "cool.io", "fizz.io"):
+        db_session.add(
+            PortfolioEntry(
+                investor_slug="kima", domain=domain, url=f"https://{domain}",
+                baseline=True, first_seen_at=now, last_seen_at=now,
+            )
+        )  # fmt: skip
+    await db_session.commit()
+
+    state = await run(sessions, fake_model())
+    people = {p.name: p for p in state.package.people}
+    assert people["Ada Volt"].kind == "founder" and people["Ada Volt"].source == "yc"
+    assert people["Ada Volt"].source_url == "https://www.ycombinator.com/companies/volt"
+    investor = people["Kima Ventures"]
+    assert investor.kind == "investor" and investor.source == "portfolio"
+    # fizz.io is not climate tech, so it is not one of the backed companies.
+    assert investor.backs == ["cool.io", "volt.io"]
+    assert "2 climate tech companies: Cool, Volt" in investor.why
+    assert sum(p.name == "Ada Volt" for p in state.package.people) == 1
+
+
+async def test_a_company_only_in_the_company_file_waits_for_its_site(db_session, sessions):
+    db_session.add(
+        RegisterDiscovery(
+            source="company_dataset",
+            external_id="file.io",
+            company_name="Filed",
+            country="US",
+            industry_hint="Climate",
+            domain="file.io",
+            raw_data={"description": "Filed builds batteries for solar farms."},
+        )
+    )
+    await db_session.commit()
+    COMPANIES["file.io"] = ("Filed", "Filed builds batteries for solar farms.")
+    try:
+        state = await run(sessions, fake_model())
+        assert [c.domain for c in state.package.companies] == []
+        await db_session.execute(
+            update(IndustryCompanyRaw)
+            .where(IndustryCompanyRaw.domain == "file.io")
+            .values(site_status="ok")
+        )
+        await db_session.commit()
+        state = await run(sessions, fake_model())
+        assert [c.domain for c in state.package.companies] == ["file.io"]
+    finally:
+        del COMPANIES["file.io"]

@@ -4,9 +4,12 @@ next version given in the same statement."""
 
 from __future__ import annotations
 
+from app.pipelines.industry_explore.core import hand_picked
 from app.pipelines.industry_explore.core.state import RefreshState
 from app.pipelines.industry_explore.schemas.package import (
+    Community,
     Counts,
+    Course,
     IndustryPackage,
     Primer,
     SubIndustry,
@@ -44,7 +47,17 @@ class PublishStage:
             problems_shown_first=state.policy.problems_shown_first,
             events=state.events,
             people=state.people,
-            primer=state.primer or Primer(status="not_ready"),
+            communities=[
+                Community(name=c.name, url=c.url, why_join=c.why_join)
+                for c in hand_picked.communities(industry.slug)
+            ],
+            primer=(state.primer or Primer(status="not_ready")).model_copy(
+                update={
+                    "courses": [
+                        Course(title=c.title, url=c.url) for c in hand_picked.courses(industry.slug)
+                    ]
+                }
+            ),
             missing=sorted(set(state.missing)),
             notes=state.notes,
         )

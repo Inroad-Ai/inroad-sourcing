@@ -60,8 +60,20 @@ def company(domain, problem="Storing energy costs too much", roles=0):
 # --- the industry list -------------------------------------------------------
 
 
-def test_only_climate_is_open_and_its_hint_words_match_whole_words():
+def test_the_six_of_pdf_10_and_only_climate_is_open():
+    assert [i.slug for i in industry_list.INDUSTRIES] == [
+        "climate-tech",
+        "ai-infrastructure",
+        "fintech-mena",
+        "developer-tools",
+        "health-tech",
+        "open-source",
+    ]
     assert [i.slug for i in industry_list.open_industries()] == ["climate-tech"]
+    assert not industry_list.hint_matches(industry_list.BY_SLUG["ai-infrastructure"], "paint")
+
+
+def test_hint_words_match_whole_words():
     assert industry_list.hint_matches(CLIMATE, "Solar panels for farms")
     assert not industry_list.hint_matches(CLIMATE, "Carbonated drinks")
     # Software words are not climate: "environment" alone is a dev setup.
@@ -273,6 +285,18 @@ def test_a_known_problem_keeps_its_slug_the_next_day():
     assert today[0].title == "Storing energy is expensive"
     assert [a.slug for a in today[0].approaches] == ["batteries"]
     assert len(today[0].domains) == 4
+
+
+def test_where_software_people_fit_is_a_fixed_sentence_from_counts():
+    from app.pipelines.industry_explore.steps.problems.rules import software_fit
+
+    a, b, c = company("a.io", roles=1), company("b.io", roles=6), company("c.io", roles=2)
+    a.name, b.name, c.name = "Alpha", "Beta", "Gamma"
+    assert software_fit([a, b, c]) == (
+        "Beta, Gamma and others posted 9 software roles in the last 90 days."
+    )
+    assert software_fit([a]) == "Alpha posted 1 software role in the last 90 days."
+    assert software_fit([company("d.io")]) is None
 
 
 def test_a_company_without_a_place_fails_the_check():

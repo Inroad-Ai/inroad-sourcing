@@ -77,11 +77,28 @@ class Person(BaseModel):
     key: str
     name: str
     role: str
-    kind: Literal["founder", "leader"]
-    domain: str
-    company_name: str
+    # founder and leader: named on their company's site or YC page;
+    # investor: a firm whose own portfolio page lists companies here.
+    kind: Literal["founder", "leader", "investor"]
+    domain: str | None = None
+    company_name: str | None = None
     why: str
     source_url: str | None = None
+    # Where the name was read: company_site, yc, portfolio.
+    source: str = "company_site"
+    # For an investor: the companies of this industry it backs.
+    backs: list[str] = Field(default_factory=list)
+
+
+class Community(BaseModel):
+    name: str
+    url: str
+    why_join: str
+
+
+class Course(BaseModel):
+    title: str
+    url: str
 
 
 class Approach(BaseModel):
@@ -99,6 +116,9 @@ class Problem(BaseModel):
     approaches: list[Approach]
     domains: list[str]
     software_roles_90d: int = 0
+    # "Where software people fit": a fixed sentence from hiring posts, no
+    # model. None when no company here posted a software role in 90 days.
+    software_fit: str | None = None
 
 
 class PrimerSentence(BaseModel):
@@ -126,6 +146,8 @@ class Primer(BaseModel):
     sources: list[PrimerSource] = Field(default_factory=list)
     # Its problems' slugs when written: a change means writing again.
     problem_slugs: list[str] = Field(default_factory=list)
+    # "Go deeper": links a person picked for this industry.
+    courses: list[Course] = Field(default_factory=list)
 
 
 class SubIndustry(BaseModel):
@@ -148,6 +170,8 @@ class IndustryPackage(BaseModel):
     # never deletes the old ones.
     events: list[Event]
     people: list[Person]
+    # Hand-picked, with a reason to join; empty hides the tab.
+    communities: list[Community] = Field(default_factory=list)
     primer: Primer
     # Parts that failed today; the page says "not known yet" for them.
     missing: list[str] = Field(default_factory=list)

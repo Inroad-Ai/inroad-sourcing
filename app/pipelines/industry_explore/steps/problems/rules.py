@@ -103,6 +103,23 @@ class Registry:
         return slug
 
 
+def software_fit(members: Sequence[Company]) -> str | None:
+    """A fixed sentence from hiring posts: the companies that posted the
+    most software roles in 90 days. No model, so it never says more than the
+    counts do."""
+    hiring = sorted(
+        (c for c in members if c.software_roles_90d > 0),
+        key=lambda c: (-c.software_roles_90d, c.name),
+    )
+    if not hiring:
+        return None
+    total = sum(c.software_roles_90d for c in hiring)
+    names = [c.name for c in hiring[:2]]
+    who = " and ".join(names) if len(hiring) <= 2 else f"{', '.join(names)} and others"
+    roles = "role" if total == 1 else "roles"
+    return f"{who} posted {total} software {roles} in the last 90 days."
+
+
 def build(registry: Registry, companies: Sequence[Company], *, shared_min: int) -> list[Problem]:
     """Problems with every company in exactly one, biggest shared first, then
     other (rare) problems, then "not known yet". Raises when a company has
@@ -146,6 +163,7 @@ def build(registry: Registry, companies: Sequence[Company], *, shared_min: int) 
                 ],
                 domains=sorted(c.domain for c in members),
                 software_roles_90d=sum(c.software_roles_90d for c in members),
+                software_fit=software_fit(members),
             )
         )
     problems.sort(key=lambda p: (p.kind != "shared", -len(p.domains), p.slug))

@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Text, cast, func, literal, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Text, cast, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONPATH, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.portfolio import PortfolioEntry
@@ -87,6 +87,47 @@ async def portfolio_listings(db: AsyncSession, *, domains: Sequence[str]) -> dic
     found: dict[str, list[str]] = {}
     for domain, slug in rows:
         found.setdefault(domain, []).append(slug)
+    return found
+
+
+@dataclass(frozen=True)
+class ListedFounder:
+    domain: str
+    name: str
+    role: str
+    url: str | None
+
+
+async def listed_founders(
+    db: AsyncSession, *, domains: Sequence[str], per_company: int
+) -> list[ListedFounder]:
+    """Founders a company's YC page names (stored by the lead-enrichment
+    cron as raw_data.founders: name and title only)."""
+    if not domains:
+        return []
+    rows = await db.execute(
+        select(RegisterDiscovery.domain, RegisterDiscovery.raw_data)
+        .where(
+            RegisterDiscovery.domain.in_(domains),
+            RegisterDiscovery.raw_data.has_key("founders"),
+        )
+        .order_by(RegisterDiscovery.domain, RegisterDiscovery.discovered_at.desc())
+    )
+    found: list[ListedFounder] = []
+    seen: set[tuple[str, str]] = set()
+    count: dict[str, int] = {}
+    for domain, data in rows:
+        url = (data or {}).get("yc_url")
+        for founder in (data or {}).get("founders") or []:
+            if not isinstance(founder, dict):
+                continue
+            name = " ".join(str(founder.get("name") or "").split())
+            if not name or (domain, name.casefold()) in seen or count.get(domain, 0) >= per_company:
+                continue
+            seen.add((domain, name.casefold()))
+            count[domain] = count.get(domain, 0) + 1
+            role = " ".join(str(founder.get("role") or "Founder").split())[:80]
+            found.append(ListedFounder(domain, name[:120], role, url))
     return found
 
 
@@ -181,12 +222,17 @@ async def save_labels(db: AsyncSession, *, rows: Iterable[dict[str, Any]]) -> in
     return len(values)
 
 
+# Any source but the company file: those rows are a copy from one day.
+_LIVE_SOURCE = cast('$[*] ? (@.source != "company_dataset")', JSONPATH)
+
+
 async def accepted(
     db: AsyncSession, *, industry_slug: str
 ) -> list[tuple[IndustryLabel, IndustryCompanyRaw]]:
     """Every company the sort step put in the industry whose label still
     matches its text, with its row. A closed site (unreadable on its last
-    check) is left out."""
+    check) is left out, and so is a company known only from the company
+    file until its own site was opened (LLD step 2)."""
     rows = await db.execute(
         select(IndustryLabel, IndustryCompanyRaw)
         .join(IndustryCompanyRaw, IndustryCompanyRaw.domain == IndustryLabel.domain)
@@ -195,6 +241,10 @@ async def accepted(
             IndustryLabel.verdict == "accepted",
             IndustryLabel.content_hash == IndustryCompanyRaw.content_hash,
             IndustryCompanyRaw.site_status.is_distinct_from("unreadable"),
+            or_(
+                IndustryCompanyRaw.site_status == "ok",
+                func.jsonb_path_exists(IndustryCompanyRaw.sources, _LIVE_SOURCE),
+            ),
         )
         .order_by(IndustryCompanyRaw.domain)
     )
