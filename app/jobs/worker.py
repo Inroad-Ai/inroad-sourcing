@@ -64,6 +64,13 @@ from app.pipelines.founder_customers.jobs.find_customers import (
     find_customers,
     recover_customer_searches,
 )
+from app.pipelines.founder_customers.jobs.read_product import (
+    JOB_TIMEOUT_SECONDS as PRODUCT_READ_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.founder_customers.jobs.read_product import (
+    read_product,
+    recover_product_reads,
+)
 from app.pipelines.industry_explore.jobs.refresh_industries import (
     JOB_TIMEOUT_SECONDS as INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS,
 )
@@ -71,6 +78,13 @@ from app.pipelines.industry_explore.jobs.refresh_industries import (
     cron_jobs as industry_explore_cron_jobs,
 )
 from app.pipelines.industry_explore.jobs.refresh_industries import refresh_industry
+from app.pipelines.people_search.jobs.find_people import (
+    JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.people_search.jobs.find_people import (
+    SWEEP_INTERVAL_MINUTES as PEOPLE_SEARCH_SWEEP_MINUTES,
+)
+from app.pipelines.people_search.jobs.find_people import find_people, recover_people_searches
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -89,6 +103,10 @@ class WorkerSettings:
         func(discover_companies, timeout=DISCOVERY_JOB_TIMEOUT_SECONDS, max_tries=2),
         # Customer search (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
         func(find_customers, timeout=CUSTOMER_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Read my site (founder journey): re-checks CUSTOMER_SEARCH_ENABLED.
+        func(read_product, timeout=PRODUCT_READ_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # People search (meet people journey): re-checks PEOPLE_SEARCH_ENABLED.
+        func(find_people, timeout=PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
         # Explore the industry: re-checks INDUSTRY_EXPLORE_ENABLED; retries
         # belong to the refresh row's claim, not arq.
         func(refresh_industry, timeout=INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS, max_tries=1),
@@ -134,6 +152,16 @@ class WorkerSettings:
         cron(
             recover_customer_searches,
             minute=set(range(2, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_product_reads,
+            minute=set(range(4, 60, CUSTOMER_SEARCH_SWEEP_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            recover_people_searches,
+            minute=set(range(3, 60, PEOPLE_SEARCH_SWEEP_MINUTES)),
             run_at_startup=False,
         ),
         # Hacker News hiring intake: does nothing unless HN_INTAKE_ENABLED.

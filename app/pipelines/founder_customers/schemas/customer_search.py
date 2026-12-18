@@ -147,3 +147,6 @@ class CustomerSearchResult(BaseModel):
     usage: dict[str, Any] | None = None
     notes: list[str] = Field(default_factory=list)
     timings: list[dict[str, Any]] = Field(default_factory=list)
+    # What the search is doing or did, stage by stage (core/progress.py), while
+    # Redis still holds it.
+    progress: list[dict[str, Any]] = Field(default_factory=list)

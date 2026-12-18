@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol
 
 from app.domain.llm import LLMCallBudget
+from app.pipelines.founder_customers.core import progress
 from app.pipelines.founder_customers.core.stage import Stage
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+
+logger = logging.getLogger(__name__)
+
+# Called with one event as a stage starts and as it ends (core/progress.py).
+ProgressReport = Callable[[dict[str, Any]], Awaitable[None]]
 
 NO_STAGES_NOTE = "No search stages are enabled yet, so both lists are empty."
 
@@ -31,15 +38,36 @@ class CustomerSearchPipeline:
         self._llm_budget = llm_budget
         self._meters = list(meters)
 
-    async def run(self, brief: CustomerSearchBrief) -> SearchState:
+    async def run(
+        self, brief: CustomerSearchBrief, on_progress: ProgressReport | None = None
+    ) -> SearchState:
         state = SearchState(brief=brief)
         if not self._stages:
             state.notes.append(NO_STAGES_NOTE)
+
+        async def report(event: dict[str, Any]) -> None:
+            if on_progress is None:
+                return
+            try:
+                await on_progress(event)
+            except Exception:  # noqa: BLE001 - reporting progress never fails a search
+                logger.warning("customer_search.progress_failed")
+
         for stage in self._stages:
+            label = progress.LABELS.get(stage.name, stage.name)
+            await report({"stage": stage.name, "state": "started", "label": label})
             started = time.perf_counter()
             await stage.run(state)
             state.timings.append(
                 {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
+            )
+            await report(
+                {
+                    "stage": stage.name,
+                    "state": "done",
+                    "label": label,
+                    "detail": progress.summary(stage.name, state),
+                }
             )
         if self._llm_budget is not None:
             state.usage.update(

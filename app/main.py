@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import (
+    companies,
     company_backers,
     company_discovery,
     company_people,
@@ -29,8 +30,10 @@ from app.core.redis import shutdown_redis_pool, startup_redis_pool
 from app.core.service_auth import install_service_auth
 from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
+from app.pipelines.founder_customers.api import product_routes as product_reads
 from app.pipelines.founder_customers.api import routes as customer_searches
 from app.pipelines.industry_explore.api import routes as industries
+from app.pipelines.people_search.api import routes as people_searches
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -60,12 +63,15 @@ def create_app() -> FastAPI:
     app.include_router(company_research.router)
     app.include_router(company_discovery.router)
     app.include_router(customer_searches.router)
+    app.include_router(product_reads.router)
+    app.include_router(people_searches.router)
     app.include_router(industries.router)
     app.include_router(company_signals.router)
     app.include_router(funding_rounds.router)
     app.include_router(company_backers.router)
     app.include_router(domain_queries.router)
     app.include_router(register_discoveries.router)
+    app.include_router(companies.router)
     app.include_router(visa_sponsors.router)
     # Always mounted: without configured A-03 keys every people route
     # answers 503, so a public probe sees a refusal, not an absent route
