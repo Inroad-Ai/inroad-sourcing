@@ -20,6 +20,7 @@ from app.pipelines.people_search.steps.pages.rules import (
     readable,
     repair,
     split_title,
+    title_without_page_title,
     to_person,
 )
 from app.pipelines.people_search.steps.pages.stage import MODEL_FAILED_NOTE, PagesStage
@@ -232,6 +233,22 @@ def test_a_title_with_at_is_split_when_the_org_is_empty_never_on_commas():
         "Product Lead at Payfast",
         "Payfast",
     )
+
+
+def test_a_page_headline_glued_to_a_title_is_cut_off():
+    headline = "Director of Product: A Career in Strategic Leadership"
+    glued = "Head of Product at Google at " + headline
+
+    assert title_without_page_title(glued, headline) == "Head of Product at Google"
+    assert title_without_page_title(glued, "") == "Head of Product at Google"
+    assert title_without_page_title(
+        "Head of Product " + headline, headline + " | Product School"
+    ) == ("Head of Product")
+    assert title_without_page_title(headline, headline) is None
+    assert title_without_page_title("Product Lead at Payfast", "Fintech night") == (
+        "Product Lead at Payfast"
+    )
+    assert title_without_page_title(None, headline) is None
 
 
 def test_an_article_title_or_an_unseen_name_is_not_an_org():
