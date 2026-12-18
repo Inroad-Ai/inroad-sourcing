@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.database import async_session_factory
-from app.pipelines.industry_explore.db import refresh as refresh_db
-from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh
+from sqlalchemy import select  # noqa: E402
+
+import app.models  # noqa: E402,F401  (loads every model before the Explore ones)
+from app.core.database import async_session_factory  # noqa: E402
+from app.pipelines.industry_explore.db import refresh as refresh_db  # noqa: E402
+from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh  # noqa: E402
 
 
 async def _list() -> None:
