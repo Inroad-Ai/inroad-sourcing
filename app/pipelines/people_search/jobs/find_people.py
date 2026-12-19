@@ -20,7 +20,7 @@ from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
 from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
-from app.pipelines.people_search.core import progress
+from app.pipelines.people_search.core import partial, progress
 from app.pipelines.people_search.core.policy import (
     DEFAULT_PEOPLE_SEARCH_POLICY,
     PEOPLE_SEARCH_JOB_NAME,
@@ -36,7 +36,7 @@ from app.pipelines.people_search.core.runner import (
 )
 from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
-from app.pipelines.people_search.schemas.search import PeopleSearchBrief
+from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
 
@@ -168,9 +168,13 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await progress.append(redis, search_id, event)
 
+    async def keep_partial(people: list[FoundPerson]) -> None:
+        if redis is not None:
+            await partial.write(redis, search_id, people)
+
     try:
         async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report)
+            state = await pipeline.run(brief, on_progress=report, on_partial=keep_partial)
     except TimeoutError:
         await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
         return
