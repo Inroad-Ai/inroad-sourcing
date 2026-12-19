@@ -143,6 +143,12 @@ class Settings(BaseSettings):
     # matches can answer from job_postings. Off: the cron then does nothing,
     # and re-checks this on every run.
     job_index_refresh_enabled: bool = False
+    # The opportunity index (app/pipelines/job_seeker/): one table of evidence
+    # that companies may hire, projected from open postings and hiring and
+    # funding signals, searched by POST /v1/opportunities/search. Off: the
+    # projection cron does nothing and the routes answer 503. Re-checked on
+    # every run.
+    opportunity_index_enabled: bool = False
     job_index_refresh_boards_per_run: int = Field(default=20, ge=1, le=200)
     # ATS probe: checks register-lead domains for a Greenhouse, Lever or Ashby
     # board and records the job count. Off: the cron then does nothing.
