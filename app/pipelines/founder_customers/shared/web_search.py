@@ -38,7 +38,10 @@ class WebSearch:
         client: SearchClient,
         budget: OlostepCallBudget,
         cache: SearchCache | None = None,
+        label: str = "",
     ) -> None:
+        # Keeps two searches' counts apart in the run's usage.
+        self._label = label
         self._client = client
         self._budget = budget
         self._cache = cache
@@ -76,10 +79,10 @@ class WebSearch:
         return {
             # Billed per request sent, retries included: the budget counts them.
             "olostep_credits": self._budget.calls * SEARCH_CREDITS,
-            "olostep_searches": self._budget.calls,
-            "web_searches": self.searches,
-            "web_search_cache_hits": self.cache_hits,
-            "web_search_failures": self.failures,
+            f"{self._label}olostep_searches": self._budget.calls,
+            f"{self._label}web_searches": self.searches,
+            f"{self._label}web_search_cache_hits": self.cache_hits,
+            f"{self._label}web_search_failures": self.failures,
         }
 
     async def _cached(self, key: str) -> list[SearchHit] | None:

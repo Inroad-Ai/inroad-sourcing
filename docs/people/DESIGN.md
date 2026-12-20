@@ -2810,8 +2810,10 @@ API records no qualifying observation. It therefore cannot cause a
 
 ### 26.5 Worker and dispatcher
 
-- **`dispatch_people_run`** (`app/services/people_dispatch.py`) is the
-  only creator of a run, called only by the authenticated route.
+- **`dispatch_people_run`** (`app/services/people_dispatch.py`) creates a
+  run for the authenticated route. `create_inline_run`, in the same file, creates
+  the run for a collection that the customer search runs itself, in its own
+  process, without queueing it. Nothing else creates a run.
   - Order: idempotent lookup, domain-suppression refusal (409), capacity,
     insert.
   - It enqueues `collect_company_people(run_id)` with job id

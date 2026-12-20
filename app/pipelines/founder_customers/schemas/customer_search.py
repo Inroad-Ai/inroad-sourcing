@@ -112,6 +112,18 @@ class ContactRoute(BaseModel):
     route: Literal["email", "contact_form", "join_link", "profile", "phone", "none"] = "none"
     person: ContactPerson | None = None
     link: str | None = None
+    # The person the search chose to write to, as the people tables know them;
+    # never a name or an email. inroad-api reads the name from those tables.
+    buyer_id: UUID | None = None
+    # A person or a shared inbox was found on the company's own site.
+    people_found: bool = False
+
+
+class FoundWith(BaseModel):
+    """One source and the exact query or word that found a customer."""
+
+    source: str
+    query: str
 
 
 class FoundCustomer(BaseModel):
@@ -125,6 +137,8 @@ class FoundCustomer(BaseModel):
     # The sources that found it: job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture.
     found_by: list[str] = Field(default_factory=list)
+    # Which query found it, for each source (at most policy.max_found_with).
+    found_with: list[FoundWith] = Field(default_factory=list)
     # A place's listed address and business phone.
     address: str | None = None
     phone: str | None = None

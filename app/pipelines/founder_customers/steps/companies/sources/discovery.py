@@ -9,10 +9,13 @@ import logging
 from typing import Protocol
 
 from app.domain.company_discovery import Candidate, DiscoveryRequest, DiscoveryResult
+from app.pipelines.founder_customers.core.searches import JOB_BOARDS
+from app.pipelines.founder_customers.shared.job_titles import is_general_role, shares_topic
 from app.pipelines.founder_customers.shared.text import domain_of
 from app.pipelines.founder_customers.steps.companies.leads import (
     COMPANY_DISCOVERY,
     ROLE,
+    ROLE_WORD,
     Lead,
     LeadProof,
     words_close,
@@ -65,15 +68,23 @@ def discovery_request(context: LeadContext, exclude: list[str]) -> DiscoveryRequ
     )
 
 
-def _type_for(candidate: Candidate, types: list[CompanyType]) -> tuple[str, str]:
-    """The type whose role the candidate's posting is for, and that role."""
+def _type_for(candidate: Candidate, types: list[CompanyType]) -> tuple[str, str, str] | None:
+    """(type id, what it matched, how) for the type whose role the posting is
+    for. A title that fits the role matches it. One that only shares a word
+    about the work with a role matches under its own real title, for less.
+    Anything else is not a match at all: nothing here names a role the post
+    does not fit."""
     title = candidate.posting.title if candidate.posting else " ".join(candidate.role_titles)
+    if not title or is_general_role(title):
+        return None
     for company_type in types:
         for role in company_type.plan.hiring_roles:
             if words_close(role, title):
-                return company_type.id, role
-    first = types[0]
-    return first.id, (first.plan.hiring_roles or [title])[0]
+                return company_type.id, role, ROLE
+    for company_type in types:
+        if any(shares_topic(title, role) for role in company_type.plan.hiring_roles):
+            return company_type.id, title, ROLE_WORD
+    return None
 
 
 class DiscoveryLeads:
@@ -85,7 +96,7 @@ class DiscoveryLeads:
         self.failed = False
 
     async def find(self, context: LeadContext) -> list[Lead]:
-        if self._runner is None or not context.types:
+        if self._runner is None or not context.types or not context.plan.is_on(JOB_BOARDS):
             return []
         competitor_domains = (domain_of(c.website) for c in context.competitors)
         exclude = [*self._exclude, *(d for d in competitor_domains if d)]
@@ -106,7 +117,10 @@ class DiscoveryLeads:
         for candidate in result.candidates:
             if not candidate.domain:
                 continue
-            type_id, role = _type_for(candidate, context.types)
+            found = _type_for(candidate, context.types)
+            if found is None:
+                continue
+            type_id, role, kind = found
             posting = candidate.posting
             url = (posting.source_url if posting else None) or candidate.proof_url
             proof = None
@@ -125,7 +139,7 @@ class DiscoveryLeads:
                     candidate.company_name,
                     candidate.domain,
                     role,
-                    ROLE,
+                    kind,
                     proof,
                 )
             )

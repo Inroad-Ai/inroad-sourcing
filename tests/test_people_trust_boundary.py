@@ -304,7 +304,7 @@ async def test_swapped_or_modified_pages_are_refused(people):
     lease, attestor = await attempt(people, domain)
     result = await collect(domain, TWO, at=NOW, attestor=attestor)
     versioned = replace(
-        result.batch, pages=tuple(replace(p, extractor_version="v2") for p in result.batch.pages)
+        result.batch, pages=tuple(replace(p, extractor_version="v3") for p in result.batch.pages)
     )
     applied = await people.apply(lease, versioned, report=result.report, attestor=attestor)
     assert applied.page_observations_recorded == 0 and applied.page_observations_unattested == 1

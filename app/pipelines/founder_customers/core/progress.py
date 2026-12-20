@@ -20,7 +20,7 @@ LABELS = {
     "plan": "Planning the search",
     "competitors": "Looking for products like yours",
     "customers": "Gathering possible customers",
-    "websites": "Finding their websites",
+    "one_list": "Making one list",
     "research": "Reading each one to check the fit",
     "contacts": "Finding who to contact",
 }
@@ -46,9 +46,12 @@ def summary(stage: str, state: SearchState) -> str:
         found = _count(len(state.competitors), "competitor", "competitors") + " found"
         return f"{found}: {_names(state.competitors)}" if state.competitors else found
     if stage == "customers":
-        seen = max(state.candidates_seen, len(customers))
+        seen = len(state.leads) + len(customers)
         found = _count(seen, "possible customer", "possible customers") + " gathered"
         return f"{found}: {_names(customers)}" if customers else found
+    if stage == "one_list":
+        listed = _count(len(customers), "possible customer", "possible customers") + " on the list"
+        return f"{listed}: {_names(customers)}" if customers else listed
     if stage == "research":
         kept = _count(len(customers), "likely customer", "likely customers")
         return f"{kept} after reading their sites: {_names(customers)}" if customers else kept

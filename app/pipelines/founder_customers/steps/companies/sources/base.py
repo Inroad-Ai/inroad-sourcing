@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
@@ -8,7 +8,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCompetitor,
 )
-from app.pipelines.founder_customers.schemas.plan import TypePlan
+from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
 from app.pipelines.founder_customers.steps.companies.leads import Lead
 
 
@@ -30,6 +30,8 @@ class LeadContext:
     # ISO codes when the founder named countries; empty means anywhere.
     countries: list[str]
     policy: CustomerSearchPolicy
+    # Which searches the plan turned on; every source checks it before it runs.
+    plan: SearchPlan = field(default_factory=SearchPlan)
 
 
 class LeadSource(Protocol):
