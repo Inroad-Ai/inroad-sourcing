@@ -63,6 +63,7 @@ from app.domain.llm import (
     LLMRateLimitError,
     LLMStructuredResult,
     LLMTimeoutError,
+    refused_unbilled,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,8 +201,10 @@ class GeminiProvider:
                 model=self._model, contents=contents, config=config
             )
         except Exception as exc:
-            # Counted in the budget all the same. A timeout may still have
+            # Counted in the budget, except a 429. A timeout may still have
             # been billed; Gemini reports no usage for it.
+            if self._budget is not None and refused_unbilled(exc):
+                self._budget.refund()
             usage_logger.warning(
                 "llm.call_failed",
                 extra={

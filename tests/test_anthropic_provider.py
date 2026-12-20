@@ -220,3 +220,20 @@ async def test_billed_responses_that_fail_validation_are_still_counted_and_logge
 async def test_a_budget_must_allow_at_least_one_call():
     with pytest.raises(ValueError):
         LLMCallBudget(0)
+
+
+async def test_only_a_429_is_refunded():
+    from app.domain.llm import refused_unbilled
+
+    class Refused(Exception):
+        status_code = 429
+
+    class Failed(Exception):
+        status_code = 500
+
+    assert refused_unbilled(Refused()) and not refused_unbilled(Failed())
+    budget = LLMCallBudget(1)
+    budget.reserve()
+    budget.refund()
+    budget.refund()
+    assert budget.calls == 0
