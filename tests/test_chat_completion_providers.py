@@ -250,7 +250,7 @@ async def test_a_rate_limit_that_persists_is_a_rate_limit_error(cls, name):
 
     assert generate.await_count == 2
     assert raised.value.attempts == 2
-    assert budget.calls == 2  # failed attempts count against the budget too
+    assert budget.calls == 0  # a 429 is refused unbilled, so it is handed back
 
 
 @pytest.mark.parametrize(("cls", "name"), PROVIDERS)

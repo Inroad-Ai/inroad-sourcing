@@ -273,7 +273,29 @@ async def test_a_rate_limit_that_persists_is_a_rate_limit_error():
 
     assert generate.await_count == 2
     assert raised.value.attempts == 2
-    assert budget.calls == 2  # failed attempts count against the budget too
+    assert budget.calls == 0  # a 429 is refused unbilled, so it is handed back
+
+
+async def test_a_server_error_still_counts_against_the_budget():
+    generate = AsyncMock(side_effect=[_api_error(503, "UNAVAILABLE"), _response()])
+    budget = LLMCallBudget(40)
+
+    await _call(_provider(generate, call_budget=budget))
+
+    assert budget.calls == 2
+
+
+async def test_a_rate_limit_leaves_room_for_the_next_step():
+    generate = AsyncMock(
+        side_effect=[_api_error(429, "RESOURCE_EXHAUSTED"), _response(), _response()]
+    )
+    budget = LLMCallBudget(2)
+    provider = _provider(generate, call_budget=budget)
+
+    await _call(provider)
+    await _call(provider)
+
+    assert budget.calls == 2
 
 
 async def test_a_quota_asking_for_a_long_wait_is_not_retried():

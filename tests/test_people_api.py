@@ -165,6 +165,12 @@ async def run_count(people: PeopleHarness, domain: str) -> int:
     )
 
 
+def _tampered(token: str) -> str:
+    # Always a different last character: overwriting with a fixed "00" left 1 in 256
+    # signatures unchanged, so the test failed at random.
+    return token[:-1] + ("1" if token.endswith("0") else "0")
+
+
 def code(response) -> str:
     return response.json()["error"]["code"]
 
@@ -271,7 +277,7 @@ async def test_routes_are_mounted_so_a_probe_sees_a_refusal_not_a_404(overrides)
         (lambda a: {}, 401, "missing_service_token"),
         (lambda a: {"Authorization": "Basic dXNlcjpwYXNz"}, 401, "invalid_service_token"),
         (lambda a: bearer("garbage"), 401, "invalid_service_token"),
-        (lambda a: bearer(a.token()[:-2] + "00"), 401, "invalid_service_token"),
+        (lambda a: bearer(_tampered(a.token())), 401, "invalid_service_token"),
         (lambda a: bearer(a.token(key=b"k" * 32)), 401, "invalid_service_token"),
         (lambda a: bearer(a.token(lifetime=timedelta(seconds=-60))), 401, "invalid_service_token"),
         (

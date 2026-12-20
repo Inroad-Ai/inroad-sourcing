@@ -61,6 +61,7 @@ from app.domain.llm import (
     LLMRateLimitError,
     LLMStructuredResult,
     LLMTimeoutError,
+    refused_unbilled,
 )
 
 logger = logging.getLogger(__name__)
@@ -204,6 +205,8 @@ class ChatCompletionProvider:
                 **self._extra_create_kwargs(),
             )
         except Exception as exc:
+            if self._budget is not None and refused_unbilled(exc):
+                self._budget.refund()
             # The status, never the message: messages can echo request content.
             usage_logger.warning(
                 "llm.call_failed",

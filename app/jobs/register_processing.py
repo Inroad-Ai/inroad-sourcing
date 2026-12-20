@@ -12,6 +12,7 @@ from arq.cron import CronJob, cron
 
 from app.core.database import async_session_factory
 from app.core.logging import exception_fields
+from app.core.olostep_gate import olostep_gate
 from app.core.service_auth import ServiceCaller, ServiceScope
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
@@ -68,6 +69,7 @@ async def process_register_leads(ctx: dict[str, Any]) -> None:
         base_url=settings.olostep_base_url,
         budget=OlostepCallBudget(len(leads)),
         timeout_seconds=settings.olostep_timeout_seconds,
+        gate=olostep_gate(ctx.get("redis")),
     )
     fetcher = SafeFetcher(API_POLICY)
     try:

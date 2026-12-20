@@ -71,6 +71,7 @@ from app.pipelines.founder_customers.jobs.read_product import (
     read_product,
     recover_product_reads,
 )
+from app.pipelines.job_seeker.jobs.project import cron_job as project_opportunities_cron
 from app.pipelines.people_search.jobs.find_people import (
     JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
 )
@@ -189,6 +190,8 @@ class WorkerSettings:
         *lead_enrichment_cron_jobs(),
         # Work in Luxembourg (ADEM) offers, rendered by Olostep.
         workinluxembourg_jobs_cron(),
+        # Opportunity index projection: does nothing unless OPPORTUNITY_INDEX_ENABLED.
+        project_opportunities_cron(),
     ]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

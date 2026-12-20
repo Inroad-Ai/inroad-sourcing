@@ -370,6 +370,9 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "register_discoveries",
             "bluesky_intake_state",
             "ats_boards",
+            # The opportunity index (db3462346957), a read model over postings and signals.
+            "opportunity_evidence",
+            "opportunity_index_progress",
             "api_quota_usage",
             "people_page_revisions",
             "people_pages",
