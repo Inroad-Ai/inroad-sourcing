@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
-from app.pipelines.people_search.core import progress
+from app.pipelines.people_search.core import partial, progress
 from app.pipelines.people_search.core.policy import PEOPLE_SEARCH_JOB_NAME, people_search_job_id
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.models.people_search import PeopleSearch
@@ -29,6 +29,7 @@ from app.schemas.research_run import ResearchRunError, ResearchRunStatus
 
 logger = logging.getLogger(__name__)
 
+_RUNNING = {ResearchRunStatus.pending, ResearchRunStatus.running}
 _NOT_FOUND = AppError("people_search_not_found", "People search not found", status_code=404)
 _DISABLED = AppError("people_search_disabled", "People search is turned off.", status_code=503)
 _QUOTA_UNAVAILABLE = AppError(
@@ -104,6 +105,11 @@ async def get_search(
         result.progress = await progress.read(get_redis_pool(), str(search.id))
     except Exception:  # noqa: BLE001 - progress is a view; the search reads without it
         logger.warning("people_search.progress_unreadable")
+    if result.status in _RUNNING:
+        try:
+            result.partial_people = await partial.read(get_redis_pool(), str(search.id))
+        except Exception:  # noqa: BLE001 - a preview; the search reads without it
+            logger.warning("people_search.partial_unreadable")
     return result
 
 

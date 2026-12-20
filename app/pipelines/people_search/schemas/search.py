@@ -100,6 +100,8 @@ class PeopleSearchResult(BaseModel):
     plan: SearchPlan | None = None
     companies: list[FoundCompany] = Field(default_factory=list)
     people: list[FoundPerson] = Field(default_factory=list)
+    # While the search runs: who it has found so far, before the final checks.
+    partial_people: list[FoundPerson] = Field(default_factory=list)
     removed: dict[str, int] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
     usage: dict[str, Any] | None = None
