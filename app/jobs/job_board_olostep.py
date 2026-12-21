@@ -17,6 +17,7 @@ from typing import Any
 from arq.cron import CronJob, cron
 
 from app.core.database import async_session_factory
+from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.discovery.open_sources import job_boards
@@ -46,7 +47,10 @@ async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
     redis = ctx.get("redis")
     urls = job_boards.lu_offer_urls()
     client = OlostepClient(
-        api_key=key, base_url=settings.olostep_base_url, budget=OlostepCallBudget(len(urls))
+        api_key=key,
+        base_url=settings.olostep_base_url,
+        budget=OlostepCallBudget(len(urls)),
+        gate=olostep_gate(redis),
     )
     rendered = failed = 0
     new_offers: list[tuple[str, str, str, str]] = []

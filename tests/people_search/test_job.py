@@ -193,3 +193,43 @@ async def test_a_duplicate_delivery_does_nothing(sessions, monkeypatch):
 
     await sessions.refresh(search)
     assert search.attempt == 1 and len(fake.requests) == sent
+
+
+class _Redis:
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    async def lrange(self, key, start, stop):
+        return []
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.data[key] = value
+
+
+async def test_a_running_search_shows_who_it_has_found_so_far(sessions, monkeypatch):
+    from app.pipelines.people_search.core import partial
+    from app.pipelines.people_search.schemas.search import FoundPerson, PersonSource
+
+    redis = _Redis()
+    monkeypatch.setattr(people_api, "get_redis_pool", lambda: redis)
+    search = await _pending(sessions)
+    await partial.write(
+        redis,
+        str(search.id),
+        [
+            FoundPerson(
+                name="Ayesha Khan",
+                title="Product Manager",
+                sources=[PersonSource(url="https://lu.ma/x", kind="event", quote="Ayesha Khan")],
+            )
+        ],
+    )
+    from app.core.service_auth import ServiceCaller, ServiceScope
+
+    caller = ServiceCaller(service="inroad-api", scope=ServiceScope.RESEARCH_READ)
+    running = await people_api.get_search(sessions, caller=caller, search_id=search.id)
+    assert [p.name for p in running.partial_people] == ["Ayesha Khan"]
+    assert running.people == []

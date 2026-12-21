@@ -14,6 +14,7 @@ from app.discovery import github_orgs
 from app.domain.budget import JobBoardBudget
 from app.domain.job_board import JobBoardPolicy
 from app.net.fetcher import SafeFetcher
+from app.pipelines.founder_customers.core.searches import GITHUB as GITHUB_SEARCH
 from app.pipelines.founder_customers.shared.text import quote_of
 from app.pipelines.founder_customers.steps.companies.leads import GITHUB, TECH, Lead, LeadProof
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadContext
@@ -43,7 +44,7 @@ class GithubLeads:
         self.searches = 0
 
     async def find(self, context: LeadContext) -> list[Lead]:
-        if self._fetcher is None:
+        if self._fetcher is None or not context.plan.is_on(GITHUB_SEARCH):
             return []
         since = datetime.now(UTC) - timedelta(days=context.policy.github_active_days)
         budget = JobBoardBudget(self._policy)

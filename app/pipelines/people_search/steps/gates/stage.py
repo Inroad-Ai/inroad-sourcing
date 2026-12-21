@@ -3,6 +3,7 @@ keeps at most a few per organization. No model."""
 
 from __future__ import annotations
 
+import copy
 from collections import Counter
 
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
@@ -20,12 +21,28 @@ class GatesStage:
         self._policy = policy
 
     async def run(self, state: SearchState) -> None:
+        kept, removed = self._keep(state, state.people)
+        state.removed.update(removed)
+        state.people = kept
+        if not kept:
+            state.notes.append(NONE_KEPT_NOTE)
+
+    def preview(self, state: SearchState) -> list[FoundPerson]:
+        """Who the checks would keep right now, on copies, so the state the
+        stages go on with is untouched."""
+        kept, _ = self._keep(state, copy.deepcopy(state.people))
+        return kept
+
+    def _keep(
+        self, state: SearchState, people: list[FoundPerson]
+    ) -> tuple[list[FoundPerson], Counter[str]]:
         brief = state.brief
+        removed: Counter[str] = Counter()
         kinds = state.plan.kinds if state.plan else []
         skip_names = {rules.norm_name(n) for n in brief.skip_names}
         skip_domains = {d.lower() for d in brief.skip_domains}
         checked: dict[str, FoundPerson] = {}
-        for person in state.people:
+        for person in people:
             # A GitHub profile has no job title; the search found them by
             # language and place, so the title checks do not apply.
             github_only = person.found_by == ["github"]
@@ -40,12 +57,12 @@ class GatesStage:
                 or rules.not_left_out(person, brief.leave_out)
             )
             if reason:
-                state.removed[reason] += 1
+                removed[reason] += 1
                 continue
             key = rules.dedup_key(person)
             if key in checked:
                 rules.merge(checked[key], person)
-                state.removed["duplicate"] += 1
+                removed["duplicate"] += 1
                 continue
             checked[key] = person
 
@@ -54,13 +71,11 @@ class GatesStage:
         for person in checked.values():
             org = (person.org_domain or person.org or "").lower().strip()
             if org and per_org[org] >= self._policy.max_per_org:
-                state.removed["too_many_from_org"] += 1
+                removed["too_many_from_org"] += 1
                 continue
             if len(kept) == self._policy.max_people_per_round:
-                state.removed["over_limit"] += 1
+                removed["over_limit"] += 1
                 continue
             per_org[org] += 1
             kept.append(person)
-        state.people = kept
-        if not kept:
-            state.notes.append(NONE_KEPT_NOTE)
+        return kept, removed

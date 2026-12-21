@@ -597,3 +597,37 @@ def test_hiring_searches_are_dropped_because_discovery_covers_them():
         "companies on Kubernetes"
     ]
     assert planned_queries("startups hiring engineers") == ["startups hiring engineers"]
+
+
+# --- fix 7: a search the plan turned off makes no call ------------------------------------
+
+
+def turned_off(state: SearchState, name: str) -> SearchState:
+    from app.pipelines.founder_customers.core import searches
+    from app.pipelines.founder_customers.schemas.plan import SearchChoice
+
+    state.plan.searches = [SearchChoice(name=n, use=n != name) for n in searches.SEARCH_NAMES]
+    return state
+
+
+async def test_places_the_plan_turned_off_make_no_read(sessions):
+    from app.pipelines.founder_customers.core import searches
+
+    reader = FakeReader([place("a", "Open One")])
+    state = turned_off(place_state(), searches.PLACES)
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert reader.read == [] and state.customers == [] and state.notes == []
+
+
+async def test_communities_the_plan_turned_off_make_no_search_and_no_model_call():
+    from app.pipelines.founder_customers.core import searches
+
+    search, fake = search_of(MEETUP)
+    model = FakeModel([PICK])
+
+    state = turned_off(group_state(), searches.COMMUNITIES)
+    await GroupStage(search, model, POLICY).run(state)
+
+    assert fake.queries == [] and state.customers == [] and model.source_data == ""

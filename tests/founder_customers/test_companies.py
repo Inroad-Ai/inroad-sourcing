@@ -43,7 +43,6 @@ from app.pipelines.founder_customers.steps.companies.leads import (
     LeadProof,
     merge,
     names_it,
-    ranked,
     remove_not_customers,
     searchable_names,
     why,
@@ -51,19 +50,29 @@ from app.pipelines.founder_customers.steps.companies.leads import (
 )
 from app.pipelines.founder_customers.steps.companies.rules import PageItem, leads_from_picks
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadContext
+from app.pipelines.founder_customers.steps.companies.sources.competitor_customers import (
+    CompetitorCustomers,
+)
 from app.pipelines.founder_customers.steps.companies.sources.discovery import discovery_request
-from app.pipelines.founder_customers.steps.companies.sources.named import web_queries
 from app.pipelines.founder_customers.steps.companies.sources.own_data import (
     JobPostLeads,
     OwnDataLeads,
     RegisterLeads,
 )
+from app.pipelines.founder_customers.steps.companies.sources.web_results import (
+    WebResults,
+    web_queries,
+)
 from app.pipelines.founder_customers.steps.companies.stage import (
-    NONE_FOUND_NOTE,
     SOURCE_FAILED_NOTE,
     CandidateStage,
-    OwnDataBoosts,
     company_types,
+)
+from app.pipelines.founder_customers.steps.one_list.rules import choose
+from app.pipelines.founder_customers.steps.one_list.stage import (
+    NONE_FOUND_NOTE,
+    OneListStage,
+    OwnDataBoosts,
 )
 from tests.founder_customers.test_plan import BRIEF, GOOD
 
@@ -139,6 +148,10 @@ def test_a_name_only_lead_never_gets_a_website_from_its_name():
     ]
 
 
+def everyone(candidates):
+    return choose(candidates, limit=10, per_search=50, max_from_customer_pages=10)
+
+
 def test_more_sources_and_stronger_matches_rank_first_and_github_counts_less():
     candidates = merge(
         [
@@ -155,7 +168,7 @@ def test_more_sources_and_stronger_matches_rank_first_and_github_counts_less():
         max_proofs=3,
     )
 
-    assert [c.domain for c in ranked(candidates, 10, max_from_customer_pages=10)] == [
+    assert [c.domain for c in everyone(candidates)] == [
         "two-sources.io",
         "one-source.io",
         "github-only.io",
@@ -178,7 +191,7 @@ def test_famous_names_from_customer_pages_do_not_crowd_out_companies_with_a_need
     )
 
     def names(limit: int) -> list[str]:
-        best = ranked(candidates, limit, max_from_customer_pages=2)
+        best = choose(candidates, limit=limit, per_search=50, max_from_customer_pages=2)
         return [c.domain or c.name for c in best]
 
     # "Both" has a second source, so it is not held to the limit.
@@ -485,6 +498,12 @@ class FakeSource:
         return self._leads
 
 
+async def collect(sources, state, boosts=None):
+    """The company searches, then the one list."""
+    await CandidateStage(sources, POLICY).run(state)
+    await OneListStage(boosts, None, None, POLICY).run(state)
+
+
 async def test_the_stage_lists_ranked_customers_with_their_sources_and_proof():
     state = state_with_plan()
     state.competitors = [
@@ -499,7 +518,7 @@ async def test_the_stage_lists_ranked_customers_with_their_sources_and_proof():
         FakeSource(GITHUB, [], failed=True),
     ]
 
-    await CandidateStage(sources, None, POLICY).run(state)
+    await collect(sources, state)
 
     assert [(c.rank, c.url) for c in state.customers] == [
         (1, "https://acme.io"),
@@ -516,7 +535,7 @@ async def test_the_stage_lists_ranked_customers_with_their_sources_and_proof():
 async def test_with_no_leads_the_stage_says_so():
     state = state_with_plan()
 
-    await CandidateStage([FakeSource(JOB_POSTS, [])], None, POLICY).run(state)
+    await collect([FakeSource(JOB_POSTS, [])], state)
 
     assert state.customers == [] and state.notes == [NONE_FOUND_NOTE]
 
@@ -525,7 +544,7 @@ async def test_a_brief_without_company_types_is_left_to_later_stages():
     state = state_with_plan()
     state.plan = SearchPlan(**{**GOOD, "customer_types": GOOD["customer_types"][1:]})
 
-    await CandidateStage([FakeSource(JOB_POSTS, [lead()])], None, POLICY).run(state)
+    await collect([FakeSource(JOB_POSTS, [lead()])], state)
 
     assert state.customers == [] and state.notes == []
 
@@ -538,7 +557,7 @@ async def test_boosts_raise_a_funded_company(db_session, sessions, monkeypatch):
         return {"b.io"}
 
     monkeypatch.setattr(leads_db, "funded", funded)
-    await CandidateStage(sources, OwnDataBoosts(sessions), POLICY).run(state)
+    await collect(sources, state, OwnDataBoosts(sessions))
 
     assert [c.url for c in state.customers] == ["https://b.io", "https://a.io"]
 
@@ -596,7 +615,8 @@ async def test_the_lead_reading_call_waits_out_one_rate_limit():
         waited.append(seconds)
 
     model = RateLimitedOnce()
-    source = NamedLeads(WebSearch(OneResult(), OlostepCallBudget(5)), None, model, sleep=sleep)
+    web = WebResults(WebSearch(OneResult(), OlostepCallBudget(5)))
+    source = NamedLeads(web, CompetitorCustomers(None, None, None), model, sleep=sleep)
 
     leads = await source.find(context())
 

@@ -449,4 +449,5 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "yc_founders_job",
         "hn_hiring_contacts_job",
         "workinluxembourg_jobs_job",
+        "project_opportunities",
     ]

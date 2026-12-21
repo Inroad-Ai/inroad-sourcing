@@ -164,3 +164,19 @@ async def test_a_past_role_is_not_current(title):
     state = await gate(person(title=title))
 
     assert state.people == [] and state.removed == {"not_current": 1}
+
+
+async def test_preview_keeps_the_same_people_without_touching_the_state():
+    state = SearchState(
+        brief=brief(),
+        plan=SearchPlan(),
+        roles=["Product Manager"],
+        people=[person(), person(name="Hira Noor", title="Cook"), person()],
+    )
+    stage = GatesStage(PeopleSearchPolicy())
+    shown = stage.preview(state)
+    assert [p.name for p in shown] == ["Ayesha Khan"]
+    assert len(state.people) == 3
+    assert not state.removed
+    await stage.run(state)
+    assert [p.name for p in state.people] == [p.name for p in shown]

@@ -42,9 +42,13 @@ from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
+from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadSource
+from app.pipelines.founder_customers.steps.companies.sources.competitor_customers import (
+    CompetitorCustomers,
+)
 from app.pipelines.founder_customers.steps.companies.sources.discovery import DiscoveryLeads
 from app.pipelines.founder_customers.steps.companies.sources.github import GithubLeads
 from app.pipelines.founder_customers.steps.companies.sources.named import NamedLeads
@@ -54,9 +58,11 @@ from app.pipelines.founder_customers.steps.companies.sources.own_data import (
     OwnDataLeads,
     RegisterLeads,
 )
-from app.pipelines.founder_customers.steps.companies.stage import OwnDataBoosts
+from app.pipelines.founder_customers.steps.companies.sources.web_results import WebResults
+from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
-from app.pipelines.founder_customers.steps.research.site_reader import READ_POLICY, SiteReader
+from app.pipelines.founder_customers.steps.research.people import PeopleCollector
+from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +177,19 @@ def _place_reader() -> OvertureReader | None:
     return OvertureReader(SafeFetcher(API_POLICY), API_POLICY)
 
 
-def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]]:
+def _own_budget_search(
+    client: Any, calls: int, redis: Any, cache: Any, label: str
+) -> tuple[WebSearch, list[Closable]]:
+    """A web search with its own call budget, so it can never spend what the
+    main searches need."""
+    budget = OlostepCallBudget(calls)
+    own = _olostep(budget, redis)
+    return WebSearch(own or client, budget, cache, label=label), ([own] if own else [])
+
+
+def _pipeline(
+    redis: Any = None, search_id: str = ""
+) -> tuple[CustomerSearchPipeline, list[Closable]]:
     """Looked up at call time so tests and the local worker can swap stages.
     Returns what the job must close."""
     policy = DEFAULT_CUSTOMER_SEARCH_POLICY
@@ -186,7 +204,7 @@ def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]
     closables: list[Closable] = []
     meters: list[UsageMeter] = []
 
-    search = pages = rendered = discovery = None
+    search = pages = rendered = discovery = customer_page_search = website_search = None
     search_budget = OlostepCallBudget(policy.max_olostep_calls)
     client = _olostep(search_budget, redis)
     if client is not None:
@@ -197,12 +215,19 @@ def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]
         if page_client is not client:
             closables.append(page_client)
         pages = PageReads(page_client, page_budget, cache)
+        customer_page_search, extra = _own_budget_search(
+            client, policy.max_customer_page_searches, redis, cache, "customer_page_"
+        )
+        website_search, more = _own_budget_search(
+            client, policy.max_website_searches, redis, cache, "website_"
+        )
+        closables += [*extra, *more]
         rendered_budget = OlostepCallBudget(policy.max_rendered_reads)
         rendered_client = _olostep(rendered_budget, redis, for_sites=True) or client
         if rendered_client is not client:
             closables.append(rendered_client)
         rendered = PageReads(rendered_client, rendered_budget, cache, label="research_")
-        meters += [search, pages, rendered]
+        meters += [search, pages, rendered, customer_page_search, website_search]
         if settings.company_discovery_enabled:
             discovery = _Discovery(redis)
             closables.append(discovery)
@@ -217,16 +242,24 @@ def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]
     if place_reader is not None:
         closables.append(place_reader)
 
-    sites = SiteReader(SafeFetcher(READ_POLICY), rendered, cache)
+    sites = SiteReader(OwnPages(SafeFetcher(READ_POLICY)), rendered, cache)
     closables.append(sites)
     meters.append(sites)
+
+    competitor_customers = CompetitorCustomers(
+        OwnPages(SafeFetcher(READ_POLICY)), pages, customer_page_search
+    )
+    closables.append(competitor_customers)
+    meters.append(competitor_customers)
 
     sources: list[LeadSource] = [
         OwnDataLeads(_sessions, [JobPostLeads(), HnLeads(), RegisterLeads()]),
         DiscoveryLeads(discovery),
-        NamedLeads(search, pages, llm),
+        NamedLeads(WebResults(search), competitor_customers, llm),
         github,
     ]
+    people = PeopleCollector(_sessions, policy, search_id)
+    meters.append(people)
     stages = default_stages(
         llm=llm,
         search=search,
@@ -238,6 +271,8 @@ def _pipeline(redis: Any = None) -> tuple[CustomerSearchPipeline, list[Closable]
         sites=sites,
         links=sites,
         deciding_llm=deciding_llm,
+        website_search=website_search,
+        people=people,
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 
@@ -265,7 +300,7 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
 
     brief = CustomerSearchBrief.model_validate(claim.brief)
     redis = ctx.get("redis")
-    pipeline, closables = _pipeline(redis)
+    pipeline, closables = _pipeline(redis, search_id)
 
     async def report(event: dict[str, Any]) -> None:
         if redis is not None:

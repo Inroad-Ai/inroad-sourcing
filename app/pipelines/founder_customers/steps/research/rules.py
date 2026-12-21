@@ -19,11 +19,17 @@ from app.pipelines.founder_customers.core.removed import (
     REMOVED_NOT_COMPANY,
     REMOVED_WRONG_PLACE,
 )
-from app.pipelines.founder_customers.schemas.customer_search import FoundCustomer, Proof
+from app.pipelines.founder_customers.schemas.customer_search import (
+    ContactRoute,
+    FoundCustomer,
+    Proof,
+)
 from app.pipelines.founder_customers.schemas.verdicts import Verdict
 from app.pipelines.founder_customers.shared.text import clean_terms, quote_of
 from app.pipelines.founder_customers.steps.research.page_text import PageText
+from app.pipelines.founder_customers.steps.research.people import CompanyStaff, Staff
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
+from app.pipelines.founder_customers.steps.research.titles import fit_of, level_of
 
 REASONS = {
     "not_a_fit": REMOVED_NOT_A_FIT,
@@ -47,6 +53,34 @@ MAX_WHY_CHARS = 200
 MIN_QUOTE_CHARS = 12
 # Best first: shown by its own words, said but not shown, not checked.
 STRONG, POSSIBLE, UNCHECKED = 0, 1, 2
+
+
+def ordered_staff(
+    staff: Iterable[Staff], buyer_titles: Iterable[str], *, limit: int
+) -> tuple[Staff, ...]:
+    """The wanted title itself first, then a senior person of the same team,
+    then the leader of the company, then the rest by seniority; at most
+    `limit`. Rank words alone never make a match."""
+    wanted = list(buyer_titles)
+
+    def key(person: Staff) -> tuple[int, int, int, str]:
+        fit, position = fit_of(person.title, person.seniority, wanted)
+        return (-fit, position, level_of(person.seniority), person.title)
+
+    return tuple(sorted(staff, key=key)[:limit])
+
+
+def with_people(customer: FoundCustomer, company: CompanyStaff | None) -> FoundCustomer:
+    """What the search found of its people: only that someone was found."""
+    if company is None or not company.found:
+        return customer
+    return customer.model_copy(update={"contact": ContactRoute(people_found=True)})
+
+
+def _buyer(verdict: Verdict, facts: CustomerFacts) -> Staff | None:
+    """The person the model chose, only when the number is on that customer's
+    own PEOPLE line."""
+    return facts.people[verdict.person - 1] if 1 <= verdict.person <= len(facts.people) else None
 
 
 def _plain(text: str) -> str:
@@ -80,6 +114,10 @@ def _kept(
     max_proofs: int,
 ) -> tuple[int, FoundCustomer]:
     customer = facts.customer
+    if (buyer := _buyer(verdict, facts)) is not None:
+        customer = customer.model_copy(
+            update={"contact": customer.contact.model_copy(update={"buyer_id": buyer.person_id})}
+        )
     proof = _read_proof(verdict.quote, facts, pages, max_chars)
     shown = proof is not None or _was_found_with(verdict.quote, customer)
     if not shown:

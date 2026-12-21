@@ -87,7 +87,9 @@ async def test_the_job_records_progress_and_the_status_read_returns_it(
     redis = _Redis()
     monkeypatch.setattr(settings, "customer_search_enabled", True)
     monkeypatch.setattr(
-        job, "_pipeline", lambda redis=None: (CustomerSearchPipeline([AddsCompetitor()]), [])
+        job,
+        "_pipeline",
+        lambda redis=None, search_id="": (CustomerSearchPipeline([AddsCompetitor()]), []),
     )
     monkeypatch.setattr(customer_search_api, "get_redis_pool", lambda: redis)
     assert BRIEF

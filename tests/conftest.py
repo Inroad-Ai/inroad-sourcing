@@ -83,6 +83,7 @@ def _llm_provider_is_anthropic(monkeypatch):
         "people_collection_enabled",
         "people_provider_first_party_enabled",
         "people_read_enabled",
+        "opportunity_index_enabled",
     ):
         monkeypatch.setattr(pg_settings, flag, False)
 
