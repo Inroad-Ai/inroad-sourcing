@@ -36,6 +36,8 @@ class SearchStage:
         queries = round_queries(state.plan, state.brief.round, state.place, self._policy)
         seen: set[str] = set()
         for query in queries:
+            if await state.should_stop():
+                break
             for result in await self._search.search(query):
                 if result.url in seen:
                     continue

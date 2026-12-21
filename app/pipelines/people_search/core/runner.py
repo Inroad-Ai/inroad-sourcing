@@ -18,6 +18,7 @@ PartialReport = Callable[[list[FoundPerson]], Awaitable[None]]
 
 # Stages after which the people found so far are worth showing.
 PARTIAL_AFTER = {"pages", "github"}
+STOPPED_NOTE = "The search was stopped early."
 
 
 class UsageMeter(Protocol):
@@ -45,8 +46,9 @@ class PeopleSearchPipeline:
         brief: PeopleSearchBrief,
         on_progress: ProgressReport | None = None,
         on_partial: PartialReport | None = None,
+        stop_requested: Callable[[], Awaitable[bool]] | None = None,
     ) -> SearchState:
-        state = SearchState(brief=brief, plan=brief.plan)
+        state = SearchState(brief=brief, plan=brief.plan, stop_requested=stop_requested)
 
         async def report(event: dict[str, Any]) -> None:
             if on_progress is None:
@@ -66,9 +68,13 @@ class PeopleSearchPipeline:
             except Exception:  # noqa: BLE001 - a preview never fails a search
                 logger.warning("people_search.partial_failed")
 
+        state.share = share_partial
         for stage in self._stages:
             if state.stopped:
                 break
+            # A stopped search still checks what it found, which costs nothing.
+            if stage.name != "gates" and await state.should_stop():
+                continue
             label = progress.LABELS.get(stage.name, stage.name)
             await report({"stage": stage.name, "state": "started", "label": label})
             started = time.perf_counter()
@@ -86,6 +92,8 @@ class PeopleSearchPipeline:
             )
             if stage.name in PARTIAL_AFTER:
                 await share_partial()
+        if state.cancelled:
+            state.notes.append(STOPPED_NOTE)
         state.usage.update(_usage(self._llm_budget, self._meters))
         if self._plan_budget is not None:
             state.usage["llm_calls"] += self._plan_budget.calls

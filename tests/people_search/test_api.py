@@ -61,6 +61,25 @@ async def test_the_wrong_scope_is_refused(enabled):
     assert anonymous.status_code == 401
 
 
+async def test_a_running_search_can_be_asked_to_stop(enabled, monkeypatch):
+    from app.pipelines.people_search.core import cancel
+
+    asked: list[str] = []
+
+    async def request(redis, search_id):
+        asked.append(search_id)
+
+    monkeypatch.setattr(cancel, "request", request)
+    async with client() as c:
+        created = await c.post("/v1/people-searches", json=BODY, headers=as_(API))
+        path = f"/v1/people-searches/{created.json()['id']}/cancel"
+        theirs = await c.post(path, headers=as_(INTEL))
+        stopped = await c.post(path, headers=as_(API))
+
+    assert (theirs.status_code, code(theirs)) == (404, "people_search_not_found")
+    assert stopped.status_code == 202 and asked == [created.json()["id"]]
+
+
 async def test_an_email_in_the_body_is_refused(enabled):
     body = {**BODY, "why": "reach me at me@example.com"}
     async with client() as c:
