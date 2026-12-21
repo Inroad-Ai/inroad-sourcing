@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.logging import exception_fields
+from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.removed import REMOVED_CHAIN, REMOVED_CLOSED
 from app.pipelines.founder_customers.core.state import SearchState
@@ -54,7 +55,7 @@ class PlaceStage:
             for t in state.brief.customer_types
             if t.kind == "place" and planned.get(t.id)
         ]
-        if not types:
+        if not types or (state.plan is not None and not state.plan.is_on(searches.PLACES)):
             return
         if self._reader is None or self._sessions is None:
             state.notes.append(TURNED_OFF_NOTE)

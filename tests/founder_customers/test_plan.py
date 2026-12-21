@@ -135,7 +135,7 @@ async def test_a_good_plan_is_kept_as_the_model_wrote_it():
     assert company.need_phrases == ["migrate to Kubernetes", "containerize our services"]
     assert company.company_words == ["SaaS"]
     assert company.hiring_roles == ["Platform Engineer"]
-    assert company.tech_terms == ["kubernetes", "docker"]
+    assert company.tech_terms == ["kubernetes"]
     assert company.web_queries == ["companies migrating to Kubernetes"]
     assert entry(state.plan, "devops-communities").web_queries == ["Docker meetup Lahore"]
     assert entry(state.plan, "training-centers").place_categories == [
@@ -260,7 +260,7 @@ async def test_a_company_with_only_score_words_is_planned_from_the_founders_word
 
     company = entry(state.plan, "moving-to-containers")
     assert company.need_phrases == ["Job posts asking for Docker"]
-    assert company.tech_terms == ["Docker", "Kubernetes"]
+    assert company.tech_terms == ["Kubernetes"]
 
 
 # --- fallback ---------------------------------------------------------------------------
@@ -273,7 +273,7 @@ async def test_when_the_model_fails_the_plan_comes_from_the_founders_words():
     assert state.plan.competitor_queries[0] == "Microlearning platform with hands-on tech labs"
     company = entry(state.plan, "moving-to-containers")
     assert company.need_phrases == ["Job posts asking for Docker"]
-    assert company.tech_terms == ["Docker", "Kubernetes"]
+    assert company.tech_terms == ["Kubernetes"]
     assert company.web_queries == ["Teams moving to containers Lahore"]
     assert company.hiring_roles == []
     assert entry(state.plan, "devops-communities").web_queries[0] == "DevOps communities Lahore"

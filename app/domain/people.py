@@ -138,7 +138,7 @@ MAX_EXCERPTS_PER_TARGET = 2
 MAX_CHANNELS_PER_PERSON = 3
 
 # Bumped on any extraction rule change (Stage 3), with negative tests.
-PEOPLE_EXTRACTOR_VERSION = "v1"
+PEOPLE_EXTRACTOR_VERSION = "v2"
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 

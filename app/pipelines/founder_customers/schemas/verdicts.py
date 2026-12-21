@@ -24,6 +24,9 @@ class Verdict(BaseModel):
     # Kept: one short sentence, and the exact words that show it.
     why: str = ""
     quote: str = ""
+    # Kept: the number on the customer's PEOPLE line of the person to write to
+    # about this product, 0 when nobody fits.
+    person: int = 0
 
 
 class Verdicts(BaseModel):

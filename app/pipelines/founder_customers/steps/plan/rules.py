@@ -7,12 +7,17 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.schemas.customer_search import (
     BriefCustomerType,
     CustomerSearchBrief,
 )
-from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
+from app.pipelines.founder_customers.schemas.plan import SearchChoice, SearchPlan, TypePlan
+from app.pipelines.founder_customers.shared.job_titles import (
+    is_general_role,
+    is_general_technology,
+)
 from app.pipelines.founder_customers.shared.text import clean_terms
 from app.pipelines.founder_customers.steps.plan.place_categories import PLACE_CATEGORIES
 
@@ -76,9 +81,12 @@ def _fallback_competitor_queries(
 
 
 def fallback_plan(brief: CustomerSearchBrief, policy: CustomerSearchPolicy) -> SearchPlan:
+    types = [_fallback_type(t, brief, policy) for t in brief.customer_types]
+    choices, types = plan_searches([], types, brief, policy)
     return SearchPlan(
         competitor_queries=_fallback_competitor_queries(brief, policy),
-        customer_types=[_fallback_type(t, brief, policy) for t in brief.customer_types],
+        customer_types=types,
+        searches=choices,
         source="fallback",
     )
 
@@ -105,8 +113,14 @@ def _company_plan(type_id: str, proposed: TypePlan, policy: CustomerSearchPolicy
             (p for p in proposed.need_phrases if _is_phrase(str(p))), policy.max_need_phrases
         ),
         company_words=clean(proposed.company_words, policy.max_company_words),
-        hiring_roles=clean(proposed.hiring_roles, policy.max_hiring_roles),
-        tech_terms=clean(proposed.tech_terms, policy.max_tech_terms),
+        hiring_roles=clean(
+            (r for r in proposed.hiring_roles if not is_general_role(str(r))),
+            policy.max_hiring_roles,
+        ),
+        tech_terms=clean(
+            (t for t in proposed.tech_terms if not is_general_technology(str(t))),
+            policy.max_tech_terms,
+        ),
         web_queries=clean(_not_hiring(proposed.web_queries), policy.max_web_queries),
     )
 
@@ -141,6 +155,84 @@ def _is_empty(plan: TypePlan) -> bool:
     return not (plan.need_phrases or plan.hiring_roles or plan.place_categories or plan.web_queries)
 
 
+def _available(types: list[TypePlan], kinds: dict[str, str]) -> dict[str, bool]:
+    """Which searches have something to search for. Each reads only its own
+    kind of customer: places only place types, communities only community and
+    person types, the other five only company types."""
+    company = [t for t in types if kinds[t.id] == "company"]
+    return {
+        searches.COMPETITOR_CUSTOMERS: True,
+        searches.WEB_SEARCH: any(t.web_queries for t in company),
+        searches.JOB_BOARDS: any(t.hiring_roles for t in company),
+        searches.SAVED_DATA: any(t.need_phrases or t.hiring_roles for t in company),
+        searches.GITHUB: any(t.tech_terms for t in company),
+        searches.PLACES: any(t.place_categories for t in types if kinds[t.id] == "place"),
+        searches.COMMUNITIES: any(
+            t.web_queries for t in types if kinds[t.id] in ("community", "person")
+        ),
+    }
+
+
+def _is_covered(entry: TypePlan, kind: str, on: set[str]) -> bool:
+    if kind == "company":
+        return bool(
+            (searches.WEB_SEARCH in on and entry.web_queries)
+            or (searches.JOB_BOARDS in on and entry.hiring_roles)
+            or (searches.SAVED_DATA in on and (entry.need_phrases or entry.hiring_roles))
+            or (searches.GITHUB in on and entry.tech_terms)
+        )
+    if kind == "place":
+        return bool(searches.PLACES in on and entry.place_categories)
+    return bool(searches.COMMUNITIES in on and entry.web_queries)
+
+
+def plan_searches(
+    proposed: list[SearchChoice],
+    types: list[TypePlan],
+    brief: CustomerSearchBrief,
+    policy: CustomerSearchPolicy,
+) -> tuple[list[SearchChoice], list[TypePlan]]:
+    """The seven searches, on or off, decided by these rules and not by the
+    model: a search with nothing to search for is off, one the model forgot is
+    on, and no customer type is left without a search."""
+    kinds = {t.id: t.kind for t in brief.customer_types}
+    asked: dict[str, SearchChoice] = {}
+    for choice in proposed:
+        if choice.name in searches.SEARCH_NAMES:
+            asked.setdefault(choice.name, choice)
+    available = _available(types, kinds)
+    use = {
+        name: available[name] and (asked[name].use if name in asked else True)
+        for name in searches.SEARCH_NAMES
+    }
+    fixed: list[TypePlan] = []
+    for entry in types:
+        kind = kinds[entry.id]
+        on = {name for name, value in use.items() if value}
+        if kind == "place" and entry.place_categories:
+            # A place type that has categories can only be found by this search.
+            use[searches.PLACES] = True
+        if kind != "place" and not _is_covered(entry, kind, on):
+            # Never leave a customer type unsearched: a plain web search, in
+            # the founder's own words, covers any company, group or person.
+            if not entry.web_queries:
+                fallback = _fallback_type(
+                    next(t for t in brief.customer_types if t.id == entry.id), brief, policy
+                )
+                entry = entry.model_copy(update={"web_queries": fallback.web_queries})
+            use[searches.WEB_SEARCH if kind == "company" else searches.COMMUNITIES] = True
+        fixed.append(entry)
+    choices = [
+        SearchChoice(
+            name=name,
+            use=use[name],
+            why=(asked[name].why.strip()[:160] if name in asked else ""),
+        )
+        for name in searches.SEARCH_NAMES
+    ]
+    return choices, fixed
+
+
 def check_plan(
     proposed: SearchPlan, brief: CustomerSearchBrief, policy: CustomerSearchPolicy
 ) -> SearchPlan:
@@ -160,9 +252,11 @@ def check_plan(
         limit=policy.max_competitor_queries,
         max_chars=policy.max_term_chars,
     )
+    choices, planned = plan_searches(proposed.searches, planned, brief, policy)
     return SearchPlan(
         competitor_queries=competitor_queries or _fallback_competitor_queries(brief, policy),
         customer_types=planned,
+        searches=choices,
         source="model",
     )
 

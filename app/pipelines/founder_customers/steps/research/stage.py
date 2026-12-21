@@ -6,26 +6,37 @@ was, and the result says so."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
 from app.domain.llm import LLMError, StructuredLLMProvider
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.removed import REMOVED_OVER_LIMIT
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCustomer,
 )
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
-from app.pipelines.founder_customers.schemas.verdicts import Verdicts
+from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
 from app.pipelines.founder_customers.shared.model_calls import ask, data_room
 from app.pipelines.founder_customers.shared.ranking import in_turns
 from app.pipelines.founder_customers.shared.text import domain_of, name_key
 from app.pipelines.founder_customers.steps.research import prompt
 from app.pipelines.founder_customers.steps.research.facts import best_lines, head, stems
 from app.pipelines.founder_customers.steps.research.page_text import PageText
+from app.pipelines.founder_customers.steps.research.people import (
+    PEOPLE_OFF_NOTE,
+    CompanyStaff,
+    PeopleReader,
+)
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
-from app.pipelines.founder_customers.steps.research.rules import decide
+from app.pipelines.founder_customers.steps.research.rules import (
+    decide,
+    ordered_staff,
+    with_people,
+)
 from app.pipelines.founder_customers.steps.research.site_reader import Sites
 
 logger = logging.getLogger(__name__)
@@ -55,6 +66,10 @@ def wanted_words(brief: CustomerSearchBrief, plan: SearchPlan | None) -> dict[st
     return words
 
 
+def buyer_titles(brief: CustomerSearchBrief) -> dict[str, list[str]]:
+    return {t.id: list(t.buyer_titles) for t in brief.customer_types}
+
+
 def with_site_name(customer: FoundCustomer, pages: list[PageText]) -> FoundCustomer:
     """A company known only by its domain ("okta.com") takes the name its own
     site declares or its title starts or ends with, when that clearly says
@@ -79,10 +94,12 @@ class ResearchStage:
         sites: Sites | None,
         llm: StructuredLLMProvider | None,
         policy: CustomerSearchPolicy,
+        people: PeopleReader | None = None,
     ) -> None:
         self._sites = sites
         self._llm = llm
         self._policy = policy
+        self._people = people
 
     async def run(self, state: SearchState) -> None:
         if not state.customers:
@@ -93,26 +110,87 @@ class ResearchStage:
             self._finish(state, state.customers)
             return
         numbered = dict(enumerate(state.customers, start=1))
-        pages = await self._read(numbered)
+        pages, staff = await asyncio.gather(
+            self._read(numbered), self._read_people(numbered, state)
+        )
         state.pages = {numbered[n].url or "": read for n, read in pages.items()}
         words = wanted_words(state.brief, state.plan)
+        buyers = buyer_titles(state.brief)
         facts = []
         for number, customer in numbered.items():
             read = pages.get(number, [])
             customer = with_site_name(customer, read)
+            customer = with_people(customer, staff.get(number))
             lines = best_lines(
                 read,
                 words.get(customer.customer_type, set()),
                 max_chars=self._policy.max_chars_per_customer,
             )
             heads = list(dict.fromkeys(h for h in (head(page) for page in read) if h))
-            facts.append(CustomerFacts(number, customer, tuple([*heads, *lines])))
+            company = staff.get(number)
+            facts.append(
+                CustomerFacts(
+                    number,
+                    customer,
+                    tuple([*heads, *lines]),
+                    people=ordered_staff(
+                        company.staff if company else (),
+                        buyers.get(customer.customer_type, []),
+                        limit=self._policy.max_staff_per_customer,
+                    ),
+                    shared_inbox=bool(company and company.shared_inbox),
+                )
+            )
 
+        batches = self._batches(facts)
+        asked = await asyncio.gather(*(self._ask(batch, state) for batch in batches))
+        sent = [f for batch_sent, _ in asked for f in batch_sent]
+        answered = [verdicts for _, verdicts in asked if verdicts is not None]
+        sent_numbers = {f.number for f in sent}
+        unsent = [f.customer for f in facts if f.number not in sent_numbers]
+        if not answered:
+            state.notes.append(NOT_CHECKED_NOTE)
+            self._finish(state, [f.customer for f in facts])
+            return
+        kept, removed, missing = decide(
+            sent,
+            [verdict for verdicts in answered for verdict in verdicts],
+            pages=pages,
+            excluded_kinds=state.brief.exclude.kinds,
+            max_quote_chars=self._policy.max_quote_chars,
+            max_proofs=self._policy.max_proofs,
+            giant_staff=self._policy.giant_staff,
+        )
+        # Any that didn't fit in a call come after everything checked.
+        kept += [c.model_copy(update={"rank": len(kept) + i + 1}) for i, c in enumerate(unsent)]
+        state.removed.update(removed)
+        state.usage["customers_checked"] = len(sent) - missing
+        if missing + len(unsent):
+            state.notes.append(SOME_NOT_CHECKED_NOTE.format(count=missing + len(unsent)))
+        if not kept:
+            state.notes.append(NONE_LEFT_NOTE)
+        self._finish(state, kept)
+
+    def _batches(self, facts: list[CustomerFacts]) -> list[list[CustomerFacts]]:
+        """One call up to `decide_batch` customers; more are split evenly into
+        two calls that run at the same time."""
+        if len(facts) <= self._policy.decide_batch:
+            return [facts]
+        half = -(-len(facts) // 2)
+        return [facts[:half], facts[half:]]
+
+    async def _ask(
+        self, batch: list[CustomerFacts], state: SearchState
+    ) -> tuple[list[CustomerFacts], list[Verdict] | None]:
+        """One call for one batch: who it showed the model and what the model
+        said, or None when the call failed. One batch failing costs only its
+        own customers."""
+        assert self._llm is not None
         system = prompt.system_prompt(self._policy)
         data, sent = prompt.source_data(
             state.brief,
             state.competitors,
-            facts,
+            batch,
             max_bytes=data_room(system, Verdicts, max_input=self._policy.decide_max_input),
         )
         try:
@@ -127,28 +205,8 @@ class ResearchStage:
             logger.warning(
                 "customer_search.decide_model_failed", extra={"extra_fields": {"code": exc.code}}
             )
-            state.notes.append(NOT_CHECKED_NOTE)
-            self._finish(state, [f.customer for f in facts])
-            return
-        kept, removed, missing = decide(
-            sent,
-            answer.customers,
-            pages=pages,
-            excluded_kinds=state.brief.exclude.kinds,
-            max_quote_chars=self._policy.max_quote_chars,
-            max_proofs=self._policy.max_proofs,
-            giant_staff=self._policy.giant_staff,
-        )
-        # Any that didn't fit in the call come after everything checked.
-        unsent = [f.customer for f in facts[len(sent) :]]
-        kept += [c.model_copy(update={"rank": len(kept) + i + 1}) for i, c in enumerate(unsent)]
-        state.removed.update(removed)
-        state.usage["customers_checked"] = len(sent) - missing
-        if missing + len(unsent):
-            state.notes.append(SOME_NOT_CHECKED_NOTE.format(count=missing + len(unsent)))
-        if not kept:
-            state.notes.append(NONE_LEFT_NOTE)
-        self._finish(state, kept)
+            return sent, None
+        return sent, answer.customers
 
     async def _read(self, numbered: dict[int, FoundCustomer]) -> dict[int, list[PageText]]:
         if self._sites is None:
@@ -156,5 +214,25 @@ class ResearchStage:
         urls = {number: c.url for number, c in numbered.items() if c.url}
         return await self._sites.read_all(urls, seconds=self._policy.research_seconds)
 
+    async def _read_people(
+        self, numbered: dict[int, FoundCustomer], state: SearchState
+    ) -> dict[int, CompanyStaff]:
+        """The people of every company and place with its own website. Nothing
+        here fails the search."""
+        if self._people is None:
+            return {}
+        if not self._people.available:
+            state.notes.append(PEOPLE_OFF_NOTE)
+            return {}
+        domains = {
+            number: domain
+            for number, c in numbered.items()
+            if c.kind in ("company", "place") and (domain := domain_of(c.url))
+        }
+        return await self._people.read_all(domains, seconds=self._policy.people_seconds)
+
     def _finish(self, state: SearchState, customers: list[FoundCustomer]) -> None:
-        state.customers = in_turns(customers, limit_per_kind=self._policy.max_customers_per_kind)
+        shown = in_turns(customers, limit_per_kind=self._policy.max_customers_per_kind)
+        if cut := len(customers) - len(shown):
+            state.removed[REMOVED_OVER_LIMIT] += cut
+        state.customers = shown

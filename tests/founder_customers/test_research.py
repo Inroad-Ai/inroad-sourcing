@@ -17,6 +17,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     Proof,
 )
 from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
+from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.steps.research import stage as research
 from app.pipelines.founder_customers.steps.research.facts import best_lines, stems
 from app.pipelines.founder_customers.steps.research.page_text import (
@@ -27,7 +28,7 @@ from app.pipelines.founder_customers.steps.research.page_text import (
 )
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts, source_data
 from app.pipelines.founder_customers.steps.research.rules import decide
-from app.pipelines.founder_customers.steps.research.site_reader import READ_POLICY, SiteReader
+from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
 from tests.founder_customers.test_plan import BRIEF
 from tests.mock_transport import StreamingMockTransport, streaming_response
@@ -159,18 +160,53 @@ async def test_at_most_twenty_of_a_kind_are_shown_and_kinds_take_turns():
     assert [c.rank for c in state.customers] == list(range(1, 22))
 
 
-async def test_every_customer_the_search_can_find_fits_in_the_one_call():
-    """90 customers with full pages: the limits are set for this."""
+def full_site(count: int):
     text = "\n".join(f"Line {i} about Docker containers and our platform team." for i in range(60))
-    customers = [customer(f"Company{i}", i) for i in range(1, 91)]
-    sites = FakeSites({c.url: page(text, c.url) for c in customers})
-    model = FakeModel([Verdict(number=n, keep=True) for n in range(1, 91)])
+    customers = [customer(f"Company{i}", i) for i in range(1, count + 1)]
+    return customers, FakeSites({c.url: page(text, c.url) for c in customers})
+
+
+async def test_sixty_customers_with_full_pages_fit_in_one_call():
+    customers, sites = full_site(60)
+    model = FakeModel([Verdict(number=n, keep=True) for n in range(1, 61)])
 
     state = await run(customers, model, sites)
 
-    assert "CUSTOMER 90 " in model.asked[0]
+    assert len(model.asked) == 1 and "CUSTOMER 60 " in model.asked[0]
     assert len(model.asked[0].encode()) < POLICY.decide_max_input
-    assert state.usage["customers_checked"] == 90 and state.notes == []
+    assert state.usage["customers_checked"] == 60 and state.notes == []
+
+
+async def test_sixty_one_customers_make_two_calls_split_evenly():
+    customers, sites = full_site(61)
+    model = FakeModel(
+        [Verdict(number=n, keep=True) for n in range(1, 32)],
+        [Verdict(number=n, keep=True) for n in range(32, 62)],
+    )
+
+    state = await run(customers, model, sites)
+
+    assert len(model.asked) == 2
+    assert "CUSTOMER 31 " in model.asked[0] and "CUSTOMER 32 " not in model.asked[0]
+    assert "CUSTOMER 32 " in model.asked[1]
+    assert state.usage["customers_checked"] == 61 and state.notes == []
+
+
+async def test_when_one_of_two_calls_fails_only_its_customers_are_not_checked():
+    customers, sites = full_site(61)
+    model = FakeModel(
+        [Verdict(number=n, keep=n % 2 == 0, reason="not_a_fit") for n in range(1, 32)],
+        LLMProviderError("down"),
+    )
+
+    state = await run(
+        customers, model, sites, policy=CustomerSearchPolicy(max_customers_per_kind=100)
+    )
+
+    names = [c.name for c in state.customers]
+    assert {f"Company{n}" for n in range(32, 62)} <= set(names)
+    assert state.usage["customers_checked"] == 31
+    assert state.notes == [research.SOME_NOT_CHECKED_NOTE.format(count=30)]
 
 
 async def test_a_domain_name_becomes_the_name_the_site_declares():
@@ -376,7 +412,7 @@ class MemoryCache:
 
 async def read(site: Site, url="https://acme.example", rendered=None, cache=None):
     fetcher = SafeFetcher(READ_POLICY, transport=StreamingMockTransport(site.handle))
-    reader = SiteReader(fetcher, rendered, cache)
+    reader = SiteReader(OwnPages(fetcher), rendered, cache)
     try:
         return await reader.read_all({1: url}, seconds=10), reader
     finally:
@@ -439,3 +475,26 @@ async def test_a_site_read_today_is_not_read_again():
     asked = len(site.paths)
     again, _ = await read(site, cache=cache)
     assert again == first and len(site.paths) == asked
+
+
+async def test_customers_cut_by_the_limit_are_counted():
+    customers, sites = full_site(30)
+    model = FakeModel([Verdict(number=n, keep=True) for n in range(1, 31)])
+
+    state = await run(customers, model, sites)
+
+    assert len(state.customers) == POLICY.max_customers_per_kind
+    assert state.removed["over_the_limit"] == 30 - POLICY.max_customers_per_kind
+
+
+async def test_nothing_is_counted_when_the_limit_cuts_nothing():
+    state = await run([customer("Acme")], FakeModel([Verdict(number=1, keep=True)]))
+    assert "over_the_limit" not in state.removed
+
+
+async def test_the_limit_is_counted_when_the_model_is_down_too():
+    customers, sites = full_site(30)
+
+    state = await run(customers, FakeModel(LLMProviderError("down")), sites)
+
+    assert state.removed["over_the_limit"] == 30 - POLICY.max_customers_per_kind

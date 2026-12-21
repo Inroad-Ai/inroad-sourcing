@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import httpx
 import pytest
 
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMRateLimitError, LLMStructuredResult
 from app.domain.olostep import OlostepCallBudget, OlostepUnavailable, SearchHit
+from app.net.fetcher import SafeFetcher
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.core.steps import default_stages
@@ -27,6 +29,7 @@ from app.pipelines.founder_customers.steps.competitors.stage import (
     CompetitorStage,
 )
 from tests.founder_customers.test_plan import BRIEF, GOOD
+from tests.mock_transport import StreamingMockTransport, streaming_response
 
 POLICY = CustomerSearchPolicy()
 QUERIES = ["online hands-on Docker labs", "browser Docker practice"]
@@ -270,6 +273,7 @@ async def test_the_job_stores_competitors_and_counts_olostep(sessions, monkeypat
     hits = {query: HITS[QUERIES[i % 2]] for i, query in enumerate(GOOD["competitor_queries"])}
     monkeypatch.setattr(job, "OlostepClient", lambda **kwargs: _Closable(hits, kwargs["budget"]))
     monkeypatch.setattr(job, "_github_fetcher", lambda: None)
+    monkeypatch.setattr(job, "SafeFetcher", _fetcher_of_plain_pages)
     search, _ = await search_db.create_or_get_existing(
         sessions, caller_service="inroad-api", request_id="comp-1", brief=BRIEF
     )
@@ -280,15 +284,30 @@ async def test_the_job_stores_competitors_and_counts_olostep(sessions, monkeypat
     assert search.status == "completed"
     assert {c["name"] for c in search.result["competitors"]} == {"KodeKloud", "Killercoda"}
     # 4 searches (2 for competitors, 1 for companies, 1 for communities) at
-    # 15 credits, and each competitor's home page read at 1 (no customers
-    # link on it).
-    assert search.result["usage"]["olostep_credits"] == 4 * 15 + 2 * 1
+    # 15 credits. Each competitor's home page is read by our own fetcher and
+    # has no customers link, so Olostep reads it once to fill the gap (1
+    # credit) and then searches for the customers page (15).
+    assert search.result["usage"]["olostep_credits"] == 4 * 15 + 2 * 1 + 2 * 15
     assert search.result["usage"]["llm_calls"] == 2
     # The three kinds run together, so they finish in any order.
     timed = [t["stage"] for t in search.result["timings"]]
     assert timed[:2] == ["plan", "competitors"]
     assert sorted(timed[2:-3]) == ["companies", "customers", "groups", "places"]
-    assert timed[-3:] == ["websites", "research", "contacts"]
+    assert timed[-3:] == ["one_list", "research", "contacts"]
+
+
+def _fetcher_of_plain_pages(policy, **kwargs):
+    """Our own fetcher with no network: every site answers with a page that has
+    no links, and no robots.txt."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return streaming_response(404, content=b"", headers={"content-type": "text/plain"})
+        return streaming_response(
+            200, content=b"<html><body>Home</body></html>", headers={"content-type": "text/html"}
+        )
+
+    return SafeFetcher(policy, transport=StreamingMockTransport(handle))
 
 
 class _Closable(FakeOlostep):
@@ -315,7 +334,7 @@ def test_the_competitor_stage_runs_after_the_plan():
         "plan",
         "competitors",
         "customers",
-        "websites",
+        "one_list",
         "research",
         "contacts",
     ]

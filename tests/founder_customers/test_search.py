@@ -157,7 +157,9 @@ async def test_job_refuses_when_disabled(sessions, monkeypatch):
 async def test_job_completes_with_the_pipelines_result(sessions, monkeypatch):
     monkeypatch.setattr(settings, "customer_search_enabled", True)
     monkeypatch.setattr(
-        job, "_pipeline", lambda redis=None: (CustomerSearchPipeline([AddsCompetitor()]), [])
+        job,
+        "_pipeline",
+        lambda redis=None, search_id="": (CustomerSearchPipeline([AddsCompetitor()]), []),
     )
     search = await _pending(sessions)
 
@@ -190,7 +192,9 @@ async def test_a_stage_past_the_deadline_fails_the_search(sessions, monkeypatch)
             await asyncio.sleep(5)
 
     monkeypatch.setattr(settings, "customer_search_enabled", True)
-    monkeypatch.setattr(job, "_pipeline", lambda redis=None: (CustomerSearchPipeline([Slow()]), []))
+    monkeypatch.setattr(
+        job, "_pipeline", lambda redis=None, search_id="": (CustomerSearchPipeline([Slow()]), [])
+    )
     monkeypatch.setattr(
         job, "DEFAULT_CUSTOMER_SEARCH_POLICY", CustomerSearchPolicy(deadline_seconds=0.05)
     )

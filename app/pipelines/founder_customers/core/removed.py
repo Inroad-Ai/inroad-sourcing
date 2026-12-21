@@ -14,3 +14,5 @@ REMOVED_GIANT = "giants"
 REMOVED_AGENCY = "agencies"
 REMOVED_WRONG_PLACE = "wrong_place"
 REMOVED_NOT_A_FIT = "not_a_fit"
+# Passed every check, but there are already enough of its kind to show.
+REMOVED_OVER_LIMIT = "over_the_limit"
