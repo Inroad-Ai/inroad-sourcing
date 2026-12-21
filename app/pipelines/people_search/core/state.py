@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,6 +13,8 @@ from app.pipelines.people_search.schemas.search import (
     PeopleSearchBrief,
     SourceKind,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -41,7 +45,25 @@ class SearchState:
     usage: dict[str, Any] = field(default_factory=dict)
     timings: list[dict[str, Any]] = field(default_factory=list)
     needs_detail: bool = False
+    # The caller asked to stop: no further searches, reads or model calls.
+    cancelled: bool = False
+    stop_requested: Callable[[], Awaitable[bool]] | None = None
+    share: Callable[[], Awaitable[None]] | None = None
 
     @property
     def stopped(self) -> bool:
         return self.needs_detail
+
+    async def should_stop(self) -> bool:
+        """Asked before each call that costs something."""
+        if not self.cancelled and self.stop_requested is not None:
+            try:
+                self.cancelled = await self.stop_requested()
+            except Exception:  # noqa: BLE001 - not knowing is not a reason to stop
+                logger.warning("people_search.stop_unreadable")
+        return self.cancelled
+
+    async def share_found(self) -> None:
+        """Lets the caller see the people found so far."""
+        if self.share is not None:
+            await self.share()

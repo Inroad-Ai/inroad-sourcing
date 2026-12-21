@@ -63,6 +63,16 @@ async def create_people_search(
     return await service.start_search(db, caller=caller, body=body)
 
 
+# Stopping spends nothing, so it is not counted against the create quota.
+@router.post("/{search_id}/cancel", response_model=PeopleSearchResult, status_code=202)
+async def cancel_people_search(
+    search_id: UUID,
+    caller: ServiceCaller = Depends(_collect_caller),
+    db: AsyncSession = Depends(get_db),
+) -> PeopleSearchResult:
+    return await service.cancel_search(db, caller=caller, search_id=search_id)
+
+
 @router.get("/{search_id}", response_model=PeopleSearchResult)
 async def get_people_search(
     search_id: UUID,

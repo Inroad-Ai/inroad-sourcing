@@ -20,7 +20,7 @@ from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
 from app.net.fetcher import SafeFetcher
 from app.net.olostep import OlostepClient
-from app.pipelines.people_search.core import partial, progress
+from app.pipelines.people_search.core import cancel, partial, progress
 from app.pipelines.people_search.core.policy import (
     DEFAULT_PEOPLE_SEARCH_POLICY,
     PEOPLE_SEARCH_JOB_NAME,
@@ -172,9 +172,17 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await partial.write(redis, search_id, people)
 
+    async def stop_requested() -> bool:
+        return redis is not None and await cancel.requested(redis, search_id)
+
     try:
         async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report, on_partial=keep_partial)
+            state = await pipeline.run(
+                brief,
+                on_progress=report,
+                on_partial=keep_partial,
+                stop_requested=stop_requested,
+            )
     except TimeoutError:
         await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
         return

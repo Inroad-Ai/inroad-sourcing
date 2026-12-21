@@ -20,6 +20,14 @@ scores the people and looks up emails; its half is
 A "too vague" plan stops after step 2: nothing is searched, the result says
 `needs_detail`.
 
+## Stopping
+
+`POST /v1/people-searches/{id}/cancel` asks a queued or running search to
+stop. The job checks before each search, page read, model call and GitHub
+call, then runs the gates on what it has and ends `completed` with a note.
+Pages are read and named three at a time, so people found before the stop are
+kept. It does not count against the create quota.
+
 ## Rounds
 
 `inroad-api` widens when too few people pass. It sends the same brief with
