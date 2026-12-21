@@ -178,3 +178,39 @@ async def test_a_page_that_only_mentions_a_site_does_not_vouch_for_it(db_session
     )
 
     assert (await db_session.scalars(select(RegisterDiscovery))).all() == []
+
+
+async def test_the_company_saved_is_the_pages_own_host_not_the_text_sent(db_session):
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
+
+    await web_pool.save_findings(
+        db_session,
+        [_finding(domain="voltgrid.example://rival.com", url="https://voltgrid.example/")],
+    )
+
+    assert (await db_session.scalars(select(RegisterDiscovery.domain))).all() == [
+        "voltgrid.example"
+    ]
+
+
+def test_a_finding_domain_is_a_bare_host():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.schemas.web import FindingIn
+
+    for bad in (
+        "a.example://rival.com",
+        "a.example/x",
+        "u@a.example",
+        "a.example:8080",
+        "a b.example",
+    ):
+        with pytest.raises(ValidationError):
+            FindingIn(
+                kind="company",
+                name="Volt",
+                domain=bad,
+                quote="builds batteries",
+                url="https://a.example/",
+            )

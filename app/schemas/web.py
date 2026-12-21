@@ -54,7 +54,9 @@ def _squashed(value: str) -> str:
 class FindingIn(BaseModel):
     kind: Literal["company", "fact"]
     name: str = Field(min_length=1, max_length=200)
-    domain: str | None = Field(default=None, max_length=253)
+    domain: str | None = Field(
+        default=None, max_length=253, pattern=r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"
+    )
     quote: str = Field(min_length=MIN_QUOTE_CHARS, max_length=600)
     url: str = Field(max_length=2000)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")

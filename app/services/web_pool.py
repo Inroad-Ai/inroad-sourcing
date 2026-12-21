@@ -60,7 +60,7 @@ async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Sav
         )
         accepted += 1
         if finding["kind"] == "company" and _is_about(finding, page):
-            companies.append((finding["name"], finding["domain"], finding.get("country")))
+            companies.append((finding["name"], page.domain, finding.get("country")))
     await add_companies(db, AGENT_SOURCE, companies)
     await db.commit()
     return Saved(accepted, len(findings) - accepted)
