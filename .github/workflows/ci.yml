@@ -81,3 +81,47 @@ jobs:
 
       - name: Run tests
         run: uv run pytest
+
+  # Runs only for a push to main, after the jobs above pass. Off until the
+  # repository variable AWS_DEPLOY_ROLE_ARN is set.
+  deploy:
+    needs: [malware-scan, gitleaks, sourcing]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: Deploy on the server
+        env:
+          INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          id=$(aws ssm send-command --document-name Inroad-Deploy \
+            --instance-ids "$INSTANCE_ID" --parameters "service=sourcing,commit=$COMMIT" \
+            --comment "deploy sourcing" --query Command.CommandId --output text)
+          echo "Command $id"
+          status=Pending
+          for try in $(seq 1 250); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in
+              Pending | InProgress | Delayed | Cancelling) ;;
+              *) break ;;
+            esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          echo "Result: $status"
+          [ "$status" = Success ]
