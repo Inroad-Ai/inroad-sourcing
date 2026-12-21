@@ -342,6 +342,9 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "signal_identity_resolutions",
             "signal_mentions",
             "hn_hiring_threads",
+            # The shared pool of pages and facts agents read (dd892127b560).
+            "web_pages",
+            "web_findings",
             # The funding index (a7c3e9f1b5d2), a read model over funding signals.
             "funding_index_progress",
             "funding_round_sources",

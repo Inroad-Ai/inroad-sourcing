@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 
 from app.pipelines.founder_customers.core.searches import COMPETITOR_CUSTOMERS
 from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
-from app.pipelines.founder_customers.shared.own_pages import OwnPages
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.text import domain_of
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -27,6 +26,7 @@ from app.pipelines.founder_customers.steps.companies.customer_pages import (
 )
 from app.pipelines.founder_customers.steps.companies.rules import PageItem
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadContext
+from app.services.own_pages import OwnPages
 
 
 class CompetitorCustomers:

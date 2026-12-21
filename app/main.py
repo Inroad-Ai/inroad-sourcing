@@ -22,6 +22,7 @@ from app.api import (
     health,
     register_discoveries,
     visa_sponsors,
+    web,
 )
 from app.core.database import engine
 from app.core.errors import AppError, error_body
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(register_discoveries.router)
     app.include_router(companies.router)
     app.include_router(visa_sponsors.router)
+    app.include_router(web.router)
     # Always mounted: without configured A-03 keys every people route
     # answers 503, so a public probe sees a refusal, not an absent route
     # (DESIGN.md 26).

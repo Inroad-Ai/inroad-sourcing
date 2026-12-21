@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     olostep_api_key: SecretStr = SecretStr("")
     olostep_base_url: str = "https://api.olostep.com/v1"
     olostep_timeout_seconds: float = 30.0
+    # The agents' web search pool: providers tried in this order (api/web.py),
+    # each at most this many searches a day; 0 means no cap.
+    web_search_providers: list[str] = Field(default_factory=lambda: ["olostep"])
+    web_search_daily_cap: int = Field(default=200, ge=0)
     olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
     # Shared across every run and worker (Redis). 0 = no daily cap. Credits
     # are spent by the call, so this is the hard stop on the monthly bill.
