@@ -5,7 +5,7 @@ network, no model, no database."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
@@ -155,7 +155,7 @@ def _is_empty(plan: TypePlan) -> bool:
     return not (plan.need_phrases or plan.hiring_roles or plan.place_categories or plan.web_queries)
 
 
-def _available(types: list[TypePlan], kinds: dict[str, str]) -> dict[str, bool]:
+def _available(types: list[TypePlan], kinds: Mapping[str, str]) -> dict[str, bool]:
     """Which searches have something to search for. Each reads only its own
     kind of customer: places only place types, communities only community and
     person types, the other five only company types."""
