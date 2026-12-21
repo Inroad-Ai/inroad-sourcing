@@ -31,15 +31,13 @@ def _squash(text: str) -> str:
 
 
 def _is_about(finding: dict[str, Any], page: Any) -> bool:
-    """A page that really is about the company it names, at the domain it names:
-    otherwise one real quote could vouch for anything. Not promoted, still a fact."""
-    domain = (finding.get("domain") or "").lower().removeprefix("www.")
-    if not domain:
-        return False
-    text = _squash(page.text)
-    names_it = _squash(finding["name"]) in text
-    at_its_site = page.domain == domain or page.domain.endswith(f".{domain}") or domain in text
-    return names_it and at_its_site
+    """A page of the company's own site that names it: otherwise one real quote could
+    vouch for any domain. A page on another host, or one that only mentions the
+    domain, leaves the finding a stored fact and never a company."""
+    host = company_host(f"https://{finding.get('domain') or ''}")
+    return (
+        host is not None and page.domain == host and _squash(finding["name"]) in _squash(page.text)
+    )
 
 
 async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Saved:

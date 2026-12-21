@@ -162,3 +162,19 @@ async def test_a_better_source_is_not_blocked_by_a_company_agents_added(db_sessi
 
     rows = (await db_session.scalars(select(RegisterDiscovery))).all()
     assert {(r.source, r.country) for r in rows} == {("agent_web", "unknown"), ("yc", "DE")}
+
+
+async def test_a_page_that_only_mentions_a_site_does_not_vouch_for_it(db_session):
+    # An article on another host names Volt Grid and also writes out a rival's domain.
+    article = PAGE.replace("Germany", "Germany, unlike rival.example")
+    await web_pages.read(db_session, "https://news.example/story", own=_Own(article), rendered=None)
+
+    await web_pool.save_findings(
+        db_session,
+        [
+            _finding(name="Volt Grid", domain="rival.example", url="https://news.example/story"),
+            _finding(name="Volt Grid", domain="example", url="https://news.example/story"),
+        ],
+    )
+
+    assert (await db_session.scalars(select(RegisterDiscovery))).all() == []
