@@ -42,6 +42,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
@@ -92,7 +93,7 @@ CANCELLATION_ALLOWANCE_SECONDS = 30.0
 PENDING_GRACE = timedelta(minutes=15)
 RECOVERY_LIMIT = 100
 
-SessionFactory = Callable[[], AsyncSession]
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 @dataclass(frozen=True)
