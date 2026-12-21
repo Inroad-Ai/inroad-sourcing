@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import register_discoveries as register_db
 from app.db import web_pool as pool_db
 from app.domain.register_discovery import RegisterEntry, company_host
+from app.schemas.web import MIN_QUOTE_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +30,25 @@ def _squash(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
+def _is_about(finding: dict[str, Any], page: Any) -> bool:
+    """A page that really is about the company it names, at the domain it names:
+    otherwise one real quote could vouch for anything. Not promoted, still a fact."""
+    domain = (finding.get("domain") or "").lower().removeprefix("www.")
+    if not domain:
+        return False
+    text = _squash(page.text)
+    names_it = _squash(finding["name"]) in text
+    at_its_site = page.domain == domain or page.domain.endswith(f".{domain}") or domain in text
+    return names_it and at_its_site
+
+
 async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Saved:
     accepted = 0
     companies: list[tuple[str, str, str | None]] = []
     for finding in findings:
         page = await pool_db.get_page(db, finding["url"])
-        if page is None or _squash(finding["quote"]) not in _squash(page.text):
+        quote = _squash(finding["quote"])
+        if page is None or len(quote) < MIN_QUOTE_CHARS or quote not in _squash(page.text):
             continue
         await pool_db.insert_finding(
             db,
@@ -47,7 +61,7 @@ async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Sav
             },
         )
         accepted += 1
-        if finding["kind"] == "company" and finding.get("domain"):
+        if finding["kind"] == "company" and _is_about(finding, page):
             companies.append((finding["name"], finding["domain"], finding.get("country")))
     await add_companies(db, AGENT_SOURCE, companies)
     await db.commit()
@@ -87,7 +101,10 @@ async def add_companies(
         host = company_host(site if "://" in site else f"https://{site}")
         if host and name.strip():
             wanted.setdefault(host, (name.strip()[:200], country))
-    held = await pool_db.held_domains(db, list(wanted))
+    # A company only agents added is not held: a better source still adds its row.
+    held = await pool_db.held_domains(
+        db, list(wanted), ignoring=AGENT_SOURCE if source != AGENT_SOURCE else None
+    )
     entries = [
         RegisterEntry(source, host, name, country or "unknown", domain=host)
         for host, (name, country) in wanted.items()

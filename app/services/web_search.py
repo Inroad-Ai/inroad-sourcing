@@ -69,7 +69,7 @@ class SearchPool:
             count = await self._redis.incr(key)
             if count == 1:
                 await self._redis.expire(key, 2 * 24 * 3600)
-        except Exception:  # noqa: BLE001 - without Redis the per-run budgets still hold
+        except Exception:  # noqa: BLE001 - a cap that cannot be counted is a cap reached
             logger.warning("web_search.cap_unavailable")
-            return False
+            return True
         return count > self._cap

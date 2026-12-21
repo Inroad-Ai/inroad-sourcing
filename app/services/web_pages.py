@@ -17,6 +17,7 @@ from app.services.own_pages import OwnPage
 
 FRESH_FOR = timedelta(days=7)
 MAX_TEXT_CHARS = 20_000
+MAX_TITLE_CHARS = 300
 # Below this an HTML page is drawn by JavaScript (as in app/crawl/source_gaps.py).
 _THIN_CHARS = 200
 _NOISE = ("script", "style", "noscript", "svg", "nav", "footer", "form", "iframe")
@@ -66,7 +67,9 @@ async def read(db: AsyncSession, url: str, *, own: Fetch, rendered: Render | Non
 
 def _clean(html: str) -> tuple[str | None, str]:
     soup = BeautifulSoup(html, "html.parser")
-    title = soup.title.string.strip() if soup.title and soup.title.string else None
+    title = (
+        soup.title.string.strip()[:MAX_TITLE_CHARS] if soup.title and soup.title.string else None
+    )
     for tag in soup.find_all(_NOISE):
         tag.decompose()
     lines = (line.strip() for line in soup.get_text("\n").splitlines())

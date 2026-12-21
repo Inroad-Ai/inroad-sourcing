@@ -8,11 +8,12 @@ import hashlib
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.olostep_gate import olostep_gate
+from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller, ServiceScope, require_service_caller
 from app.core.settings import settings
 from app.domain.olostep import OlostepCallBudget
@@ -58,6 +59,13 @@ def _olostep(redis: Any) -> OlostepClient | None:
 PROVIDERS = {"olostep": _olostep}
 
 
+def _redis() -> Any:
+    try:
+        return get_redis_pool()
+    except RuntimeError:
+        return None
+
+
 async def _cached(redis: Any, key: str) -> str | None:
     try:
         return await redis.get(key) if redis is not None else None
@@ -65,14 +73,16 @@ async def _cached(redis: Any, key: str) -> str | None:
         return None
 
 
+def _first(out: WebSearchOut, count: int) -> WebSearchOut:
+    return out.model_copy(update={"results": out.results[:count]})
+
+
 @router.post("/v1/web-search", response_model=WebSearchOut)
-async def web_search(
-    body: WebSearchIn, request: Request, caller: ServiceCaller = Depends(_caller)
-) -> WebSearchOut:
-    redis = getattr(request.app.state, "redis", None)
+async def web_search(body: WebSearchIn, caller: ServiceCaller = Depends(_caller)) -> WebSearchOut:
+    redis = _redis()
     key = "sourcing:web-search:" + hashlib.sha256(body.query.encode()).hexdigest()
     if (hit := await _cached(redis, key)) is not None:
-        return WebSearchOut(**json.loads(hit))
+        return _first(WebSearchOut(**json.loads(hit)), body.max_results)
     clients = [
         (name, client)
         for name in settings.web_search_providers
@@ -85,18 +95,15 @@ async def web_search(
         for _, client in clients:
             await client.aclose()
     out = WebSearchOut(
-        results=[
-            WebHit(url=h.url, title=h.title, description=h.description)
-            for h in found.hits[: body.max_results]
-        ],
+        results=[WebHit(url=h.url, title=h.title, description=h.description) for h in found.hits],
         providers=found.used,
         unavailable=not found.used,
     )
     if found.used and redis is not None:
-        # A lost cache write only costs reuse.
+        # Kept whole, so a later ask for more is served too. A lost write only costs reuse.
         with contextlib.suppress(Exception):
             await redis.set(key, out.model_dump_json(), ex=_CACHE_SECONDS)
-    return out
+    return _first(out, body.max_results)
 
 
 class _Rendered:
@@ -113,12 +120,11 @@ class _Rendered:
 @router.post("/v1/web-pages/read", response_model=PageOut)
 async def read_page(
     body: PageIn,
-    request: Request,
     caller: ServiceCaller = Depends(_caller),
     db: AsyncSession = Depends(get_db),
 ) -> PageOut:
     own = OwnPages(SafeFetcher(READ_POLICY))
-    olostep = _olostep(getattr(request.app.state, "redis", None))
+    olostep = _olostep(_redis())
     try:
         page = await web_pages.read(
             db, body.url, own=own, rendered=_Rendered(olostep) if olostep else None

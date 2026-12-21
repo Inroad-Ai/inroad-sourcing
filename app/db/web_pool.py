@@ -36,8 +36,10 @@ async def insert_finding(db: AsyncSession, values: dict[str, str | None]) -> Non
     )
 
 
-async def held_domains(db: AsyncSession, domains: list[str]) -> set[str]:
-    rows = await db.scalars(
-        select(RegisterDiscovery.domain).where(RegisterDiscovery.domain.in_(domains))
-    )
-    return {d for d in rows if d}
+async def held_domains(
+    db: AsyncSession, domains: list[str], *, ignoring: str | None = None
+) -> set[str]:
+    query = select(RegisterDiscovery.domain).where(RegisterDiscovery.domain.in_(domains))
+    if ignoring:
+        query = query.where(RegisterDiscovery.source != ignoring)
+    return {d for d in await db.scalars(query) if d}

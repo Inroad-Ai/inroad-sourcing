@@ -38,20 +38,40 @@ class PageIn(BaseModel):
 
 class PageOut(BaseModel):
     url: str
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=300)
     text: str
     outcome: str
     cached: bool = False
+
+
+MIN_QUOTE_CHARS = 8
+
+
+def _squashed(value: str) -> str:
+    return " ".join(value.split())
 
 
 class FindingIn(BaseModel):
     kind: Literal["company", "fact"]
     name: str = Field(min_length=1, max_length=200)
     domain: str | None = Field(default=None, max_length=253)
-    quote: str = Field(min_length=8, max_length=600)
+    quote: str = Field(min_length=MIN_QUOTE_CHARS, max_length=600)
     url: str = Field(max_length=2000)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     _check = field_validator("url")(_http)
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def _tidy_name(cls, value: str) -> str:
+        return _squashed(value)
+
+    @field_validator("quote", mode="after")
+    @classmethod
+    def _tidy_quote(cls, value: str) -> str:
+        tidy = _squashed(value)
+        if len(tidy) < MIN_QUOTE_CHARS:
+            raise ValueError("a quote is at least a few words")
+        return tidy
 
 
 class FindingsIn(BaseModel):

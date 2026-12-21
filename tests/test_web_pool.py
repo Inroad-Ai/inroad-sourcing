@@ -127,3 +127,38 @@ def test_companies_are_picked_out_of_a_searches_results():
         ("Acme", "https://acme.example/about", None),
         ("Volt", "volt.example", None),
     ]
+
+
+async def test_a_company_needs_its_name_and_its_site_on_the_page(db_session):
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
+
+    saved = await web_pool.save_findings(
+        db_session,
+        [
+            # Right quote, but a domain the page is not about.
+            _finding(name="Volt Grid", domain="evil.example"),
+            # The page never names this company.
+            _finding(name="Acme Rockets", domain="voltgrid.example"),
+        ],
+    )
+
+    rows = (await db_session.scalars(select(RegisterDiscovery))).all()
+    assert saved.accepted == 2 and rows == []  # kept as facts, never promoted
+
+
+async def test_a_quote_that_is_only_spaces_is_not_a_quote(db_session):
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
+
+    saved = await web_pool.save_findings(db_session, [_finding(quote="          a          ")])
+
+    assert (saved.accepted, saved.rejected) == (0, 1)
+
+
+async def test_a_better_source_is_not_blocked_by_a_company_agents_added(db_session):
+    await web_pool.add_companies(
+        db_session, web_pool.AGENT_SOURCE, [("Volt", "volt.example", None)]
+    )
+    await web_pool.add_companies(db_session, "yc", [("Volt Grid", "volt.example", "DE")])
+
+    rows = (await db_session.scalars(select(RegisterDiscovery))).all()
+    assert {(r.source, r.country) for r in rows} == {("agent_web", "unknown"), ("yc", "DE")}

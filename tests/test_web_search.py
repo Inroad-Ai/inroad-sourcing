@@ -80,3 +80,17 @@ async def test_no_provider_at_all_is_reported():
     found = await _pool().search("q")
 
     assert found.hits == [] and found.used == [] and found.failed == []
+
+
+async def test_with_a_cap_set_a_broken_counter_means_no_search():
+    class Broken:
+        async def incr(self, key: str) -> int:
+            raise ConnectionError("down")
+
+    first = _Provider(*_urls(1))
+
+    found = await SearchPool([("a", first)], Broken(), daily_cap=10).search("q")
+    unconfigured = await SearchPool([("a", first)], None, daily_cap=10).search("q")
+
+    assert found.hits == [] and unconfigured.hits == [] and first.queries == []
+    assert (await SearchPool([("a", first)], None, daily_cap=0).search("q")).hits
