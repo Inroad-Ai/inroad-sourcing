@@ -17,7 +17,6 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     Proof,
 )
 from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
-from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.steps.research import stage as research
 from app.pipelines.founder_customers.steps.research.facts import best_lines, stems
 from app.pipelines.founder_customers.steps.research.page_text import (
@@ -30,6 +29,7 @@ from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts,
 from app.pipelines.founder_customers.steps.research.rules import decide
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
+from app.services.own_pages import READ_POLICY, OwnPages
 from tests.founder_customers.test_plan import BRIEF
 from tests.mock_transport import StreamingMockTransport, streaming_response
 

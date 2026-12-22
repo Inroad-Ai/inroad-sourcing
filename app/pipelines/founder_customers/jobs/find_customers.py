@@ -42,7 +42,6 @@ from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
-from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadSource
@@ -63,6 +62,8 @@ from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
+from app.services import web_pool
+from app.services.own_pages import READ_POLICY, OwnPages
 
 logger = logging.getLogger(__name__)
 
@@ -324,9 +325,12 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
                 logger.warning("customer_search.close_failed")
 
     async with _sessions() as db:
+        result = result_to_dict(state)
         written = await search_db.complete_search(
-            db, claim=claim, result=result_to_dict(state), plan=plan_to_dict(state)
+            db, claim=claim, result=result, plan=plan_to_dict(state)
         )
+        if written:
+            await web_pool.keep_from_search(db, "customer_search", result["customers"])
     logger.info(
         "customer_search.completed" if written else "customer_search.stale_result_discarded",
         extra={

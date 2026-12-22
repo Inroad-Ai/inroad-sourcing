@@ -6,7 +6,6 @@ from __future__ import annotations
 from app.domain.olostep import OlostepCallBudget, SearchHit
 from app.net.fetcher import SafeFetcher
 from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
-from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.customer_pages import (
     customer_names,
@@ -16,6 +15,7 @@ from app.pipelines.founder_customers.steps.companies.sources.competitor_customer
     CompetitorCustomers,
 )
 from app.pipelines.founder_customers.steps.companies.sources.named import NamedLeads
+from app.services.own_pages import READ_POLICY, OwnPages
 from tests.founder_customers.test_companies import context
 from tests.founder_customers.test_research import Site
 from tests.mock_transport import StreamingMockTransport

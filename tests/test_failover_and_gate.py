@@ -171,3 +171,50 @@ async def test_out_of_credits_opens_the_breaker_at_once():
         await client.scrape("https://acme.com/")
     assert len(api.requests) == 1
     await client.aclose()
+
+
+class Pace:
+    """Stands in for the shared Redis pacer."""
+
+    def __init__(self) -> None:
+        self.acquired = 0
+        self.cooled = 0
+
+    async def acquire(self, *, remaining_seconds: float) -> None:
+        self.acquired += 1
+
+    async def cooldown(self) -> None:
+        self.cooled += 1
+
+
+async def test_every_olostep_call_waits_its_turn_and_a_rate_limit_slows_everyone():
+    # One account's rate limit is shared by every search, people and customer search.
+    pace = Pace()
+    gate = OlostepGate(MemoryRedis(), pace=pace)
+    api = Api(httpx.Response(429), scrape_reply("# Acme"))
+    client = api.client(OlostepCallBudget(10), gate=gate)
+
+    assert await client.scrape("https://acme.com/") == "# Acme"
+    await client.aclose()
+
+    assert pace.acquired == 2 and pace.cooled == 1
+
+
+class SlowApi(Api):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        raise httpx.ReadTimeout("slow page", request=request)
+
+
+async def test_slow_pages_do_not_open_the_breaker_for_everyone():
+    # A page that takes Olostep too long is not an outage; searches must keep working.
+    redis = MemoryRedis()
+    gate = OlostepGate(redis, threshold=3)
+    for _ in range(3):
+        client = SlowApi().client(OlostepCallBudget(10), gate=gate)
+        with pytest.raises(OlostepUnavailable):
+            await client.scrape("https://slow.example/")
+        await client.aclose()
+
+    await gate.before_call()  # not refused
+    assert "olostep:breaker:open" not in redis.data

@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 
 from app.net.fetcher import SafeFetcher
-from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
+from app.services.own_pages import READ_POLICY, OwnPages
 from tests.founder_customers.test_research import Site
 from tests.mock_transport import StreamingMockTransport, streaming_response
 

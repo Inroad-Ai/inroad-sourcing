@@ -39,6 +39,7 @@ from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
+from app.services import web_pool
 
 logger = logging.getLogger(__name__)
 
@@ -198,9 +199,12 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
                 logger.warning("people_search.close_failed")
 
     async with _sessions() as db:
+        result = result_to_dict(state)
         written = await search_db.complete_search(
-            db, claim=claim, result=result_to_dict(state), plan=plan_to_dict(state)
+            db, claim=claim, result=result, plan=plan_to_dict(state)
         )
+        if written:
+            await web_pool.keep_from_search(db, "people_search", result["companies"])
     logger.info(
         "people_search.completed" if written else "people_search.stale_result_discarded",
         extra={

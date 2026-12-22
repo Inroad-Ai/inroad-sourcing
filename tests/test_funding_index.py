@@ -199,3 +199,13 @@ async def test_a_round_lists_the_companys_open_roles(db_session):
 async def test_a_bad_cursor_is_refused(db_session):
     with pytest.raises(Exception, match="cursor"):
         await funding_index.list_rounds(db_session, since=None, limit=10, cursor="%%%")
+
+
+async def test_rounds_can_be_limited_to_some_companies(db_session):
+    from app.db import funding_rounds as rounds_db
+
+    rows = await rounds_db.list_rounds(
+        db_session, since=date(2000, 1, 1), after=None, limit=10, domains=["nobody.example"]
+    )
+
+    assert rows == []

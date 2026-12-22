@@ -85,6 +85,10 @@ class Settings(BaseSettings):
     olostep_api_key: SecretStr = SecretStr("")
     olostep_base_url: str = "https://api.olostep.com/v1"
     olostep_timeout_seconds: float = 30.0
+    # The agents' web search pool: providers tried in this order (api/web.py),
+    # each at most this many searches a day; 0 means no cap.
+    web_search_providers: list[str] = Field(default_factory=lambda: ["olostep"])
+    web_search_daily_cap: int = Field(default=200, ge=0)
     olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
     # Shared across every run and worker (Redis). 0 = no daily cap. Credits
     # are spent by the call, so this is the hard stop on the monthly bill.
@@ -93,6 +97,11 @@ class Settings(BaseSettings):
     # long it then refuses calls before letting one probe through.
     olostep_breaker_threshold: int = Field(default=3, ge=1)
     olostep_breaker_cooldown_seconds: int = Field(default=300, ge=1)
+    # One Olostep call per this many ms across every worker (0 = no pacing); a call
+    # queues for a slot up to the wait below, then is refused. Measured 22 Dec: the
+    # account answered 429 after about 30 searches in a minute; a larger plan can lower it.
+    olostep_min_interval_ms: int = Field(default=2000, ge=0)
+    olostep_pace_max_wait_seconds: float = Field(default=40.0, gt=0, le=120)
 
     # Public company discovery (app/services/company_discovery.py): open-web
     # searches through Olostep for companies matching a structured request.
