@@ -39,10 +39,22 @@ _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503})
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
+# The longest wait a rate limit may ask for before the one retry.
+_MAX_RATE_LIMIT_WAIT = 10.0
+
+
 class _Retryable(Exception):
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, after: float | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.after = after
+
+
+def _retry_after(value: str | None) -> float | None:
+    try:
+        return min(max(float(value or ""), 0.0), _MAX_RATE_LIMIT_WAIT)
+    except ValueError:
+        return None
 
 
 class OlostepClient:
@@ -117,9 +129,17 @@ class OlostepClient:
         ]
 
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        backoff = wait_exponential(multiplier=1.0, max=8.0)
+
+        def wait(state: Any) -> float:
+            # A rate limit says how long to wait; anything else backs off.
+            exc = state.outcome.exception() if state.outcome else None
+            after = getattr(exc, "after", None)
+            return float(after) if after is not None else float(backoff(state))
+
         retrying = AsyncRetrying(
             stop=stop_after_attempt(self._max_attempts),
-            wait=wait_exponential(multiplier=1.0, max=8.0),
+            wait=wait,
             retry=retry_if_exception_type(_Retryable),
             sleep=self._sleep,
             reraise=True,
@@ -149,6 +169,7 @@ class OlostepClient:
                 headers={"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"},
             ) as response:
                 status = response.status_code
+                retry_header = response.headers.get("Retry-After")
                 chunks: list[bytes] = []
                 size = 0
                 async for chunk in response.aiter_bytes():
@@ -166,6 +187,9 @@ class OlostepClient:
             raise _Retryable(type(exc).__name__) from None
 
         self._log(operation, status, None)
+        if status == 429:
+            # Too many calls at once, not an outage: it never trips the breaker.
+            raise _Retryable("http_429", after=_retry_after(retry_header) or 1.0)
         if status in _RETRYABLE_STATUSES:
             await self._failed()
             raise _Retryable(f"http_{status}")

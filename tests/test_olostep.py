@@ -74,8 +74,10 @@ class Api:
         return streaming_response(reply.status_code, content=reply.content, headers=reply.headers)
 
     def client(self, budget: OlostepCallBudget, **kwargs) -> OlostepClient:
-        async def no_sleep(_s: float) -> None:
-            return None
+        self.slept: list[float] = []
+
+        async def no_sleep(seconds: float) -> None:
+            self.slept.append(seconds)
 
         transport = HostContainedTransport(
             {"api.olostep.com"}, inner_factory=lambda: StreamingMockTransport(self)
@@ -200,6 +202,41 @@ async def test_a_rate_limit_is_retried_once_and_both_attempts_are_billed():
     await client.aclose()
 
     assert (len(api.requests), budget.calls) == (2, 2)
+
+
+async def test_a_rate_limit_waits_as_long_as_olostep_asks_but_no_longer_than_ten_seconds():
+    api = Api(httpx.Response(429, headers={"Retry-After": "4"}), scrape_reply("ok"))
+    slow = Api(httpx.Response(429, headers={"Retry-After": "120"}), scrape_reply("ok"))
+
+    for one in (api, slow):
+        client = one.client(OlostepCallBudget(4))
+        assert await client.scrape("https://acme.com/") == "ok"
+        await client.aclose()
+
+    assert api.slept == [4.0] and slow.slept == [10.0]
+
+
+async def test_a_rate_limit_is_not_counted_as_an_outage():
+    class Gate:
+        failures = 0
+
+        async def before_call(self) -> None:
+            return None
+
+        async def record_failure(self) -> None:
+            self.failures += 1
+
+        async def record_success(self) -> None:
+            return None
+
+    gate = Gate()
+    api = Api(httpx.Response(429), scrape_reply("ok"))
+    client = api.client(OlostepCallBudget(4), gate=gate)
+
+    assert await client.scrape("https://acme.com/") == "ok"
+    await client.aclose()
+
+    assert gate.failures == 0
 
 
 async def test_retries_stop_at_two_attempts():

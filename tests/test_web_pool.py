@@ -251,4 +251,3 @@ async def test_an_industry_the_page_does_not_support_is_not_kept(db_session):
         select(RegisterDiscovery).where(RegisterDiscovery.domain == "voltgrid.example")
     )
     assert row is not None and row.industry_hint is None
-
