@@ -189,6 +189,8 @@ class OlostepClient:
         self._log(operation, status, None)
         if status == 429:
             # Too many calls at once, not an outage: it never trips the breaker.
+            if self._gate is not None:
+                await self._gate.rate_limited()
             raise _Retryable("http_429", after=_retry_after(retry_header) or 1.0)
         if status in _RETRYABLE_STATUSES:
             await self._failed()

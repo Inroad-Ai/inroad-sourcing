@@ -229,6 +229,9 @@ async def test_a_rate_limit_is_not_counted_as_an_outage():
         async def record_success(self) -> None:
             return None
 
+        async def rate_limited(self) -> None:
+            return None
+
     gate = Gate()
     api = Api(httpx.Response(429), scrape_reply("ok"))
     client = api.client(OlostepCallBudget(4), gate=gate)

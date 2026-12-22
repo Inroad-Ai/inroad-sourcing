@@ -16,8 +16,11 @@ the call through (the per-run budget still applies) and logs once per call."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from app.core.rate_gate import RateGateDenied, RateGateError, RedisRateGate
+from app.domain.signal_policy import RateGatePolicy
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +45,13 @@ class OlostepGate:
         threshold: int = 3,
         cooldown_seconds: int = 300,
         max_calls_per_day: int = 0,
+        pace: Any = None,
+        pace_max_wait_seconds: float = 30.0,
     ) -> None:
         self._redis = redis
+        # Spaces calls across every worker: the account's rate limit is shared.
+        self._pace = pace
+        self._pace_wait = pace_max_wait_seconds
         self._threshold = threshold
         self._cooldown = cooldown_seconds
         self._max_per_day = max_calls_per_day
@@ -66,6 +74,22 @@ class OlostepGate:
             raise
         except Exception:
             logger.warning("olostep.gate_unavailable", exc_info=True)
+        if self._pace is not None:
+            try:
+                await self._pace.acquire(remaining_seconds=self._pace_wait)
+            except RateGateDenied:
+                raise OlostepGateClosed("rate_limited") from None
+            except RateGateError:
+                logger.warning("olostep.pace_unavailable")
+
+    async def rate_limited(self) -> None:
+        """Olostep answered 429: every worker pauses briefly before the next call."""
+        if self._pace is None:
+            return
+        try:
+            await self._pace.cooldown()
+        except Exception:
+            logger.warning("olostep.pace_unavailable")
 
     async def _probe_is_taken(self) -> bool:
         # Only while failures are recorded and the breaker has just closed
@@ -111,9 +135,21 @@ def olostep_gate(redis: Any) -> OlostepGate | None:
 
     if redis is None:
         return None
+    pace = RedisRateGate(
+        redis,
+        "olostep",
+        RateGatePolicy(
+            min_interval=timedelta(milliseconds=settings.olostep_min_interval_ms),
+            max_wait=timedelta(seconds=settings.olostep_pace_max_wait_seconds),
+            cooldown_after_rate_limited=timedelta(seconds=2),
+        ),
+        key_prefix="sourcing:olostep:rate",
+    )
     return OlostepGate(
         redis,
         threshold=settings.olostep_breaker_threshold,
         cooldown_seconds=settings.olostep_breaker_cooldown_seconds,
         max_calls_per_day=settings.olostep_max_calls_per_day,
+        pace=pace if settings.olostep_min_interval_ms > 0 else None,
+        pace_max_wait_seconds=settings.olostep_pace_max_wait_seconds,
     )

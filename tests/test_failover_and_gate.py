@@ -171,3 +171,30 @@ async def test_out_of_credits_opens_the_breaker_at_once():
         await client.scrape("https://acme.com/")
     assert len(api.requests) == 1
     await client.aclose()
+
+
+class Pace:
+    """Stands in for the shared Redis pacer."""
+
+    def __init__(self) -> None:
+        self.acquired = 0
+        self.cooled = 0
+
+    async def acquire(self, *, remaining_seconds: float) -> None:
+        self.acquired += 1
+
+    async def cooldown(self) -> None:
+        self.cooled += 1
+
+
+async def test_every_olostep_call_waits_its_turn_and_a_rate_limit_slows_everyone():
+    # One account's rate limit is shared by every search, people and customer search.
+    pace = Pace()
+    gate = OlostepGate(MemoryRedis(), pace=pace)
+    api = Api(httpx.Response(429), scrape_reply("# Acme"))
+    client = api.client(OlostepCallBudget(10), gate=gate)
+
+    assert await client.scrape("https://acme.com/") == "# Acme"
+    await client.aclose()
+
+    assert pace.acquired == 2 and pace.cooled == 1
