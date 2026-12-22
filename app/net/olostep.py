@@ -178,8 +178,8 @@ class OlostepClient:
                         raise OlostepRejected("response too large")
                     chunks.append(chunk)
         except httpx.TimeoutException:
+            # A slow page is not an outage: it must not shut searches off for every caller.
             self._log(operation, None, "timeout")
-            await self._failed()
             raise _Retryable("timeout") from None
         except httpx.TransportError as exc:
             self._log(operation, None, type(exc).__name__)

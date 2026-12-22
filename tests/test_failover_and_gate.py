@@ -198,3 +198,23 @@ async def test_every_olostep_call_waits_its_turn_and_a_rate_limit_slows_everyone
     await client.aclose()
 
     assert pace.acquired == 2 and pace.cooled == 1
+
+
+class SlowApi(Api):
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        raise httpx.ReadTimeout("slow page", request=request)
+
+
+async def test_slow_pages_do_not_open_the_breaker_for_everyone():
+    # A page that takes Olostep too long is not an outage; searches must keep working.
+    redis = MemoryRedis()
+    gate = OlostepGate(redis, threshold=3)
+    for _ in range(3):
+        client = SlowApi().client(OlostepCallBudget(10), gate=gate)
+        with pytest.raises(OlostepUnavailable):
+            await client.scrape("https://slow.example/")
+        await client.aclose()
+
+    await gate.before_call()  # not refused
+    assert "olostep:breaker:open" not in redis.data
