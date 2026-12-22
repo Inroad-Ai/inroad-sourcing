@@ -1,4 +1,4 @@
-"""HTTP layer for /v1/customer-searches. A-03 authentication with the
+"""HTTP layer for /v1/customer-searches. authentication with the
 research scopes and caller allow-lists, then the per-caller quota, then the
 body. No business logic here; see service.py."""
 

@@ -1,8 +1,7 @@
-"""URL scope for people collection (PR #8): which URLs may ever be fetched.
-Pure - no network, robots policy injected as a predicate. See
-docs/people/DESIGN.md sections 6.1 and 9.
+"""URL scope for people collection: which URLs may ever be fetched.
+Pure - no network, robots policy injected as a predicate.
 
-The only way to get something the provider (Stage 4) will fetch is a
+The only way to get something the provider will fetch is a
 FetchTarget, and the only way to get a FetchTarget is revalidate(). A
 target is always on the one host whose robots.txt this run read (the
 current site), over https, port 443, no query, robots-allowed. Nothing an

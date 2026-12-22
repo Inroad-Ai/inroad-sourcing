@@ -1,4 +1,4 @@
-"""The PeopleBatch contract (DESIGN.md sections 3 and 5): what persistence
+"""The PeopleBatch contract: what persistence
 may rely on without re-reading anything."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Assembling page extractions into a PeopleBatch (DESIGN.md section 7):
+"""Assembling page extractions into a PeopleBatch:
 Stage 1 identity rules across pages, the ambiguous-page rule, limits and
 the batch contract."""
 

@@ -1,6 +1,5 @@
 """Reads Hacker News hiring posts - the monthly thread and job stories - from
-the official API
-(DESIGN.md section 19). Every request goes through SafeFetcher, pinned to
+the official API. Every request goes through SafeFetcher, pinned to
 the API host, charged to the caller's budget and bounded by its deadline.
 Nothing here decides which posts to read or stores anything: the intake
 job passes the ids it has not seen, and persistence is its own step."""

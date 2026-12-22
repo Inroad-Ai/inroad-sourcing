@@ -1,5 +1,5 @@
-"""Conservative identity resolution for people observations (PR #8). Pure.
-See docs/people/DESIGN.md section 7.
+"""Conservative identity resolution for people observations. Pure.
+
 
 False negatives over wrong merges. A person is (domain, name_key) - never
 matched across domains, never by email or profile URL, never fuzzily.
@@ -273,7 +273,7 @@ class ExistingRole:
 
 @dataclass(frozen=True)
 class ExistingState:
-    """What persistence (Stage 2) knows about a domain, reduced to what the
+    """What persistence knows about a domain, reduced to what the
     conflict rules need. Keys are name keys; no names or values."""
 
     roles: Mapping[str, Sequence[ExistingRole]] = field(default_factory=dict)

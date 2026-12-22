@@ -29,9 +29,12 @@ async def list_funding_rounds(
     ),
     limit: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     cursor: str | None = Query(None, max_length=512),
+    domain: list[str] | None = Query(None, max_length=100, description="Only these companies."),
     caller: ServiceCaller = Depends(_read_caller),
     db: AsyncSession = Depends(get_db),
 ) -> FundingRoundsResponse:
     """Funding rounds, newest first, each with the reports it rests on and
     the company's open roles."""
-    return await funding_index.list_rounds(db, since=since, limit=limit, cursor=cursor)
+    return await funding_index.list_rounds(
+        db, since=since, limit=limit, cursor=cursor, domains=[d.lower() for d in domain or []]
+    )

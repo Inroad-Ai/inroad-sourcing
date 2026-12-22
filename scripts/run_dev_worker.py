@@ -102,7 +102,7 @@ ALLOWED_FLAGS = frozenset(
         # Local places: Overture Maps' public files, no key.
         "customer_search_places_enabled",
         "job_ingestion_enabled",
-        # Validated end to end (docs/signals/DESIGN.md section 19): reads the
+        # Validated end to end: reads the
         # public HN API and company homepages, robots.txt first.
         "hn_intake_enabled",
         "hn_job_intake_enabled",
@@ -125,7 +125,7 @@ ALLOWED_FLAGS = frozenset(
 )
 # The signals profile also runs every keyless collector and the opportunity
 # index. GDELT and the signal discovery fallback stay off: neither has passed
-# its gates (docs/signals/DESIGN.md section 15).
+# its gates.
 SIGNALS_FLAGS = ALLOWED_FLAGS | frozenset(
     {
         "opportunity_index_enabled",

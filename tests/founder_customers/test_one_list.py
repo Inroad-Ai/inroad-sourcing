@@ -13,7 +13,6 @@ from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
-from app.pipelines.founder_customers.shared.own_pages import READ_POLICY, OwnPages
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.leads import (
     COMPANY_DISCOVERY,
@@ -30,6 +29,7 @@ from app.pipelines.founder_customers.steps.companies.leads import (
 from app.pipelines.founder_customers.steps.one_list.rules import choose, linked_from, on_own_site
 from app.pipelines.founder_customers.steps.one_list.stage import OneListStage
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
+from app.services.own_pages import READ_POLICY, OwnPages
 from tests.founder_customers.test_companies import POLICY, TYPE, state_with_plan
 from tests.founder_customers.test_research import Site
 from tests.mock_transport import StreamingMockTransport

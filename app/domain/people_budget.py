@@ -1,5 +1,4 @@
-"""Request budget for one people collection run (PR #8). Pure. See
-docs/people/DESIGN.md section 13.
+"""Request budget for one people collection run. Pure.
 
 A parallel of SignalBudget (D7 - app/domain/budget.py is not touched):
 every request attempt, retries and redirect hops included, is charged to

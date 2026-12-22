@@ -24,7 +24,7 @@ class SignalCollectionState(Base):
     """One row per (domain, provider): the collection lease, its fencing
     token, and the last attempt's outcome. It is also the row every batch for
     that pair locks first, which is what serializes them (the same pattern as
-    job_boards in PR #6). See app/db/signal_lease.py."""
+    job_boards in ). See app/db/signal_lease.py."""
 
     __tablename__ = "signal_collection_states"
 

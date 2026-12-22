@@ -1,6 +1,5 @@
-"""People collection orchestration (PR #8 Stage 4). Worker-independent: the
-arq job (Stage 5) will be a thin call to CompanyPeopleService.run. See
-docs/people/DESIGN.md section 21.
+"""People collection orchestration. Worker-independent: the
+arq job will be a thin call to CompanyPeopleService.run.
 
 One run, one domain, one provider (first-party):
 
@@ -88,7 +87,7 @@ MAX_ATTEMPTS = 3
 RUN_TIMEOUT_SECONDS = 120.0
 # Time a cancelled run may still take to unwind: the longest uninterruptible
 # step (parsing one maximum-size page, measured at about 2.2 s) plus a
-# database rollback. DESIGN.md section 22.2.
+# database rollback.
 CANCELLATION_ALLOWANCE_SECONDS = 30.0
 PENDING_GRACE = timedelta(minutes=15)
 RECOVERY_LIMIT = 100
@@ -396,7 +395,7 @@ class CompanyPeopleService:
 
     async def recover(self) -> PeopleRecovery:
         """Abandon runs that keep dying; return the stale ones to re-run.
-        The dispatcher (Stage 5) re-enqueues them; run() no-ops on any that
+        The dispatcher re-enqueues them; run() no-ops on any that
         a live worker still holds."""
         async with self._sessions() as db:
             abandoned = await run_db.abandon_exhausted_runs(db, max_attempts=self._max_attempts)

@@ -1,7 +1,7 @@
-"""Deterministic, conservative event classification (PR #7 Stage 3). No LLM.
+"""Deterministic, conservative event classification. No LLM.
 
 A rule fires only if the company is established as the event's
-participant (DESIGN.md section 5):
+participant:
 
 - first person - "we raised", "our CFO ... is stepping down" - which is
   only meaningful on the company's own site, and never inside quotation

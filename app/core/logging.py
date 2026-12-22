@@ -41,7 +41,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload)
 
 
-# --- HTTP client URL redaction (PR #8 gate P10) ----------------------------------
+# --- HTTP client URL redaction ----------------------------------
 #
 # The HTTP client logs every request URL at INFO ("HTTP Request: GET <url>"),
 # and the people provider fetches pages whose paths and queries can name a

@@ -1,4 +1,4 @@
-"""First-party company-signal provider (PR #7 Stage 3, DESIGN.md section 6).
+"""First-party company-signal provider.
 
 collect() reads a company's own news feeds, newsroom/press/blog listing
 pages and article pages, classifies them deterministically
@@ -159,7 +159,7 @@ _INDEX_PAGE_TYPES = SIGNAL_SOURCE_PAGE_TYPES - {PageType.HOME}
 
 @dataclass(frozen=True)
 class FirstPartyRequest:
-    """What the caller (Stage 5) knows before collecting: the registry's
+    """What the caller knows before collecting: the registry's
     sources and, if recent, a research run's stored discovery."""
 
     domain: str

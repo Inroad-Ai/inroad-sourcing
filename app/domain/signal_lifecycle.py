@@ -1,7 +1,7 @@
-"""Signal lifecycle (PR #7): how a stored signal is invalidated, and
+"""Signal lifecycle: how a stored signal is invalidated, and
 reactivated, without deleting anything. Pure - the persistence layer
 applies the transitions this module decides and writes one audit row per
-transition. See docs/signals/DESIGN.md section 9.
+transition.
 
 Order safety, two rules (same principle as app/db/job_ingest.py's
 observed_at ordering):
@@ -148,7 +148,7 @@ def _transition(
 @dataclass(frozen=True)
 class SourceRemovalPolicy:
     """When "gone" responses add up to a removal. Mirrors job closure in
-    PR #6: one bad response must never be enough."""
+    : one bad response must never be enough."""
 
     required_gone_observations: int = 2
     min_spacing: timedelta = timedelta(hours=24)

@@ -4,7 +4,7 @@ Revision ID: 70aca5c4fdc9
 Revises: 30a73ecc81fd
 Create Date: 2026-10-04 19:10:20.205382
 
-PR #5: structured company extraction + evidence. Adds
+: structured company extraction + evidence. Adds
 sourcing.structured_facts (one evidence-verified extracted fact per row)
 and sourcing.evidence_excerpts (bounded verified quotes supporting a
 fact), plus a nullable extraction_summary JSONB column on

@@ -1,4 +1,4 @@
-"""Business logic behind /v1/company-signals (PR #7 Stage 5): requesting a
+"""Business logic behind /v1/company-signals: requesting a
 collection run, reading a run, and reading a company's signals. The HTTP
 layer (app/api/company_signals.py) only parses and returns.
 
@@ -6,7 +6,7 @@ Conventions follow the research-run endpoints: domains are normalized and
 validated (422 `invalid_domain`); request_id is idempotent (the same id and
 domain returns the existing run; a different domain is 409); a failed
 enqueue marks the run `dispatch_failed`; errors use the one AppError shape.
-Every route needs an A-03 service token (app/api/company_signals.py): runs
+Every route needs an service token (app/api/company_signals.py): runs
 belong to the calling service - request_id is stored as
 "<service>/<request_id>", the same no-migration scheme as people runs, and
 another service's run is a 404. Signals themselves are per-domain public
@@ -313,7 +313,7 @@ async def signal_feed(
     db: AsyncSession, *, limit: int, cursor: str | None, since: datetime | None = None
 ) -> SignalFeedResponse:
     """Active signals across every company, oldest first, for a consumer
-    that keeps its own position (inroad-docs opportunity-feed.md 3.1):
+    that keeps its own position (inroad-docs docs/architecture/services/intelligence.md):
     after `cursor`, or written at or after `since` - which lets a consumer
     re-read a window it may have missed - but not both."""
     if not 1 <= limit <= MAX_FEED_PAGE_SIZE:

@@ -1,5 +1,4 @@
-"""The only writer of people observations (PR #8 Stage 2). See
-docs/people/DESIGN.md sections 7, 8 and 11. apply_people_batch never
+"""The only writer of people observations. apply_people_batch never
 commits: the caller commits on success and rolls back on any exception, so
 a batch lands whole or not at all.
 
@@ -133,7 +132,7 @@ class PeopleApplyReport:
     absences_recorded: int = 0
     # Complete revisions whose absences were withheld: more than half of the
     # page's previously listed people would vanish at once - a layout
-    # change is likelier than a departure (Stage 4, DESIGN.md section 21).
+    # change is likelier than a departure.
     absences_withheld: int = 0
     # D20: qualifying page observations recorded by this batch.
     page_observations_recorded: int = 0
@@ -388,7 +387,7 @@ async def _quarantine_conflicts(
 async def _listing_statuses(
     db: AsyncSession, domain: str, keys: Sequence[str]
 ) -> dict[str, ListingStatus]:
-    """Listing status from evidence (D20, DESIGN.md section 23).
+    """Listing status from evidence.
 
     Sightings: every revision that lists the person (their affiliation
     evidence), at its last observation - any observation of a payload that

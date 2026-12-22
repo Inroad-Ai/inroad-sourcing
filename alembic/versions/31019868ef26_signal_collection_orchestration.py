@@ -5,7 +5,7 @@ Revises: 0bc16e48914a
 Create Date: 2026-10-21 13:10:35.776310
 
 
-PR #7 Stage 5: what orchestration and the read endpoint need. Additive,
+: what orchestration and the read endpoint need. Additive,
 sourcing schema only, no change to any non-signal table.
 
 - signal_collection_states.company_site / company_names /

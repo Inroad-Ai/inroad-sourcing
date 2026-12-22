@@ -1,4 +1,4 @@
-"""URL scope and FetchTarget (DESIGN.md 6.1 and 9): only the current
+"""URL scope and FetchTarget: only the current
 site's own host, over https, robots-allowed, is ever a fetch target - and
 no profile URL, email or other extracted value can become one."""
 

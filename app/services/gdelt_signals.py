@@ -1,6 +1,6 @@
-"""GDELT signal provider (PR #7 Stage 4) - experimental, disabled. Nothing
-calls it yet; Stage 5 wires it behind a flag that defaults to off, and the
-enablement gates in docs/signals/DESIGN.md section 15 apply.
+"""GDELT signal provider - experimental, disabled. Nothing
+calls it yet; it will be wired behind a flag that defaults to off, and the
+enablement gates in inroad-docs docs/architecture/services/sourcing.md apply.
 
 GDELT is a third-party news *index*. What it returns is metadata about
 articles - a headline, a URL, a publisher domain and the time GDELT saw it -

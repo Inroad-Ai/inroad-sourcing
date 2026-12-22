@@ -5,7 +5,7 @@ Revises: 370d96a80107
 Create Date: 2026-10-26 18:00:00.000000
 
 A Hacker News post's `time` is when it was posted, given by the site's own
-API (docs/signals/DESIGN.md section 19). signal_source_revisions'
+API. signal_source_revisions'
 published-at-source CHECK gains `provider_item_time`. Sourcing schema only;
 no data is rewritten. Downgrade fails while a row uses the new value.
 """

@@ -27,7 +27,7 @@ target_metadata = Base.metadata
 
 def include_name(name: str | None, type_: str, parent_names: dict) -> bool:
     """The database is shared with every other Inroad service (one cluster,
-    one schema per service - see inroad-docs's six-month-plan.md §12).
+    one schema per service - see inroad-docs docs/decisions/0001-separate-services-own-schemas.md).
     Without this filter, `include_schemas=True` makes autogenerate reflect
     and diff every schema on the connection, including inroad-api's
     `public` tables, and offer to drop all of them. Sourcing's migrations

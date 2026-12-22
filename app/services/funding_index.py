@@ -91,13 +91,22 @@ def _dated(signal: rounds_db.FundingSignalRow) -> tuple[date, DateBasis]:
 
 
 async def list_rounds(
-    db: AsyncSession, *, since: date | None, limit: int, cursor: str | None
+    db: AsyncSession,
+    *,
+    since: date | None,
+    limit: int,
+    cursor: str | None,
+    domains: list[str] | None = None,
 ) -> FundingRoundsResponse:
     if not 1 <= limit <= MAX_PAGE_SIZE:
         raise AppError("invalid_limit", f"limit must be 1..{MAX_PAGE_SIZE}", status_code=422)
     start = since or (datetime.now(UTC).date() - DEFAULT_LOOKBACK)
     rows = await rounds_db.list_rounds(
-        db, since=start, after=_decode(cursor) if cursor else None, limit=limit
+        db,
+        since=start,
+        after=_decode(cursor) if cursor else None,
+        limit=limit,
+        domains=domains,
     )
     sources = await rounds_db.sources_for(db, round_ids=[row.id for row in rows])
     backers = await portfolio_db.backers(db, domains=sorted({row.domain for row in rows}))

@@ -418,7 +418,7 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "betalist_intake_job",
         "refresh_ats_boards",
         "yc_intake_job",
-        # Free open-data intakes and lead enrichment (docs/free-data-crons.md),
+        # Free open-data intakes and lead enrichment,
         # each off unless its own flag is set.
         "gleif_lei_intake_job",
         "norway_brreg_intake_job",

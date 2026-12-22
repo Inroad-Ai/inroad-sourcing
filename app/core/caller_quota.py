@@ -1,4 +1,4 @@
-"""Per-caller request quotas (PR #8 Stage 5, gate P4's quota half).
+"""Per-caller request quotas (gate P4's quota half).
 
 Keyed by the *authenticated* calling service (app/core/service_auth),
 never by IP or anything the request claims about itself, so it only ever

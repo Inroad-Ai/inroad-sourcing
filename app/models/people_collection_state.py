@@ -23,7 +23,7 @@ FAILURE_CODES = tuple(code.value for code in PeopleFailureCode)
 class PeopleCollectionState(Base):
     """One row per (domain, provider): the collection lease, its fencing
     token (`lease_epoch`) and the last attempt. Every people batch locks this
-    row first (app/db/people_lease.py), the PR #7 pattern."""
+    row first (app/db/people_lease.py), the pattern."""
 
     __tablename__ = "people_collection_states"
 

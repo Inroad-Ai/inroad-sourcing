@@ -1,5 +1,4 @@
-"""Suppression keys for people data (PR #8, D18). Pure. See
-docs/people/DESIGN.md section 8.2.
+"""Suppression keys for people data (D18). Pure.
 
 A suppression says "never collect or serve this again". Person, email and
 profile suppressions are stored only as HMACs; a domain suppression is

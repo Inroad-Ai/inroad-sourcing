@@ -1,5 +1,5 @@
-"""Which first-party pages are worth reading for people (PR #8 Stage 3).
-Pure. See docs/people/DESIGN.md section 6.1.
+"""Which first-party pages are worth reading for people.
+Pure.
 
 A people-specific classifier rather than a change to the shared discovery
 classifier (app/discovery/classifier.py), which the research pipeline

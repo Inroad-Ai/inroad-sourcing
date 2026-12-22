@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from app.pipelines.founder_customers.shared.own_pages import OwnPages
 from app.pipelines.founder_customers.shared.page_links import links_out
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import SearchCache
@@ -28,6 +27,7 @@ from app.pipelines.founder_customers.steps.research.page_text import (
     from_markdown,
     second_page,
 )
+from app.services.own_pages import OwnPages
 
 logger = logging.getLogger(__name__)
 

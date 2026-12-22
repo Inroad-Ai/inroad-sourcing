@@ -1,4 +1,4 @@
-"""The deterministic title lexicon (DESIGN.md 5.1, D2): labels of the
+"""The deterministic title lexicon: labels of the
 words on the page, never a judgment, `unknown` rather than a guess."""
 
 from __future__ import annotations

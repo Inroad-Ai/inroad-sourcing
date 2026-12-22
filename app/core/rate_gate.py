@@ -1,5 +1,4 @@
-"""Cross-worker pacing for rate-limited signal providers (PR #7 Stage 4,
-docs/signals/DESIGN.md section 14).
+"""Cross-worker pacing for rate-limited signal providers.
 
 One Redis key pair per provider, decided by one Lua script, so reading the
 state, deciding and reserving is a single atomic step for every worker:
@@ -127,7 +126,7 @@ class RedisRateGate:
     def __init__(
         self,
         redis: Any,
-        provider: SignalProvider,
+        provider: SignalProvider | str,
         policy: RateGatePolicy,
         *,
         timeout_seconds: float = 2.0,
@@ -136,8 +135,9 @@ class RedisRateGate:
         self._redis = redis
         self._policy = policy
         self._timeout = timeout_seconds
-        self.next_free_key = f"{key_prefix}:{provider.value}:next_free"
-        self.cooldown_key = f"{key_prefix}:{provider.value}:cooldown_until"
+        name = provider if isinstance(provider, str) else provider.value
+        self.next_free_key = f"{key_prefix}:{name}:next_free"
+        self.cooldown_key = f"{key_prefix}:{name}:cooldown_until"
 
     async def reserve(self) -> GateReservation:
         reply = await self._eval(

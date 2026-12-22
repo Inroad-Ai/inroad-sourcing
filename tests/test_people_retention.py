@@ -1,4 +1,4 @@
-"""Retention and erasure specification (DESIGN.md 8.3-8.5). Values are
+"""Retention and erasure specification. Values are
 provisional (D5); these tests pin the rules Stage 2's SQL must match."""
 
 from __future__ import annotations

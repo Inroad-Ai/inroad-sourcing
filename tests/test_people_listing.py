@@ -1,4 +1,4 @@
-"""Listing status derived from sightings and absences (DESIGN.md 7A): two
+"""Listing status derived from sightings and absences: two
 complete-revision absences at least a day apart, after the last sighting
 on that page, and the answer depends on observation times only."""
 

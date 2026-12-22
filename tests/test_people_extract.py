@@ -1,4 +1,4 @@
-"""Deterministic people extraction (DESIGN.md 6.2): what is read, and every
+"""Deterministic people extraction: what is read, and every
 negative named in the Stage 3 brief - testimonials, customers, investors,
 authors, ambiguous identities, protected and lookalike emails, phone
 numbers, unattributed channels and metadata-only claims."""

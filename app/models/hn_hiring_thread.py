@@ -19,9 +19,9 @@ POLL_OUTCOMES = tuple(
 
 
 class HnHiringThread(Base):
-    """One monthly "Who is hiring?" thread and how far its intake got
-    (DESIGN.md section 19). Progress, not history: the intake job updates
-    it in place. `seen_item_ids` are the post ids already read, so a poll
+    """One monthly "Who is hiring?" thread and how far its intake got.
+    Progress, not history: the intake job updates it in place.
+    `seen_item_ids` are the post ids already read, so a poll
     fetches only new ones; `final_pass_at` closes the thread."""
 
     __tablename__ = "hn_hiring_threads"

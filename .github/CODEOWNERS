@@ -1,3 +1,6 @@
+# Every pull request asks these two for review. Paths below this line are matched last and win.
+* @M-Talha-Atif @Abdul-Moiz31
+
 # Changes to the malware defences, CI and install/start hooks need the owner's review.
 # Some paths below may not exist yet. They are listed so that adding them later also needs review.
 /.github/ @Abdul-Moiz31

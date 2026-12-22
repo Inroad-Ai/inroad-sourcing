@@ -4,7 +4,7 @@ reusable/testable in isolation.
 
 CrawlProvenance is intentionally distinct from
 app.domain.website_discovery.DiscoverySource: DiscoverySource describes how
-*discovery* (PR #3) found a candidate (root/homepage/robots/sitemap).
+*discovery* found a candidate (root/homepage/robots/sitemap).
 A crawl target found by following a link on a page this crawl itself
 fetched is neither of those - it was found by crawling, not by discovery,
 and must not be mislabeled as DiscoverySource.HOMEPAGE."""
@@ -57,7 +57,7 @@ class CrawlPolicy:
     per_page_timeout_seconds: float = 10.0
     max_response_bytes: int = 5 * 1024 * 1024
     max_decompressed_bytes: int = 25 * 1024 * 1024
-    # Storage/processing bound ONLY - not an LLM prompt budget. PR #5 owns
+    # Storage/processing bound ONLY - not an LLM prompt budget. owns
     # extraction-aware document selection/chunking against the full
     # original_clean_text_length signal; this value exists purely to keep
     # one document from unboundedly growing a Postgres row.
