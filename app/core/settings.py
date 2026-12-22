@@ -98,9 +98,10 @@ class Settings(BaseSettings):
     olostep_breaker_threshold: int = Field(default=3, ge=1)
     olostep_breaker_cooldown_seconds: int = Field(default=300, ge=1)
     # One Olostep call per this many ms across every worker (0 = no pacing); a call
-    # queues for a slot up to the wait below, then is refused.
-    olostep_min_interval_ms: int = Field(default=300, ge=0)
-    olostep_pace_max_wait_seconds: float = Field(default=30.0, gt=0, le=120)
+    # queues for a slot up to the wait below, then is refused. Measured 22 Dec: an
+    # account takes about 10 searches at once, and a search takes about 3 s.
+    olostep_min_interval_ms: int = Field(default=500, ge=0)
+    olostep_pace_max_wait_seconds: float = Field(default=40.0, gt=0, le=120)
 
     # Public company discovery (app/services/company_discovery.py): open-web
     # searches through Olostep for companies matching a structured request.
