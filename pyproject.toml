@@ -10,7 +10,7 @@ dependencies = [
     "pydantic-settings>=2.5.0",
     "python-dotenv>=1.0.0",
     # Database
-    "sqlalchemy[asyncio]>=2.0.35",
+    "sqlalchemy[asyncio]>=2.1.10",
     "asyncpg>=0.29.0",
     "alembic>=1.13.0",
     # Background jobs
