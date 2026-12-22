@@ -101,7 +101,7 @@ class WorkerSettings:
         func(read_product, timeout=PRODUCT_READ_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People search (meet people journey): re-checks PEOPLE_SEARCH_ENABLED.
         func(find_people, timeout=PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
-        # People runs (PR #8): retries belong to the run's claim, not arq.
+        # People runs: retries belong to the run's claim, not arq.
         func(
             collect_company_people,
             name=PEOPLE_JOB_NAME,

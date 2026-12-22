@@ -1,4 +1,4 @@
-"""Candidate-URL hints for a people collection (PR #8 Stage 3). Read-only.
+"""Candidate-URL hints for a people collection. Read-only.
 Only URLs leave here, and the provider revalidates every one against the
 run's current site and robots.txt (app/people/scope.py); nothing else in a
 stored record - its root, classification, status or robots result - is

@@ -1,8 +1,7 @@
-"""Application policy for people collection (PR #8): what one run may
+"""Application policy for people collection: what one run may
 cost, per run (one company), per provider and per host, and the fixed
 page-finding constants. Plain frozen dataclasses, not env config - same
-precedent as SignalCollectionPolicy (kept parallel, D7). See
-docs/people/DESIGN.md sections 6.1 and 13."""
+precedent as SignalCollectionPolicy (kept parallel, D7)."""
 
 from __future__ import annotations
 

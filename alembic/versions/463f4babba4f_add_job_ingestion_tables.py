@@ -4,7 +4,7 @@ Revision ID: 463f4babba4f
 Revises: 70aca5c4fdc9
 Create Date: 2026-10-20 12:22:21.104486
 
-PR #6: ATS job ingestion. Adds, all in the sourcing schema and all
+: ATS job ingestion. Adds, all in the sourcing schema and all
 additive:
 
 - job_boards: the stable parent of a job set, identified by

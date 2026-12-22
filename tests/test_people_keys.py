@@ -1,4 +1,4 @@
-"""Canonical normalization and key formats (DESIGN.md 5.2). The golden
+"""Canonical normalization and key formats. The golden
 vectors pin the formats: a change here silently orphans stored rows and
 suppressions, so it must be a deliberate, migrated change."""
 

@@ -1,4 +1,4 @@
-"""The A-03 verifier: Ed25519-signed JWTs checked against public keys from
+"""Verifies service tokens, which are Ed25519-signed JWTs checked against public keys from
 configuration (SERVICE_AUTH_TRUSTED_ISSUERS), never against a key a token
 points at. app.main builds the binding at startup and installs it into
 app.core.service_auth; with nothing configured there is no binding and every

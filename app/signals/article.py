@@ -1,7 +1,6 @@
 """Company news/press/blog page parsing: what signal collection needs from
 one HTML page, nothing more. The body text is classified in memory and only
-ever leaves as a bounded excerpt - it is never persisted (DESIGN.md
-section 8).
+ever leaves as a bounded excerpt - it is never persisted.
 
 Publication date, in order of trust: JSON-LD `datePublished` on an
 article-like object, `<meta property="article:published_time">`, then a

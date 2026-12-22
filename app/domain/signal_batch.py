@@ -1,6 +1,6 @@
-"""What one provider hands to persistence for one company (PR #7 Stage 2).
+"""What one provider hands to persistence for one company.
 Pure. app/db/signal_ingest.py applies a SignalBatch in one transaction,
-fenced by the provider's lease; see docs/signals/DESIGN.md section 11.
+fenced by the provider's lease;
 
 A batch is everything one provider attempt observed: the source items it
 read (each with the claims classified from it), and the exact URLs it found

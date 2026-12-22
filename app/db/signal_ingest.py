@@ -1,4 +1,4 @@
-"""Applying one provider's SignalBatch for one company (PR #7 Stage 2).
+"""Applying one provider's SignalBatch for one company.
 
 apply_signal_batch() runs inside the caller's transaction and does not
 commit; the caller commits, or rolls back on any exception - which leaves
@@ -6,10 +6,10 @@ nothing behind, because everything below happens in that one transaction.
 One transaction per (run, provider) batch: a provider failing to persist
 never touches another provider's data.
 
-Order of work, which is also the lock order (DESIGN.md section 11):
+Order of work, which is also the lock order:
 
-1. Transaction-local lock/statement timeouts (the PersistencePolicy PR #6
-   uses), then the (domain, provider) state row, locked and fenced
+1. Transaction-local lock/statement timeouts (from the PersistencePolicy), then the
+   (domain, provider) state row, locked and fenced
    (signal_lease.lock_fenced_state): a superseded or expired lease is
    refused before anything is written. That lock serializes every batch for
    the pair; signals are keyed by provider-scoped source items, so nothing
@@ -667,7 +667,7 @@ async def _update_state(
 def classify_signal_persist_error(exc: BaseException) -> tuple[SignalPersistErrorCode, str | None]:
     """(code, sqlstate) for a failed apply - the only things a caller may log
     or report (database error text can echo excerpts and titles). Lease loss
-    is its own code; everything else goes through the PR #6 classifier."""
+    is its own code; everything else goes through the classifier."""
     if isinstance(exc, LeaseLostError):
         return SignalPersistErrorCode.LEASE_LOST, None
     code, sqlstate = classify_persist_error(exc)

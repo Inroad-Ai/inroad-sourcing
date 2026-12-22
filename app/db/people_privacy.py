@@ -1,4 +1,4 @@
-"""Erasure, opt-out and retention calls (PR #8, D16/D18/D19). Thin wrappers
+"""Erasure, opt-out and retention calls (D16/D18/D19). Thin wrappers
 over the SECURITY DEFINER functions - all deleting happens inside them, as
 the table owner, with foreign keys enforced. These run on an operator or
 retention connection (gate P2), never the application's. None commit.

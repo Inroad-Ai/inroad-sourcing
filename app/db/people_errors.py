@@ -1,4 +1,4 @@
-"""Closed error codes for people persistence, retention and erasure (PR #8).
+"""Closed error codes for people persistence, retention and erasure.
 Like app/db/persist_error.py, which it reuses unchanged: only an exception's
 class and its SQLSTATE ever leave here, never its text - database errors can
 echo bound parameters, which on these paths are names, emails and URLs.

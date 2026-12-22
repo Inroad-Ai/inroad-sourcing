@@ -1,4 +1,4 @@
-"""People page classification (DESIGN.md 6.1): whole segments and exact
+"""People page classification: whole segments and exact
 anchor phrases only; careers, blog, press, customer and legal paths never."""
 
 from __future__ import annotations

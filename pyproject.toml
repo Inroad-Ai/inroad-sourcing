@@ -22,7 +22,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "tldextract>=5.3.2",
     "protego>=0.7.0",
-    # Structured LLM extraction (PR #5): Anthropic and Gemini, plus Groq and
+    # Structured LLM extraction: Anthropic and Gemini, plus Groq and
     # ModelScope (both OpenAI-compatible, through the one `openai` SDK with a
     # per-provider base_url), are the concrete providers for
     # app.domain.llm.StructuredLLMProvider (selected by LLM_PROVIDER), and

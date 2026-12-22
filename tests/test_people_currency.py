@@ -1,4 +1,4 @@
-"""Read-time currency (DESIGN.md 7A) and its consistency with retention
+"""Read-time currency and its consistency with retention
 (8.3): nothing purgeable can ever read as current."""
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 """Records Hacker News hiring posts, thread posts and job stories alike
-(DESIGN.md section 19): each post as a
+: each post as a
 source item with its revision, the company it mentions, a decision about
 which domain that is, and - only for a resolved decision - a hiring signal
 for that domain.

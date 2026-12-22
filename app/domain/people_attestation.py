@@ -1,5 +1,4 @@
-"""Attempt-scoped attestation of qualifying page observations (D21,
-docs/people/DESIGN.md section 25). Pure: stdlib only.
+"""Attempt-scoped attestation of qualifying page observations. Pure: stdlib only.
 
 A qualifying page observation (D20) is absence evidence: two of them can
 retire a person as `no_longer_listed`. Persistence cannot see an HTTP

@@ -4,7 +4,7 @@ Revision ID: 370d96a80107
 Revises: c4f1d2a9e7b3
 Create Date: 2026-10-26 12:00:00.000000
 
-Hacker News hiring posts (docs/signals/DESIGN.md section 19). Sourcing
+Hacker News hiring posts. Sourcing
 schema only, and no data is rewritten.
 
 - The provider, source-kind, claim-source and evidence-check CHECKs gain

@@ -120,7 +120,7 @@ async def start_research_run(
     redis: ArqRedis | None = None,
 ) -> CompanyResearchResult:
     """`redis`: the queue to enqueue on; a worker passes its own, as it has
-    no shared pool. `caller` is the verified A-03 identity; nothing in the request body
+    no shared pool. `caller` is the verified identity; nothing in the request body
     can name a different owner. Idempotent per (caller, request_id). With
     `max_age_seconds`, a fresh or in-flight run of the caller's for the same
     domain is returned instead of starting another (`reused=True`)."""

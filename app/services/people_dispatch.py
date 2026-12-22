@@ -1,5 +1,4 @@
-"""The people-run dispatcher (PR #8 Stage 5, docs/people/DESIGN.md sections
-11.3, 11.4 and 22.3). The only code that creates a people run or puts one on
+"""The people-run dispatcher. The only code that creates a people run or puts one on
 the queue:
 
 - `dispatch_people_run`, called by the authenticated create route, creates

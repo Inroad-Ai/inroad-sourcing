@@ -4,7 +4,7 @@ reports which mutations no test kills.
 
 A mutation run is only meaningful against a known-good baseline, and a
 mutation that leaks into the next run makes every later result wrong. So the
-harness (DESIGN.md section 24.1):
+harness:
 
 - refuses to start if a previous run left a backup behind (a killed run),
   and restores from it with --recover;

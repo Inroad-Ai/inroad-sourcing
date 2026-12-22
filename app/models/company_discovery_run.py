@@ -14,7 +14,7 @@ DISCOVERY_RUN_STATUSES = ("pending", "running", "completed", "failed")
 
 class CompanyDiscoveryRun(Base):
     """One public company-discovery request and its result. Same ownership
-    and claim model as research_runs: owned by the verified A-03 caller,
+    and claim model as research_runs: owned by the verified caller,
     idempotent per (caller_service, request_id), fenced by `attempt` and a
     database-clock lease. `request` holds only the structured, non-sensitive
     criteria; `result` the candidates (public data) and provider usage."""

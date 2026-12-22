@@ -5,11 +5,11 @@ Revises: b06e02a4656b
 Create Date: 2026-10-21
 
 
-PR #8 Stage 4.5 (D20): sourcing.people_page_observations, one row per
+.5 (D20): sourcing.people_page_observations, one row per
 qualifying scan of a people page - fetched in the attempt that wrote it,
 confidently and fully parsed, under that attempt's fenced lease. Absence
 transitions are derived from these rows, never from a revision's
-observation window (DESIGN.md section 23).
+observation window.
 
 - One additive table, append-only (people_row_guard, only the run FK may be
   cleared by its SET NULL) and TRUNCATE-guarded; foreign keys only to

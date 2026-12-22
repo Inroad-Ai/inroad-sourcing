@@ -57,7 +57,7 @@ from app.utils.domain import research_target  # noqa: E402
 # Dedicated test Redis DBs, one per isolated run: 13 held live-1, 12 live-2,
 # 11 live-3, 10 live-4, 9 the browser end-to-end run (live-5), 6 the first
 # live Olostep run (live-6), 5 and 4 linear.app (live-7, live-8). 0 is
-# development, 14 the test suite, 15 the A-03 smoke; 7 and 8 belong to
+# development, 14 the test suite, 15 the smoke; 7 and 8 belong to
 # inroad-api's tests and e2e.
 TEST_REDIS_DBS = frozenset({4, 5, 6, 9, 10, 11, 12, 13})
 DATABASE_PATTERN = re.compile(r"^inroad_sourcing_live_[0-9]+$")

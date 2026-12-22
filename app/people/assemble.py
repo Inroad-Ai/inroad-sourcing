@@ -1,5 +1,5 @@
-"""Turn one run's page extractions into a PeopleBatch (PR #8 Stage 3). Pure.
-See docs/people/DESIGN.md section 7.
+"""Turn one run's page extractions into a PeopleBatch. Pure.
+
 
 Identity is resolved across every page of the run with the Stage 1
 resolver (rules 2, 3, 5, 9, 11). On top of that, one page-level rule:

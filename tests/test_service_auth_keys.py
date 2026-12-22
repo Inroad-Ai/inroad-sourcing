@@ -1,4 +1,4 @@
-"""A-03 verification with real Ed25519 tokens: configuration parsing, the
+"""verification with real Ed25519 tokens: configuration parsing, the
 verifier, and the claims policy together, exactly as a route runs them."""
 
 from __future__ import annotations

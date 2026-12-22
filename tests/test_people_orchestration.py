@@ -1,4 +1,4 @@
-"""People collection orchestration (DESIGN.md section 21) on real Postgres
+"""People collection orchestration on real Postgres
 with scripted sites: claims, fenced leases, takeover, cancellation,
 recovery, suppression and erasure racing a collection, completeness and
 absence semantics, and the privacy of what is persisted. No live network."""

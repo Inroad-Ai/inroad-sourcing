@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     llm_max_input_tokens: int = 8192
     llm_timeout_seconds: float = 60.0
 
-    # ATS job ingestion (PR #6). Off by default: it adds outbound requests to
+    # ATS job ingestion. Off by default: it adds outbound requests to
     # third-party ATS APIs and writes job tables, so it is enabled per
     # environment once the provider behavior checks in the PR are done.
     job_ingestion_enabled: bool = False
@@ -118,22 +118,23 @@ class Settings(BaseSettings):
     people_search_enabled: bool = False
     people_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
 
-    # Company signals (PR #7). All off: collection needs the global flag AND
-    # the provider's flag, and must not be enabled before every gate in
-    # docs/signals/DESIGN.md section 15 is met (above all: a DML-only runtime
-    # database role). A job queued while enabled does nothing once disabled.
+    # Company signals. All off: collection needs the global flag AND
+    # the provider's flag, and must not be enabled before every enablement
+    # gate is met (above all: a DML-only runtime database role; see
+    # inroad-docs docs/architecture/services/sourcing.md). A job queued while
+    # enabled does nothing once disabled.
     signal_collection_enabled: bool = False
     signal_provider_first_party_enabled: bool = False
     signal_provider_gdelt_enabled: bool = False
     # The reduced discovery a signal run would do for a company with no
-    # registry and no recent research discovery. Off until DESIGN.md 15.3's
+    # registry and no recent research discovery. Off until its enablement
     # gates are recorded; its robots Disallow handling (gate 7) is website
     # discovery's.
     signal_discovery_fallback_enabled: bool = False
-    # Hacker News hiring-thread intake (docs/signals/DESIGN.md section 19).
+    # Hacker News hiring-thread intake.
     # Off: the cron then does nothing, and re-checks this on every run.
     hn_intake_enabled: bool = False
-    # Hacker News job stories (DESIGN.md section 19, "Job stories"). Same rules.
+    # Hacker News job stories. Same rules.
     hn_job_intake_enabled: bool = False
     # Funding index: funding signals merged into rounds (app/services/funding_index.py).
     funding_index_enabled: bool = False
@@ -219,7 +220,7 @@ class Settings(BaseSettings):
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
     # SEC asks every caller to identify itself: set a contact you own.
-    sec_edgar_user_agent: str = "Inroad/1.0 (talhaatif573@gmail.com)"
+    sec_edgar_user_agent: str = "Inroad/1.0 (abdulmoiz3140@gmail.com)"
     # Company discovery's open-web search for onsite requests, read by the
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.
@@ -230,9 +231,9 @@ class Settings(BaseSettings):
     runtime_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
-    # People evidence (PR #8, docs/people/DESIGN.md section 11). All off, and
+    # People evidence. All off, and
     # none of them is implied by any other flag. Flags never grant access:
-    # every people route first needs A-03 service authentication
+    # every people route first needs service authentication
     # (app/core/service_auth.py), which does not exist yet, so the routes
     # answer 503 whatever these say.
     people_collection_enabled: bool = False
@@ -243,7 +244,7 @@ class Settings(BaseSettings):
     # store. Never logged or echoed (SecretStr; validation errors carry a
     # code only). Required, and must parse, whenever a people flag is on.
     people_suppression_keys: SecretStr | None = None
-    # Calling services A-03 may authenticate for each scope. Authorization on
+    # Calling services may authenticate for each scope. Authorization on
     # top of authentication, never instead of it: empty refuses everyone.
     people_collect_callers: list[str] = Field(default_factory=list)
     people_read_callers: list[str] = Field(default_factory=list)
@@ -256,7 +257,7 @@ class Settings(BaseSettings):
     # job, so this bounds concurrent people collection.
     people_max_live_runs: int = Field(default=2, ge=1, le=20)
 
-    # A-03 verification keys (app/core/service_auth_keys.py documents the
+    # verification keys (app/core/service_auth_keys.py documents the
     # JSON shape). Public keys only. Empty: no binding, every authenticated
     # route answers 503. Malformed: refuse to start.
     service_auth_trusted_issuers: str = ""

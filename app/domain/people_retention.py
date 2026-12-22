@@ -1,5 +1,4 @@
-"""Retention and erasure policy specification (PR #8). Pure. See
-docs/people/DESIGN.md sections 8.3-8.5.
+"""Retention and erasure policy specification. Pure.
 
 The values are PROVISIONAL pending legal approval (gate P1, decision D5).
 Stage 2 implements the purge and erasure in SQL definer functions; these
@@ -59,7 +58,7 @@ class RetentionPolicy:
 
 DEFAULT_RETENTION_POLICY = RetentionPolicy()
 
-# Personal-data classes (DESIGN.md 8.1 A-C): the purge and erasure scope.
+# Personal-data classes: the purge and erasure scope.
 PERSONAL_ROW_CLASSES: frozenset[RowClass] = frozenset(
     {
         RowClass.AFFILIATION,
@@ -145,7 +144,7 @@ def suppression_expired() -> bool:
     return False
 
 
-# What erasure is and is not (DESIGN.md 8.5). Stated as data so the claim
+# What erasure is and is not. Stated as data so the claim
 # made to a requester is reviewed alongside the code, never improvised.
 ERASURE_SCOPE_STATEMENT = (
     "Erased from the live database and its streaming replicas at once, and "

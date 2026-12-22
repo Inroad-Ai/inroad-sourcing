@@ -1,4 +1,4 @@
-"""Read queries for GET /v1/company-signals (PR #7 Stage 5). Read-only.
+"""Read queries for GET /v1/company-signals. Read-only.
 
 Signals come back newest-discovered first, by keyset - (first_observed_at,
 id) descending, served by company_signals_domain_read_idx - so pages stay

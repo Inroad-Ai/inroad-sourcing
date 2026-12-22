@@ -1,6 +1,6 @@
 """G4.5 / D21: a caller of the persistence API cannot manufacture qualifying
 page observations (absence evidence) without a real fetch in the attempt
-it writes under (DESIGN.md sections 24 and 25).
+it writes under.
 
 - the attestor itself: binding, tampering, replay, page swaps, lifetime;
 - the provider: only confidently and fully parsed pages it fetched are

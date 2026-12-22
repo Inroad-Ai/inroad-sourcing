@@ -1,5 +1,5 @@
-"""Canonical normalization and identity keys for people data (PR #8). Pure.
-See docs/people/DESIGN.md section 5.2.
+"""Canonical normalization and identity keys for people data. Pure.
+
 
 Every key here is a format: once rows exist, changing one silently stops
 old and new observations (and suppressions) matching. Each key carries a
@@ -77,7 +77,7 @@ def normalize_name(raw: str) -> str:
 
     'Dr. Jane  Doe, PhD (she/her)' -> 'Jane Doe'. Parenthesized and
     bracketed content goes entirely - that is how former names ("née") and
-    pronouns are never stored (DESIGN.md section 5.5)."""
+    pronouns are never stored."""
     text = _clean_text(raw)
     previous = None
     while previous != text:
@@ -147,7 +147,7 @@ def email_domain(value_key: str) -> str:
 def email_value_key(raw: str) -> str | None:
     """The comparison form of an address exactly as published, or None if it
     is not one plain address. Never repairs, completes or decodes anything:
-    a malformed address is refused, not fixed (DESIGN.md invariant 5)."""
+    a malformed address is refused, not fixed."""
     text = raw.strip()
     if not text or len(text) > MAX_EMAIL_CHARS or text.count("@") != 1:
         return None
@@ -192,7 +192,7 @@ _X_RESERVED = frozenset(
 def profile_value_key(raw: str) -> tuple[ProfileHost, str] | None:
     """(host, comparison URL) for a profile link on the allow-list, or None.
     Syntactic only: this is never fetched, resolved or checked over the
-    network (DESIGN.md section 9). Query and fragment are dropped - they are
+    network. Query and fragment are dropped - they are
     tracking, not identity."""
     text = raw.strip()
     if not text or len(text) > MAX_PROFILE_URL_CHARS or "\\" in text:

@@ -1,4 +1,4 @@
-"""Mentions and identity resolutions (DESIGN.md section 19). Both are
+"""Mentions and identity resolutions. Both are
 history: rows are only inserted, and a replay of the same mention or the
 same decision adds nothing. Runs inside the caller's transaction and never
 commits."""

@@ -26,7 +26,7 @@ _COMPLETION_COLUMNS = ("completed_at", "executed_by", "fingerprint", *DELETE_COU
 
 
 class PeopleErasureRequest(Base):
-    """One erasure or opt-out request (DESIGN.md 18.1, D19): received, then
+    """One erasure or opt-out request: received, then
     completed exactly once by sourcing.people_erase in the same transaction
     that deletes and suppresses. Holds no personal data - `request_ref` is a
     shape-restricted ticket reference and `fingerprint` is a hash over the
