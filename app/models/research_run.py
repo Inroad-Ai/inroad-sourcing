@@ -25,7 +25,7 @@ class ResearchRun(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # The A-03 service that created the run: the verified token subject,
+    # The service that created the run: the verified token subject,
     # never anything the request body says.
     caller_service: Mapped[str] = mapped_column(Text, nullable=False)
     # Caller-supplied correlation/idempotency key, unique per caller. Opaque

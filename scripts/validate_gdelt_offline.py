@@ -1,7 +1,7 @@
 """Offline GDELT provider validation - NO request to GDELT, ever. Run by a
 person; never in CI.
 
-GDELT's live validation (DESIGN.md section 15, gate 3) is deferred: its
+GDELT's live validation is deferred: its
 own about page does not restrict use (not a legal review), but its
 operational limits are not officially documented
 (docs/signals/validation/REPORT.md section 4). Until they are, this measures
@@ -181,7 +181,7 @@ async def response_handling() -> dict[str, Any]:
         results[name] = _summary(batch, hits)
     # The invariant that matters: a response that is not a usable listing
     # is never a successful empty collection. `{}` is treated as GDELT's "no
-    # results" by design (DESIGN.md section 6) - an assumption only the live
+    # results" by design - an assumption only the live
     # probe can confirm, so it is reported separately, not counted as proven.
     results["failure_never_reported_as_empty_success"] = all(
         r["outcome"] != "succeeded"

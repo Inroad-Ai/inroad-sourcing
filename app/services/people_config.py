@@ -1,5 +1,5 @@
 """People flags and keyring, read from settings at the moment they are
-needed (PR #8 Stage 5, docs/people/DESIGN.md section 11.2). The job and the
+needed. The job and the
 routes each call these when they run, never once at import, so turning a
 flag off stops work that was queued while it was on.
 

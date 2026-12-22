@@ -1,5 +1,5 @@
 """Record and replay Olostep for the local matching eval
-(inroad-docs docs/proposals/matching-v2-2026-10-31.md section 5.3).
+(inroad-docs docs/engineering/testing.md).
 
 `record` sends every request to the real client and saves the answer;
 `replay` answers from the file and never touches the network; `extend`

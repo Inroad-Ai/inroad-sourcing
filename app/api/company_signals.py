@@ -1,5 +1,5 @@
 """HTTP layer for /v1/company-signals. Every route resolves, in this order,
-and stops at the first refusal: A-03 service authentication for its scope
+and stops at the first refusal: service authentication for its scope
 (503 with no keys configured), then the per-caller quota, then the request
 itself. A run's owner is the authenticated caller, never a value from the
 request. No business logic or DB access here; that lives in

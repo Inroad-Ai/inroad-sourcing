@@ -1,4 +1,4 @@
-"""Suppression keys (DESIGN.md 8.2, D18): canonical encoding, purpose
+"""Suppression keys: canonical encoding, purpose
 separation, every retained key version checked, fail closed on anything
 missing, additive rekeying and checked retirement."""
 

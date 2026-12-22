@@ -1,4 +1,4 @@
-"""arq cron job for the Hacker News hiring intake (DESIGN.md section 19).
+"""arq cron job for the Hacker News hiring intake.
 Every 3 hours; does nothing unless HN_INTAKE_ENABLED is set, checked on
 every run, so turning the flag off stops the next run without a deploy.
 

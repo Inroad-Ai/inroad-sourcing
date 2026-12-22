@@ -1,5 +1,5 @@
-"""Pure rules for matching a mention to a company's own site (DESIGN.md
-section 19): which of an item's links may be the company's site, and
+"""Pure rules for matching a mention to a company's own site: which of an item's links may be the
+company's site, and
 whether the name that site gives itself is the mentioned name. Nothing
 here fetches.
 

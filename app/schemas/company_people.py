@@ -1,5 +1,4 @@
-"""Request/response shapes for /v1/company-people (PR #8 Stage 5,
-docs/people/DESIGN.md sections 5.5, 7A and 11.3).
+"""Request/response shapes for /v1/company-people.
 
 What these shapes cannot carry, by construction: identity keys (name,
 title or value keys), HMACs, key versions, attestation or fetch-receipt

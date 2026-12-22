@@ -4,7 +4,7 @@ fully unit-testable in isolation.
 
 CrawlPolicy.max_clean_text_chars (app/domain/website_crawl.py) is a
 storage/processing bound, not an LLM prompt budget - this module is what
-PR #5 adds to own that separate concern, chunking against whatever
+adds to own that separate concern, chunking against whatever
 clean_text actually made it to storage.
 
 Chunks are never persisted. They're cheap to recompute deterministically

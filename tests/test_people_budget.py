@@ -1,4 +1,4 @@
-"""People collection policy and request budget (DESIGN.md section 13):
+"""People collection policy and request budget:
 one 20-request ceiling, every attempt charged to run, provider and host,
 and a refused charge changes no counter."""
 

@@ -1,5 +1,5 @@
-"""arq cron job for Hacker News job stories (DESIGN.md section 19, "Job
-stories"). Every 3 hours; does nothing unless HN_JOB_INTAKE_ENABLED is set,
+"""arq cron job for Hacker News job stories. Every 3 hours; does nothing unless
+HN_JOB_INTAKE_ENABLED is set,
 checked on every run. One run at a time: fixed job id, timeout far below
 the interval, and every write is safe to repeat."""
 

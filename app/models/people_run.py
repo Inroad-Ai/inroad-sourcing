@@ -16,7 +16,7 @@ RUN_ERROR_CODES = tuple(code.value for code in PeopleRunErrorCode)
 
 
 class PeopleRun(Base):
-    """One people-collection request (PR #8). Claim fencing as in
+    """One people-collection request. Claim fencing as in
     signal_runs: `attempt` is the run-claim token, `claim_expires_at` lets a
     crashed worker's run be taken over. Carries no personal data and no
     summary blob: per-provider outcomes live on people_provider_attempts."""

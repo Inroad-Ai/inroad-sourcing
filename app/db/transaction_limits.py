@@ -2,7 +2,7 @@
 paths that must not hang on a lock and must order events by one clock.
 
 Same semantics as app/db/job_ingest.py's private _bound_waits/_clamp
-helpers (left untouched there - ATS ingestion is not modified by PR #7):
+helpers (left untouched there - ATS ingestion is not modified by ):
 set_config(..., is_local=true) is SET LOCAL with bind parameters, so the
 limits end with the transaction and a pooled connection never carries them
 into someone else's work."""

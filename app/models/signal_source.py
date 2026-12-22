@@ -28,7 +28,7 @@ FETCH_OUTCOMES = ("ok", *FAILURE_CODES)
 
 
 class SignalSource(Base):
-    """The first-party source registry (DESIGN.md section 6): news feeds and
+    """The first-party source registry: news feeds and
     listing pages found for a (domain, provider), so the next run can read
     them directly instead of rediscovering. Operational state, not history:
     rows are upserted order-safely inside the fenced batch transaction

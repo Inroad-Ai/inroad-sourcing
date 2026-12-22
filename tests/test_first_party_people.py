@@ -1,4 +1,4 @@
-"""The first-party people provider against a scripted site (DESIGN.md 6):
+"""The first-party people provider against a scripted site:
 robots first, host pinning, per-hop robots, directives, candidate order and
 revalidation, probes only as a last resort, outcomes, exact budget
 accounting, and no fetch of anything extracted."""

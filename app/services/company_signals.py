@@ -1,5 +1,4 @@
-"""Company-signal orchestration for one run (PR #7 Stage 5,
-docs/signals/DESIGN.md sections 11-12).
+"""Company-signal orchestration for one run.
 
 collect() runs first-party collection, then GDELT, each in strict
 isolation:

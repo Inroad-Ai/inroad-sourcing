@@ -1,4 +1,4 @@
-"""People-run persistence (PR #8): request_id idempotency, atomic claiming
+"""People-run persistence: request_id idempotency, atomic claiming
 with a fencing token, renewal and fenced completion. The same pattern as
 app/db/signal_run.py, kept parallel (D7). None of these functions commit.
 
@@ -45,7 +45,7 @@ async def get_by_id(db: AsyncSession, *, run_id: UUID) -> PeopleRun | None:
     return await db.scalar(select(PeopleRun).where(PeopleRun.id == run_id))
 
 
-# Serializes the dispatcher's live-run count and insert (Stage 5), so
+# Serializes the dispatcher's live-run count and insert, so
 # concurrent requests cannot both pass the cap. Distinct from the people
 # write lock (app/db/people_suppression.PEOPLE_WRITE_LOCK).
 PEOPLE_DISPATCH_LOCK = 7365000109

@@ -4,7 +4,7 @@ and the recovery sweep's queries. The same claim model as
 app/db/people_run.py.
 
 No RLS backstop on this database and no user_id: the authorization boundary
-is the A-03 caller (`caller_service`), which every caller-facing read and
+is the caller (`caller_service`), which every caller-facing read and
 write filters on.
 
 Every claim increments `attempt` and sets `claim_expires_at` from the

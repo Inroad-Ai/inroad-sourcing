@@ -1,4 +1,4 @@
-"""Hacker News hiring-thread progress (DESIGN.md section 19). Runs inside the
+"""Hacker News hiring-thread progress. Runs inside the
 caller's transaction and never commits. Only one intake runs at a time (the
 cron's fixed job id), so rows are updated in place without fencing; every
 write is still safe to repeat."""

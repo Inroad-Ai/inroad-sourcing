@@ -1,12 +1,11 @@
-"""Listing status, derived at read time from sightings and absences
-(PR #8). Pure. See docs/people/DESIGN.md section 7A.
+"""Listing status, derived at read time from sightings and absences. Pure.
 
 Nothing about a person's listing is stored as state, so there is no
 transition to replay out of order: the answer is a function of
 observation times only. A page stops listing a person only after two
 absences from *complete* revisions, at least a day apart, both observed
 after the person's last sighting on that page - the dual-absence rule of
-PR #6 job closure and PR #7 source removal. Not listed is never
+job closure and source removal. Not listed is never
 "departed"."""
 
 from __future__ import annotations

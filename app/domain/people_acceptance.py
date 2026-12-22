@@ -1,5 +1,5 @@
-"""Acceptance rules for names, titles and contact channels (PR #8). Pure.
-See docs/people/DESIGN.md sections 5.3 and 5.4 and invariants 5-6.
+"""Acceptance rules for names, titles and contact channels. Pure.
+
 
 Precision over recall: anything doubtful is refused with a reason, never
 repaired. Above all, an email is never decoded, completed or inferred:
@@ -134,7 +134,7 @@ class EmailRefusal(StrEnum):
     PROTECTED = "protected"
 
 
-# Generic inboxes: a company channel, never a person's (DESIGN.md 5.4).
+# Generic inboxes: a company channel, never a person's.
 ROLE_INBOX_LOCAL_PARTS = frozenset(
     {
         "info", "hello", "hi", "press", "media", "pr", "careers", "jobs", "recruiting",

@@ -4,11 +4,10 @@ Revision ID: 5c9ffcd6464b
 Revises: 463f4babba4f
 Create Date: 2026-10-20 20:50:18.701183
 
-PR #7 Stage 2: company-signal persistence. Purely additive and entirely in
+: company-signal persistence. Purely additive and entirely in
 the sourcing schema: nine new tables, one function, history triggers. No
 existing table is altered, and every foreign key points at one of the new
-tables (none at research_runs or any other schema). See
-docs/signals/DESIGN.md section 11.
+tables (none at research_runs or any other schema).
 
 - signal_runs: one collection request (request_id idempotency) with
   run-claim fencing (`attempt`, `claim_expires_at`).
@@ -36,12 +35,12 @@ replica` (superuser, or an explicit `GRANT SET ON PARAMETER`), under which
 ordinary triggers do not fire, or the table owner disabling the trigger
 (DDL). Retention tooling and test cleanup use the former. This is a real
 boundary only when the application connects as a role that is neither
-superuser nor table owner - see docs/signals/DESIGN.md section 11.
+superuser nor table owner -
 
 Indexes follow the queries in app/db/signal_*.py only: every unique key
 doubles as the lookup index for its leading columns, plus
 company_signals (source_item_id, domain) for claim-absence and removal
-processing. No speculative read-path indexes (the read endpoint is Stage 5).
+processing. No speculative read-path indexes (the read endpoint is separate).
 """
 from typing import Sequence, Union
 

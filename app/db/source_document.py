@@ -30,7 +30,7 @@ async def bulk_insert(
     this is what lets evidence_excerpts.source_document_id reference the
     right row even though that row didn't exist yet when the evidence was
     produced. Falls back to the column's own server_default
-    (gen_random_uuid()) when not given, unchanged from PR #4 behavior."""
+    (gen_random_uuid()) when not given, unchanged from behavior."""
     for doc in documents:
         row_id = (document_ids or {}).get(doc.normalized_url)
         db.add(

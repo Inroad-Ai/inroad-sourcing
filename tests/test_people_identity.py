@@ -1,4 +1,4 @@
-"""Conservative identity resolution (DESIGN.md section 7). False negatives
+"""Conservative identity resolution. False negatives
 over wrong merges: ambiguity rejects the whole name for the run, and an
 ambiguous identity never acquires a contact channel."""
 

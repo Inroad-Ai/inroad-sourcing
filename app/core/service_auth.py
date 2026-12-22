@@ -1,5 +1,4 @@
-"""Service-to-service authentication (A-03; PR #8 Stage 5,
-docs/people/DESIGN.md sections 11.1 and 22.3).
+"""Service-to-service authentication.
 
 Two halves. Here: the contract a verifier must meet (`ServiceTokenVerifier`:
 check the signature and decode), and the claims policy every verified token

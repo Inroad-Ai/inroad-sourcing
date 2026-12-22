@@ -1,5 +1,4 @@
-"""Business logic behind /v1/company-people (PR #8 Stage 5,
-docs/people/DESIGN.md sections 7A, 8.2, 11 and 22.3). The HTTP layer
+"""Business logic behind /v1/company-people. The HTTP layer
 (app/api/company_people.py) authenticates, checks flags and quota, then
 calls these; nothing here runs for an unauthenticated request.
 
@@ -11,7 +10,7 @@ Reads, by domain only, serve **only what is current now**:
   key version in the ledger, or the read is 503; a suppressed domain is
   409; every person is HMAC-checked against person, any-domain, email and
   profile suppressions under every retained key version and dropped whole
-  on any match, and every company channel likewise (DESIGN.md 8.2 point 5);
+  on any match, and every company channel likewise;
 - then listing status and currency (people_listing / people_currency):
   only listed people, current affiliations, current (not superseded)
   roles and current channels are returned. Stale, superseded and

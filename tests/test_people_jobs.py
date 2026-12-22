@@ -1,4 +1,4 @@
-"""The people arq job, recovery sweep and dispatcher (PR #8 Stage 5) on real
+"""The people arq job, recovery sweep and dispatcher on real
 Postgres with scripted sites. No live network.
 
 Disabled flags and an absent keyring fail the run before any provider is

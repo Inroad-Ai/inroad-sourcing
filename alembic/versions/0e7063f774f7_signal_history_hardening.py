@@ -5,7 +5,7 @@ Revises: 31019868ef26
 Create Date: 2026-10-21 18:00:00.000000
 
 
-PR #7 Stage 6 (adversarial audit). Sourcing schema only; no change to any
+(adversarial audit). Sourcing schema only; no change to any
 non-signal table, and no data is rewritten.
 
 - sourcing.signal_history_guard() runs with a fixed search_path, so a role
@@ -25,8 +25,8 @@ non-signal table, and no data is rewritten.
 
 The guards stay what they were: protection against bugs and an application
 role without owner privileges. A table owner or superuser can still disable
-triggers - the role separation in DESIGN.md section 15 is what makes them
-binding.
+triggers - the role separation described in inroad-docs docs/architecture/services/sourcing.md is what makes
+them binding.
 """
 from typing import Sequence, Union
 

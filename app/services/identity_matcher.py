@@ -1,4 +1,4 @@
-"""Decides which domain, if any, a mention is (DESIGN.md section 19), by the
+"""Decides which domain, if any, a mention is, by the
 `item_link_site_name` method: a link in the item must lead to a site whose
 own name - its `og:site_name` or JSON-LD Organization name - is the
 mentioned name. Only a site that declares no name is judged by its homepage
