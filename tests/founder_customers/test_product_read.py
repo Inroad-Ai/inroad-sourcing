@@ -12,6 +12,7 @@ import pytest
 
 from app.core.settings import settings
 from app.domain.extraction import ExtractorType, FactType, ValidatedFact, VerifiedEvidence
+from app.domain.llm import LLMBudgetExceededError, LLMCallBudget
 from app.domain.website_crawl import CleanDocument
 from app.domain.website_discovery import (
     DiscoveredPage,
@@ -30,6 +31,7 @@ from app.pipelines.founder_customers.schemas.product_read import (
     ReadPage,
     Sourced,
 )
+from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.steps.product.prompt import ProductAnswer, Quoted, Segment
 from app.pipelines.founder_customers.steps.product.rules import suggest
 from app.pipelines.founder_customers.steps.product.setting import product_pages
@@ -278,6 +280,32 @@ async def test_a_read_past_the_deadline_fails(sessions, monkeypatch):
 
     await sessions.refresh(read)
     assert (read.status, read.error_code) == ("failed", "deadline_exceeded")
+
+
+async def test_the_extractors_can_not_spend_the_summary_calls(sessions, monkeypatch):
+    given: dict[str, object] = {}
+
+    class Keeps(FakeReader):
+        def __init__(self, **kwargs: object) -> None:
+            given.update(kwargs)
+
+    monkeypatch.setattr(settings, "customer_search_enabled", True)
+    monkeypatch.setattr(job, "ProductReader", Keeps)
+    monkeypatch.setattr(job, "_llm", lambda budget: budget)
+    read = await _pending(sessions)
+
+    await job.read_product({}, str(read.id))
+
+    whole, share = given["llm"], given["extraction_llm"]
+    assert isinstance(whole, LLMCallBudget) and isinstance(share, BudgetShare)
+    while True:
+        try:
+            share.reserve()
+        except LLMBudgetExceededError:
+            break
+    assert whole.calls == job.setting.LLM_CALLS - job.setting.SUMMARY_CALLS
+    for _ in range(job.setting.SUMMARY_CALLS):
+        whole.reserve()
 
 
 # --- HTTP ------------------------------------------------------------------------------

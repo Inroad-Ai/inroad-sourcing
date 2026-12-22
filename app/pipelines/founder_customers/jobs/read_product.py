@@ -27,6 +27,7 @@ from app.pipelines.founder_customers.core.policy import (
     product_read_job_id,
 )
 from app.pipelines.founder_customers.db import product_read as read_db
+from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.steps.product import setting
 from app.pipelines.founder_customers.steps.product.stage import ProductReader
 from app.services.source_augmentation import SourceAugmentationService
@@ -108,6 +109,7 @@ async def read_product(ctx: dict[str, Any], read_id: str) -> None:
     augmentation, client = _gap_filler(redis)
     reader = ProductReader(
         llm=_llm(budget),
+        extraction_llm=_llm(BudgetShare(budget, keep=setting.SUMMARY_CALLS)),
         read_id=read_uuid,
         augmentation=augmentation,
         max_input=setting.SUMMARY_MAX_INPUT,
