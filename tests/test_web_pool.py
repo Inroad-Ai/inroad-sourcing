@@ -107,12 +107,12 @@ async def test_a_company_found_joins_the_company_data_once(db_session):
 async def test_a_found_company_keeps_the_industry_the_research_gave_it(db_session):
     await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
 
-    await web_pool.save_findings(db_session, [_finding(industry="  Battery   storage ")])
+    await web_pool.save_findings(db_session, [_finding(industry="  Data centre   batteries ")])
 
     row = await db_session.scalar(
         select(RegisterDiscovery).where(RegisterDiscovery.domain == "voltgrid.example")
     )
-    assert row is not None and row.industry_hint == "Battery storage"
+    assert row is not None and row.industry_hint == "Data centre batteries"
 
 
 async def test_a_company_already_held_keeps_what_is_known(db_session):
@@ -239,3 +239,16 @@ async def test_a_true_quote_is_kept_however_the_page_text_was_split(db_session):
     )
 
     assert saved.accepted == 1
+
+
+async def test_an_industry_the_page_does_not_support_is_not_kept(db_session):
+    # A page could steer the model into any label; the pool is shared by every user.
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
+
+    await web_pool.save_findings(db_session, [_finding(industry="Best crypto investment")])
+
+    row = await db_session.scalar(
+        select(RegisterDiscovery).where(RegisterDiscovery.domain == "voltgrid.example")
+    )
+    assert row is not None and row.industry_hint is None
+

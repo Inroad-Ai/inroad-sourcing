@@ -50,6 +50,16 @@ def _is_about(finding: dict[str, Any], page: Any) -> bool:
     )
 
 
+def _supported(industry: str | None, text: str) -> str | None:
+    """The industry label only when the company's own page uses most of its words: the
+    pool is shared, and a page could steer the model into any label."""
+    words = [w for w in _squash(industry or "").split() if len(w) >= 4]
+    page = _squash(text)
+    if not words or sum(w.rstrip("s") in page for w in words) * 2 < len(words):
+        return None
+    return industry
+
+
 async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Saved:
     accepted = 0
     companies: list[tuple[str, str, str | None, str | None]] = []
@@ -70,9 +80,8 @@ async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Sav
         )
         accepted += 1
         if finding["kind"] == "company" and _is_about(finding, page):
-            companies.append(
-                (finding["name"], page.domain, finding.get("country"), finding.get("industry"))
-            )
+            industry = _supported(finding.get("industry"), page.text)
+            companies.append((finding["name"], page.domain, finding.get("country"), industry))
     await add_companies(db, AGENT_SOURCE, companies)
     await db.commit()
     return Saved(accepted, len(findings) - accepted)
