@@ -60,7 +60,14 @@ class FindingIn(BaseModel):
     quote: str = Field(min_length=MIN_QUOTE_CHARS, max_length=600)
     url: str = Field(max_length=2000)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    # A company's niche as research read it ("children's book publishing"): a search label.
+    industry: str | None = Field(default=None, max_length=80)
     _check = field_validator("url")(_http)
+
+    @field_validator("industry", mode="after")
+    @classmethod
+    def _tidy_industry(cls, value: str | None) -> str | None:
+        return _squashed(value) or None if value else None
 
     @field_validator("name", mode="after")
     @classmethod

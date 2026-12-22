@@ -104,6 +104,17 @@ async def test_a_company_found_joins_the_company_data_once(db_session):
     assert [(r.source, r.country) for r in rows] == [("agent_web", "unknown")]
 
 
+async def test_a_found_company_keeps_the_industry_the_research_gave_it(db_session):
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(PAGE), rendered=None)
+
+    await web_pool.save_findings(db_session, [_finding(industry="  Battery   storage ")])
+
+    row = await db_session.scalar(
+        select(RegisterDiscovery).where(RegisterDiscovery.domain == "voltgrid.example")
+    )
+    assert row is not None and row.industry_hint == "Battery storage"
+
+
 async def test_a_company_already_held_keeps_what_is_known(db_session):
     await web_pool.add_companies(db_session, "yc", [("Volt", "voltgrid.example", "DE")])
     await web_pool.add_companies(
@@ -214,3 +225,17 @@ def test_a_finding_domain_is_a_bare_host():
                 quote="builds batteries",
                 url="https://a.example/",
             )
+
+
+async def test_a_true_quote_is_kept_however_the_page_text_was_split(db_session):
+    page = (
+        "<html><body><p>Volt Grid builds <strong>batteries</strong>, for data centres. "
+        "Volt Grid\u2019s team.</p></body></html>"
+    )
+    await web_pages.read(db_session, "https://voltgrid.example/", own=_Own(page), rendered=None)
+
+    saved = await web_pool.save_findings(
+        db_session, [_finding(quote="builds batteries, for data centres. Volt Grid's team")]
+    )
+
+    assert saved.accepted == 1

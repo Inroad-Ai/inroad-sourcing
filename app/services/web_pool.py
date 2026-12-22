@@ -5,6 +5,8 @@ only: never a person, a user id or anything from a profile."""
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,8 +28,16 @@ class Saved:
     rejected: int
 
 
+_SAME = str.maketrans(
+    {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"}
+)
+
+
 def _squash(text: str) -> str:
-    return " ".join(text.split()).lower()
+    """Text as compared for a quote: page text puts inline elements on their own lines
+    ("builds\nbatteries\n, for"), and models straighten quotes and dashes."""
+    flat = " ".join(text.translate(_SAME).split()).lower()
+    return re.sub(r" ([,.;:!?)])", r"\1", flat)
 
 
 def _is_about(finding: dict[str, Any], page: Any) -> bool:
@@ -42,7 +52,7 @@ def _is_about(finding: dict[str, Any], page: Any) -> bool:
 
 async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Saved:
     accepted = 0
-    companies: list[tuple[str, str, str | None]] = []
+    companies: list[tuple[str, str, str | None, str | None]] = []
     for finding in findings:
         page = await pool_db.get_page(db, finding["url"])
         quote = _squash(finding["quote"])
@@ -60,7 +70,9 @@ async def save_findings(db: AsyncSession, findings: list[dict[str, Any]]) -> Sav
         )
         accepted += 1
         if finding["kind"] == "company" and _is_about(finding, page):
-            companies.append((finding["name"], page.domain, finding.get("country")))
+            companies.append(
+                (finding["name"], page.domain, finding.get("country"), finding.get("industry"))
+            )
     await add_companies(db, AGENT_SOURCE, companies)
     await db.commit()
     return Saved(accepted, len(findings) - accepted)
@@ -89,23 +101,22 @@ async def keep_from_search(db: AsyncSession, source: str, results: list[dict[str
         logger.warning("web_pool.keep_failed", exc_info=True)
 
 
-async def add_companies(
-    db: AsyncSession, source: str, companies: list[tuple[str, str, str | None]]
-) -> int:
-    """(name, domain or URL, country). A domain already held is left alone, so a
-    known country is never hidden by an unknown one. Does not commit."""
-    wanted: dict[str, tuple[str, str | None]] = {}
-    for name, site, country in companies:
+async def add_companies(db: AsyncSession, source: str, companies: Sequence[tuple[Any, ...]]) -> int:
+    """(name, domain or URL, country[, industry]). A domain already held is left alone,
+    so a known country is never hidden by an unknown one. Does not commit."""
+    wanted: dict[str, tuple[str, str | None, str | None]] = {}
+    for name, site, country, *rest in companies:
         host = company_host(site if "://" in site else f"https://{site}")
+        industry = " ".join(str(rest[0] or "").split())[:80] or None if rest else None
         if host and name.strip():
-            wanted.setdefault(host, (name.strip()[:200], country))
+            wanted.setdefault(host, (name.strip()[:200], country, industry))
     # A company only agents added is not held: a better source still adds its row.
     held = await pool_db.held_domains(
         db, list(wanted), ignoring=AGENT_SOURCE if source != AGENT_SOURCE else None
     )
     entries = [
-        RegisterEntry(source, host, name, country or "unknown", domain=host)
-        for host, (name, country) in wanted.items()
+        RegisterEntry(source, host, name, country or "unknown", industry_hint=industry, domain=host)
+        for host, (name, country, industry) in wanted.items()
         if host not in held
     ]
     return await register_db.insert_batch(db, entries) if entries else 0
