@@ -1,6 +1,5 @@
-"""Deterministic people extraction from one first-party page (PR #8 Stage 3).
-Pure: HTML in, typed candidates out - no network, no database, no LLM. See
-docs/people/DESIGN.md sections 5 and 6.2.
+"""Deterministic people extraction from one first-party page.
+Pure: HTML in, typed candidates out - no network, no database, no LLM.
 
 Three methods, in order: JSON-LD Person data, schema.org/Person microdata,
 and repeated cards (two or more sibling elements of the same shape, each
@@ -105,9 +104,9 @@ _SPACES = re.compile(r"\s+")
 
 
 class PageCompleteness(StrEnum):
-    """How far one fetched page can be trusted as a full listing (Stage 4).
+    """How far one fetched page can be trusted as a full listing.
     Only CONFIDENT pages are `complete` - the only ones that can count a
-    previously listed person as absent (DESIGN.md section 21)."""
+    previously listed person as absent."""
 
     # A supported people structure, at least one accepted person, the whole
     # page read, no extraction cap hit.

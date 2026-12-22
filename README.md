@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
   <a href="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
@@ -52,7 +52,7 @@ Sibling repos: [inroad-api](https://github.com/Inroad-Ai/inroad-api),
 [inroad-intelligence](https://github.com/Inroad-Ai/inroad-intelligence),
 [inroad-docs](https://github.com/Inroad-Ai/inroad-docs). The full picture
 is in the
-[system architecture doc](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/system-architecture.md).
+[system architecture doc](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/overview.md).
 
 ## What it does
 
@@ -177,7 +177,7 @@ keypair with `uv run python scripts/generate_service_keypair.py` in
   stops suppressed people or domains from being collected again. Erasure
   and retention purge are database functions (`app/db/people_privacy.py`);
   retention windows (`app/domain/people_retention.py`, 90 days for
-  observations) are provisional. See `docs/people/DESIGN.md` section 8.
+  observations) are provisional. See the sourcing architecture page in inroad-docs.
 
 ## Tech stack
 
@@ -316,13 +316,12 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Docs
 
-- `docs/people/DESIGN.md`: people collection contract, privacy invariants,
-  suppression, retention and erasure
-- `docs/signals/DESIGN.md`: company signals contract, the gates before
-  collection can be enabled (section 15), HN hiring intake (section 19)
-- `docs/signals/validation/REPORT.md`: signal provider validation results
-- `docs/ats-validation/REPORT.md`: ATS provider validation run and open
-  decisions
+- [Sourcing architecture](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/services/sourcing.md):
+  how sourcing works, people and signals collection, privacy rules, retention,
+  and the gates before signal collection can be enabled
+- [Data sources](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/data-sources.md):
+  every public source sourcing reads
+- [Crawler policy](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/policies/crawler.md)
 
 ## Known gaps
 
@@ -336,7 +335,7 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 - People erasure and retention purge have no route or cron yet, and the
   retention windows are provisional.
 - Signal collection must not be enabled before the gates in
-  `docs/signals/DESIGN.md` section 15 are met, above all a DML-only runtime
+  the sourcing architecture page are met, above all a DML-only runtime
   database role separate from the migration role.
 - A narrow DNS-rebinding window remains between resolution and connect.
 
@@ -354,7 +353,9 @@ Do not open a public issue.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+
+The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 

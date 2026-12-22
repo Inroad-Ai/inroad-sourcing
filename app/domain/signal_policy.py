@@ -1,4 +1,4 @@
-"""Application policy for company-signal collection (PR #7): what one run
+"""Application policy for company-signal collection: what one run
 may cost, per run (one company), per provider and per host. Plain frozen
 dataclasses, not env config - same precedent as DiscoveryPolicy,
 CrawlPolicy and JobBoardPolicy. Feature flags (on/off) are operational
@@ -7,8 +7,7 @@ numbers here are not tunable per environment.
 
 Also holds the rate-gate decision (decide_rate_gate). Stage 4 runs it
 atomically inside Redis as a Lua script; keeping the arithmetic here, pure,
-means the script has a tested specification to match. See
-docs/signals/DESIGN.md sections 13 and 14."""
+means the script has a tested specification to match."""
 
 from __future__ import annotations
 
@@ -81,7 +80,7 @@ class SignalFetchPolicy:
 
 @dataclass(frozen=True)
 class RateGatePolicy:
-    """Cross-worker pacing for one provider (DESIGN.md section 14)."""
+    """Cross-worker pacing for one provider."""
 
     # One request per this interval, across every worker.
     min_interval: timedelta
@@ -210,8 +209,8 @@ class SignalCollectionPolicy:
     # A stored research-run discovery older than this is not reused.
     discovery_reuse_max_age: timedelta = timedelta(days=7)
     discovery_fallback: DiscoveryPolicy = SIGNAL_DISCOVERY_POLICY
-    # The reduced discovery does not honour robots Disallow or pin the site
-    # (DESIGN.md 15.3 gate 7), so the job runs with it off unless
+    # The reduced discovery does not honour robots Disallow or pin the site,
+    # so the job runs with it off unless
     # SIGNAL_DISCOVERY_FALLBACK_ENABLED says otherwise. Off: with no registry
     # and no recent research discovery, only the homepage (and the feeds it
     # links) is read.
@@ -253,8 +252,10 @@ DEFAULT_SIGNAL_POLICY = SignalCollectionPolicy()
 
 @dataclass(frozen=True)
 class HnIntakePolicy:
-    """Limits for one intake run of the Hacker News hiring thread (DESIGN.md
-    section 19). Not a company run, so not part of SignalCollectionPolicy."""
+    """Limits for one intake run of the Hacker News hiring thread.
+
+    Not a company run, so not part of SignalCollectionPolicy.
+    """
 
     # The user lookup, a few candidate threads, the thread itself and up to
     # max_posts_per_run posts, with room for SafeFetcher's retries.
@@ -316,8 +317,10 @@ DEFAULT_HN_POLICY = HnIntakePolicy()
 
 @dataclass(frozen=True)
 class IdentityMatchPolicy:
-    """Limits for matching one mention to a company site (DESIGN.md section
-    19). Requests are charged to the caller's budget."""
+    """Limits for matching one mention to a company site.
+
+    Requests are charged to the caller's budget.
+    """
 
     # The item's links are tried in order; past the first two they are
     # mostly docs, repos and socials, never worth a request each.

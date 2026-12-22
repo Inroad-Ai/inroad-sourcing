@@ -1,5 +1,5 @@
-"""Pure domain types for tying a third-party item to a company's domain
-(DESIGN.md section 19). A *mention* is what one revision of a source item
+"""Pure domain types for tying a third-party item to a company's domain.
+A *mention* is what one revision of a source item
 names; a *resolution* is one decision about which domain, if any, that
 mention is, with the proof it rests on. A signal from such an item may only
 exist for a domain a current resolution resolved to.

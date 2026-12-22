@@ -5,7 +5,7 @@ Revises: 5ec3c245aa50
 Create Date: 2026-10-26 20:00:00.000000
 
 One row per monthly Hacker News "Who is hiring?" thread and how far its
-intake got (docs/signals/DESIGN.md section 19). New table only, in the
+intake got. New table only, in the
 sourcing schema; it references nothing.
 """
 

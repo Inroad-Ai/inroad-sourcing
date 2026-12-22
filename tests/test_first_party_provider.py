@@ -646,7 +646,7 @@ async def test_a_nested_listing_is_not_read_as_an_article():
 
 
 async def test_with_the_fallback_off_only_the_homepage_is_read():
-    """DESIGN.md 15.3 gate 7: the reduced discovery ignores robots Disallow,
+    """The reduced discovery ignores robots Disallow,
     so with it off a company with no registry and no stored discovery is
     read from its homepage (and the feeds that links) only."""
     site = standard_site()

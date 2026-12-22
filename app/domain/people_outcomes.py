@@ -1,7 +1,6 @@
-"""Run and provider outcomes for people collection (PR #8). Pure. See
-docs/people/DESIGN.md section 10.2.
+"""Run and provider outcomes for people collection. Pure.
 
-Same rules as PR #7's signal_outcomes, kept in a parallel module (D7):
+Same rules as 's signal_outcomes, kept in a parallel module (D7):
 a failed collection is never a successful empty result, and "looked,
 found nobody" (succeeded with zero people) is distinct from "found no
 page to look at" (no_sources) and from "could not look" (failed).
@@ -81,7 +80,7 @@ def failure_code_for_status(status_code: int) -> PeopleFailureCode:
 
 
 def robots_failure_for_status(status_code: int | None) -> PeopleFailureCode | None:
-    """RFC 9309 for robots.txt (DESIGN.md 6.1): 2xx and 4xx (other than 429)
+    """RFC 9309 for robots.txt: 2xx and 4xx (other than 429)
     allow collection under what the file says or no restrictions; 5xx, 429
     or no response (None) mean complete disallow for this run."""
     if status_code is None or status_code == 429 or status_code >= 500:

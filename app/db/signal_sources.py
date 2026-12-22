@@ -1,5 +1,4 @@
-"""The first-party source registry and stored-discovery reuse (PR #7
-Stage 3, DESIGN.md section 6).
+"""The first-party source registry and stored-discovery reuse.
 
 - upsert_sources: called by app/db/signal_ingest.apply_signal_batch inside
   the fenced batch transaction - never on its own - and order-safe like

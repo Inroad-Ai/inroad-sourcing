@@ -1,4 +1,4 @@
-"""When to poll a Hacker News hiring thread (DESIGN.md section 19). Pure:
+"""When to poll a Hacker News hiring thread. Pure:
 the intake job asks `next_poll` with the database clock and the thread's
 stored state, and does nothing when it answers None."""
 

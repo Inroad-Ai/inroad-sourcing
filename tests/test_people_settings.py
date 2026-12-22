@@ -1,4 +1,4 @@
-"""People settings (PR #8 Stage 5): every flag off by default, nothing
+"""People settings: every flag off by default, nothing
 implied by another feature's flag, and a keyring that is missing,
 malformed, incomplete or rolled back refuses startup - without its key
 material ever appearing in an error, a repr or a log."""

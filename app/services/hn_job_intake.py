@@ -1,5 +1,5 @@
-"""One run of the Hacker News job-story intake (DESIGN.md section 19,
-"Job stories"). HN lists its job stories at `/v0/jobstories` (about the
+"""One run of the Hacker News job-story intake. HN lists its job stories at
+`/v0/jobstories` (about the
 last two months, a few dozen); every run reads all of them, which is a few
 dozen requests, so an edit or a deletion is seen within one interval.
 

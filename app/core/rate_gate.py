@@ -1,5 +1,4 @@
-"""Cross-worker pacing for rate-limited signal providers (PR #7 Stage 4,
-docs/signals/DESIGN.md section 14).
+"""Cross-worker pacing for rate-limited signal providers.
 
 One Redis key pair per provider, decided by one Lua script, so reading the
 state, deciding and reserving is a single atomic step for every worker:

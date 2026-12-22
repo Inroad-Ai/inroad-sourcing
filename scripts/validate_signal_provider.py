@@ -2,8 +2,8 @@
 small sample of real, public company sites, NEVER in CI (no test may depend
 on a live site).
 
-This is the measurement behind docs/signals/validation/REPORT.md and the
-first-party half of DESIGN.md section 15's "provider validation" gate. It
+This is the measurement behind the first-party half of the "provider validation"
+gate in inroad-docs docs/architecture/services/sourcing.md. It
 runs the production FirstPartySignalProvider - same policy, same request
 ceiling, same robots.txt handling, same SafeFetcher with its SSRF checks -
 for each domain, writes nothing to any database, and measures:

@@ -1,4 +1,4 @@
-"""A-03 on the research routes, and across research and people: what is
+"""on the research routes, and across research and people: what is
 refused, in what order, and that a refusal never reaches the quota backend
 or the database. Real Ed25519 tokens throughout."""
 

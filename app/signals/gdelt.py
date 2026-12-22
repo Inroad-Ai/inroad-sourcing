@@ -1,5 +1,5 @@
-"""GDELT DOC 2.0 `artlist` query building and response parsing (PR #7
-Stage 4). Pure. GDELT is a third-party *index*: a record is its metadata
+"""GDELT DOC 2.0 `artlist` query building and response parsing. Pure.
+GDELT is a third-party *index*: a record is its metadata
 about an article (headline, URL, publisher domain, the time GDELT saw it),
 never the article. Nothing here fetches anything, and no URL in a record is
 ever requested.

@@ -1,4 +1,4 @@
-"""Signal-run persistence (PR #7): request_id idempotency, atomic claiming
+"""Signal-run persistence: request_id idempotency, atomic claiming
 with a fencing token, claim renewal, recovery of a crashed run, and fenced
 completion. None of these functions commit - the caller owns the
 transaction (claim and renew should be committed at once so other workers
@@ -58,7 +58,7 @@ async def create_or_get_existing(
     """Backed by the UNIQUE request_id constraint, as for research runs: two
     concurrent requests race at the database and exactly one gets
     created=True. The caller compares `domain` to detect a reused
-    request_id (a 409 at the API, Stage 5)."""
+    request_id (a 409 at the API)."""
     created = await db.scalar(
         insert(SignalRun)
         .values(request_id=request_id, domain=domain)

@@ -1,4 +1,4 @@
-"""One run of the Hacker News hiring intake (DESIGN.md section 19).
+"""One run of the Hacker News hiring intake.
 
 1. The open thread - the newest whose final pass has not happened - or, if
    there is none, the latest "Who is hiring?" thread, adopted when new.

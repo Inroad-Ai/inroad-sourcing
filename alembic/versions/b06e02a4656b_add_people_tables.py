@@ -5,10 +5,9 @@ Revises: 0e7063f774f7
 Create Date: 2026-10-21 16:46:27.504323
 
 
-PR #8 Stage 2: people and contact evidence persistence. Sourcing schema
+: people and contact evidence persistence. Sourcing schema
 only; no existing table, function or trigger is changed, and no foreign key
-points outside the people tables. See docs/people/DESIGN.md sections 8, 12
-and 18.
+points outside the people tables.
 
 - 13 tables (D15 + D19): runs, collection states, provider attempts, pages,
   page revisions, persons, affiliations, roles, contact channels, evidence,

@@ -1,4 +1,4 @@
-"""Provider and run outcomes (DESIGN.md 10.2): a failed collection is never
+"""Provider and run outcomes: a failed collection is never
 a successful empty result, and stats can carry no personal data."""
 
 from __future__ import annotations

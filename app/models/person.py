@@ -12,8 +12,8 @@ from app.models.base import Base
 
 
 class Person(Base):
-    """A domain-scoped identity: one name as listed by one domain (DESIGN.md
-    section 7). No title, contact or affiliation kind lives here - those are
+    """A domain-scoped identity: one name as listed by one domain. No title,
+    contact or affiliation kind lives here - those are
     separate rows. `name_key` is the sha256 key of the normalized name; the
     display name follows the newest observation. Never merged across
     domains."""

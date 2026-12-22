@@ -73,9 +73,8 @@ def create_app() -> FastAPI:
     app.include_router(register_discoveries.router)
     app.include_router(companies.router)
     app.include_router(visa_sponsors.router)
-    # Always mounted: without configured A-03 keys every people route
-    # answers 503, so a public probe sees a refusal, not an absent route
-    # (DESIGN.md 26).
+    # Always mounted: without configured keys every people route
+    # answers 503, so a public probe sees a refusal, not an absent route.
     app.include_router(company_people.router)
 
     @app.exception_handler(AppError)

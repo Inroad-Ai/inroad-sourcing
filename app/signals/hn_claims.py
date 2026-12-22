@@ -1,5 +1,5 @@
-"""What a Hacker News hiring post becomes in the signal model (DESIGN.md
-section 19): a source item, the company it mentions, and - only once that
+"""What a Hacker News hiring post becomes in the signal model: a source item,
+the company it mentions, and - only once that
 mention is resolved to a domain - a hiring claim about that domain. Pure.
 
 Two kinds of post, each with its own rule version so neither ever retires
@@ -37,7 +37,7 @@ from app.signals.hn import HN_SITE_HOST, HnPost, HnThread
 @dataclass(frozen=True)
 class ClaimRule:
     """`version` is stored on every signal the rule makes; only a revision
-    read under the same version can retire one (DESIGN.md section 9).
+    read under the same version can retire one.
     `rule` is stored with the evidence: what makes the text a claim."""
 
     version: str

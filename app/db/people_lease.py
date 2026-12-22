@@ -1,6 +1,5 @@
-"""Collection leases and fencing for (domain, provider) - PR #8. The PR #7
-model (app/db/signal_lease.py), kept parallel (D7). None of these functions
-commit.
+"""Collection leases and fencing for (domain, provider). The model (app/db/signal_lease.py),
+kept parallel. None of these functions commit.
 
 Acquiring increments `lease_epoch`, the fencing token; every batch locks the
 state row and proves its lease (lock_fenced_state) before writing, so a

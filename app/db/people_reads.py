@@ -1,4 +1,4 @@
-"""Read queries behind GET /v1/company-people (PR #8 Stage 5). Read-only;
+"""Read queries behind GET /v1/company-people. Read-only;
 everything that decides what may be served - currency, listing status,
 suppression - is applied by app/services/people_api.py on top of these.
 
@@ -263,7 +263,7 @@ async def evidence(
 async def listing_statuses(
     db: AsyncSession, *, domain: str, name_keys: Sequence[str]
 ) -> dict[str, ListingStatus]:
-    """The same derivation the write path uses (DESIGN.md section 23.3)."""
+    """The same derivation the write path uses."""
     if not name_keys:
         return {}
     return await _listing_statuses(db, domain, name_keys)

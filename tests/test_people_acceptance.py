@@ -1,4 +1,4 @@
-"""Name, title and contact acceptance (DESIGN.md 5.3-5.4, invariants 5-6).
+"""Name, title and contact acceptance.
 Precision over recall: doubtful input is refused with a reason, never
 repaired - and protected or obfuscated addresses are never decoded."""
 

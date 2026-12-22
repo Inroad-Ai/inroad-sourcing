@@ -1,4 +1,4 @@
-"""Company aliases for named-subject matching (DESIGN.md section 5).
+"""Company aliases for named-subject matching.
 
 Sources, all first-party: the site's own `og:site_name`, JSON-LD
 Organization / publisher names, and the registrable domain's label

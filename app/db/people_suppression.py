@@ -1,4 +1,4 @@
-"""Reading the suppression ledger (PR #8, D18). Writes happen only inside
+"""Reading the suppression ledger (D18). Writes happen only inside
 sourcing.people_erase (app/db/people_privacy.py); the runtime role can only
 read. Matching itself is the pure app/domain/people_suppression module -
 this module just loads the rows a check needs."""

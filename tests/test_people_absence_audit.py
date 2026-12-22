@@ -1,4 +1,4 @@
-"""G4 closure audit of absence observations (DESIGN.md section 22).
+"""G4 closure audit of absence observations.
 
 The question: does each end of an absent revision's observation window
 correspond to a distinct, successfully completed, confident page

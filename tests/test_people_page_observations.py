@@ -1,5 +1,5 @@
 """D20 (Stage 4.5): independent, qualifying page observations, and listing
-status derived from them (DESIGN.md section 23). Real Postgres, scripted
+status derived from them. Real Postgres, scripted
 sites, invented names, no live network."""
 
 from __future__ import annotations
@@ -437,7 +437,7 @@ async def test_an_interrupted_purge_leaves_a_detectable_overdue_count(people):
     before = await people.rows(snapshot)
     async with people.session() as db:
         await purge(db, limit=1000)
-        # PurgeResult has no observation count (DESIGN.md 24.4); look in-transaction.
+        # PurgeResult has no observation count; look in-transaction.
         remaining = await db.scalar(
             text(
                 "SELECT count(*) FROM sourcing.people_page_observations o "
