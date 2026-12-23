@@ -57,8 +57,13 @@ def test_the_job_gives_early_steps_a_share_and_the_final_check_the_whole(monkeyp
 
     job._pipeline()
 
-    [(early, early_limits), (final, final_limits)] = given
+    [(early, early_limits), (final, final_limits), (investors, investor_limits)] = given
     policy = CustomerSearchPolicy()
     assert isinstance(early, BudgetShare) and early_limits == {}
     assert early.max_calls == policy.max_llm_calls - policy.reserved_decide_calls
     assert final.max_calls == policy.max_llm_calls and final_limits
+    # The investor call reads many news results, so it has its own input limit,
+    # but it spends from the same early share.
+    assert isinstance(investors, BudgetShare)
+    assert investors.max_calls == early.max_calls
+    assert investor_limits == {"max_input_tokens": policy.investor_max_input}

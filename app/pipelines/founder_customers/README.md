@@ -1,6 +1,6 @@
 # Founder finding customers (sourcing side)
 
-A founder describes a product. This pipeline finds its competitors, then the
+A founder describes a product. This pipeline finds its competitors and who funded them, then the
 companies, local places, communities and people who could buy it, reads them,
 and keeps the ones that fit. `inroad-api` starts a search and collects the
 result; its half is `inroad-api/app/pipelines/founder_customers/`.
@@ -14,11 +14,12 @@ They run in the order listed in `core/steps.py`.
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
 | 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
 | 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
-| 4. Gather | Runs 4a, 4b and 4c at the same time | `steps/gather/` | |
+| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
-| 5. One list | Merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
+| 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
+| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
 | 6. Research and decide | Reads every site and its people at the same time, then one call decides about all of them (two when over 60) | `steps/research/` | 1 or 2 |
 | 7. Ways to reach them | Contact page, join link, profile or phone, from pages step 6 read | `steps/contacts/` | 0 |
 

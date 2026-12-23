@@ -63,11 +63,21 @@ class BriefExclude(_Strict):
     )
 
 
+class BriefAlreadyFound(_Strict):
+    """Customers the founder already has from earlier searches, so a new
+    search spends its places on new ones. Websites are companies' own sites;
+    names cover every kind, also places and communities."""
+
+    websites: list[ShortText] = Field(default_factory=list, max_length=500)
+    names: list[ShortText] = Field(default_factory=list, max_length=500)
+
+
 class CustomerSearchBrief(_Strict):
     product: BriefProduct
     customer_types: list[BriefCustomerType] = Field(min_length=1, max_length=6)
     where: BriefWhere
     exclude: BriefExclude = Field(default_factory=BriefExclude)
+    already_found: BriefAlreadyFound = Field(default_factory=BriefAlreadyFound)
 
     @model_validator(mode="after")
     def _no_email(self) -> CustomerSearchBrief:
@@ -97,6 +107,25 @@ class FoundCompetitor(BaseModel):
     name: str
     website: str
     about: str
+
+
+class InvestorBacking(BaseModel):
+    """One competitor an investor backs, and where that was read: a funding
+    news result (with the exact words that name the investor) or the
+    investor's own portfolio page."""
+
+    competitor: str
+    round: str | None = None
+    source: Literal["news", "portfolio"]
+    url: str
+    quote: str | None = None
+
+
+class FoundInvestor(BaseModel):
+    """An investor that backs one or more of the founder's competitors."""
+
+    name: str
+    backs: list[InvestorBacking]
 
 
 class ContactPerson(BaseModel):
@@ -154,6 +183,7 @@ class CustomerSearchResult(BaseModel):
     completed_at: datetime | None = None
     error: ResearchRunError | None = None
     competitors: list[FoundCompetitor] = Field(default_factory=list)
+    investors: list[FoundInvestor] = Field(default_factory=list)
     customers: list[FoundCustomer] = Field(default_factory=list)
     # How many candidates were seen, and why the rest were dropped, by reason.
     candidates_seen: int = 0

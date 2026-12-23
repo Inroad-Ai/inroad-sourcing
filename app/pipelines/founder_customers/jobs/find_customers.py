@@ -58,6 +58,7 @@ from app.pipelines.founder_customers.steps.companies.sources.own_data import (
     RegisterLeads,
 )
 from app.pipelines.founder_customers.steps.companies.sources.web_results import WebResults
+from app.pipelines.founder_customers.steps.investors.portfolios import PortfolioInvestors
 from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
@@ -202,10 +203,15 @@ def _pipeline(
         max_input_tokens=policy.decide_max_input,
         max_output_tokens=policy.decide_max_output,
     )
+    investor_llm = _llm(
+        BudgetShare(llm_budget, keep=policy.reserved_decide_calls),
+        max_input_tokens=policy.investor_max_input,
+    )
     closables: list[Closable] = []
     meters: list[UsageMeter] = []
 
     search = pages = rendered = discovery = customer_page_search = website_search = None
+    investor_search = None
     search_budget = OlostepCallBudget(policy.max_olostep_calls)
     client = _olostep(search_budget, redis)
     if client is not None:
@@ -222,13 +228,16 @@ def _pipeline(
         website_search, more = _own_budget_search(
             client, policy.max_website_searches, redis, cache, "website_"
         )
-        closables += [*extra, *more]
+        investor_search, own = _own_budget_search(
+            client, policy.max_investor_competitors, redis, cache, "investor_"
+        )
+        closables += [*extra, *more, *own]
         rendered_budget = OlostepCallBudget(policy.max_rendered_reads)
         rendered_client = _olostep(rendered_budget, redis, for_sites=True) or client
         if rendered_client is not client:
             closables.append(rendered_client)
         rendered = PageReads(rendered_client, rendered_budget, cache, label="research_")
-        meters += [search, pages, rendered, customer_page_search, website_search]
+        meters += [search, pages, rendered, customer_page_search, website_search, investor_search]
         if settings.company_discovery_enabled:
             discovery = _Discovery(redis)
             closables.append(discovery)
@@ -272,8 +281,11 @@ def _pipeline(
         sites=sites,
         links=sites,
         deciding_llm=deciding_llm,
+        investor_llm=investor_llm,
         website_search=website_search,
         people=people,
+        investor_search=investor_search,
+        portfolios=PortfolioInvestors(_sessions),
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 

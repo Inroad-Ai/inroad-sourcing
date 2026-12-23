@@ -16,6 +16,7 @@ from app.pipelines.founder_customers.steps.competitors.stage import CompetitorSt
 from app.pipelines.founder_customers.steps.contacts.stage import ContactStage
 from app.pipelines.founder_customers.steps.gather.stage import GatherStage
 from app.pipelines.founder_customers.steps.groups.stage import GroupStage
+from app.pipelines.founder_customers.steps.investors.stage import InvestorStage, PortfolioLists
 from app.pipelines.founder_customers.steps.one_list.stage import (
     LinkReader,
     OneListStage,
@@ -41,8 +42,11 @@ def default_stages(
     sites: Sites | None = None,
     links: LinkReader | None = None,
     deciding_llm: StructuredLLMProvider | None = None,
+    investor_llm: StructuredLLMProvider | None = None,
     website_search: WebSearch | None = None,
     people: PeopleReader | None = None,
+    investor_search: WebSearch | None = None,
+    portfolios: PortfolioLists | None = None,
 ) -> list[Stage]:
     return [
         PlanStage(llm, policy),
@@ -52,6 +56,7 @@ def default_stages(
                 CandidateStage(lead_sources, policy),
                 PlaceStage(place_reader, sessions, policy),
                 GroupStage(search, llm, policy),
+                InvestorStage(investor_search, investor_llm or llm, portfolios, policy),
             ]
         ),
         OneListStage(boosts, links, website_search, policy),
