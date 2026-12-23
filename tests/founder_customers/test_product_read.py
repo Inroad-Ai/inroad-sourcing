@@ -12,7 +12,7 @@ import pytest
 
 from app.core.settings import settings
 from app.domain.extraction import ExtractorType, FactType, ValidatedFact, VerifiedEvidence
-from app.domain.llm import LLMBudgetExceededError, LLMCallBudget
+from app.domain.llm import LLMBudgetExceededError, LLMCallBudget, LLMError
 from app.domain.website_crawl import CleanDocument
 from app.domain.website_discovery import (
     DiscoveredPage,
@@ -32,6 +32,7 @@ from app.pipelines.founder_customers.schemas.product_read import (
     Sourced,
 )
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
+from app.pipelines.founder_customers.steps.product import stage as stage_module
 from app.pipelines.founder_customers.steps.product.prompt import ProductAnswer, Quoted, Segment
 from app.pipelines.founder_customers.steps.product.rules import suggest
 from app.pipelines.founder_customers.steps.product.setting import product_pages
@@ -341,3 +342,27 @@ async def test_api_is_off_with_customer_search(pool, db_session, monkeypatch):  
         )
 
     assert (response.status_code, code(response)) == (503, "product_read_disabled")
+
+
+async def test_the_extractors_use_their_own_model_and_the_summary_the_other(monkeypatch):
+    used: list[object] = []
+
+    class Extraction:
+        def __init__(self, *, provider: object, **_: object) -> None:
+            used.append(provider)
+
+        async def extract(self, documents, *, skip):
+            raise LLMError("stop here")
+
+    monkeypatch.setattr(stage_module, "CompanyExtractionService", Extraction)
+    summary, extraction = object(), object()
+    reader = stage_module.ProductReader(
+        llm=summary,  # type: ignore[arg-type]
+        extraction_llm=extraction,  # type: ignore[arg-type]
+        read_id=uuid.uuid4(),
+        augmentation=None,
+        max_input=8192,
+    )
+
+    assert await reader._facts([doc(HOME)]) == ([], {})
+    assert used == [extraction]

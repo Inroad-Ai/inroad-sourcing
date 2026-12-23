@@ -37,6 +37,32 @@ def test_the_final_check_also_gets_what_the_early_steps_did_not_use():
     assert whole.calls == 8
 
 
+def test_a_call_given_back_returns_to_the_whole_search():
+    whole = LLMCallBudget(8)
+    early = BudgetShare(whole, keep=2)
+
+    early.reserve()
+    early.refund()
+
+    assert whole.calls == 0
+
+
+def test_busy_replies_given_back_do_not_use_up_the_share():
+    whole = LLMCallBudget(8)
+    early = BudgetShare(whole, keep=2)
+
+    # Four calls together, refused as busy twice, answered on the third try.
+    for _ in range(2):
+        for _ in range(4):
+            early.reserve()
+        for _ in range(4):
+            early.refund()
+    for _ in range(4):
+        early.reserve()
+
+    assert whole.calls == 4
+
+
 def test_use_and_stops_are_counted_on_the_whole_search():
     whole = LLMCallBudget(8)
     early = BudgetShare(whole, keep=2)
