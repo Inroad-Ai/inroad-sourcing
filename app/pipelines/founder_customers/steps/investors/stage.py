@@ -15,7 +15,6 @@ from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.customer_search import (
     FoundCompetitor,
-    InvestorBacking,
 )
 from app.pipelines.founder_customers.schemas.investors import InvestorPicks
 from app.pipelines.founder_customers.shared.model_calls import ask, data_room
@@ -24,14 +23,13 @@ from app.pipelines.founder_customers.steps.competitors.results import site_domai
 from app.pipelines.founder_customers.steps.investors import prompt as investor_prompt
 from app.pipelines.founder_customers.steps.investors.results import news_query, news_results
 from app.pipelines.founder_customers.steps.investors.rules import (
+    Backing,
     backings_from_picks,
     backings_from_portfolios,
     merge_investors,
 )
 
 logger = logging.getLogger(__name__)
-
-Backing = tuple[str, InvestorBacking]
 
 NONE_FOUND_NOTE = "No investor in your competitors was found in funding news."
 

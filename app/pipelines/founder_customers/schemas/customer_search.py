@@ -125,6 +125,8 @@ class FoundInvestor(BaseModel):
     """An investor that backs one or more of the founder's competitors."""
 
     name: str
+    # angel: one person investing their own money; firm: a fund or company.
+    kind: Literal["firm", "angel"] = "firm"
     backs: list[InvestorBacking]
 
 

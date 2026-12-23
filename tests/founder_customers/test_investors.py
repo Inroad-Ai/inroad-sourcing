@@ -17,7 +17,11 @@ from app.pipelines.founder_customers.schemas.customer_search import (
 from app.pipelines.founder_customers.schemas.investors import InvestorPick, InvestorPicks
 from app.pipelines.founder_customers.shared.model_calls import data_room
 from app.pipelines.founder_customers.steps.investors import prompt as investor_prompt
-from app.pipelines.founder_customers.steps.investors.results import news_query, news_results
+from app.pipelines.founder_customers.steps.investors.results import (
+    NewsResult,
+    news_query,
+    news_results,
+)
 from app.pipelines.founder_customers.steps.investors.rules import (
     backings_from_picks,
     merge_investors,
@@ -196,9 +200,9 @@ def test_a_smaller_limit_sends_fewer_results_and_never_fails():
 
 
 def test_a_pick_whose_quote_is_in_the_result_and_names_the_investor_is_kept():
-    [(name, backing)] = backings_from_picks([pick()], results(), own_name="LabSprint")
+    [(name, kind, backing)] = backings_from_picks([pick()], results(), own_name="LabSprint")
 
-    assert name == "Northwind Ventures"
+    assert (name, kind) == ("Northwind Ventures", "firm")
     assert backing.competitor == "Killercoda"
     assert backing.url == "https://news.example/killercoda-seed"
     assert backing.round == "Seed $3M"
@@ -233,6 +237,75 @@ def test_the_competitor_itself_is_never_its_own_investor():
     assert backings_from_picks([itself], results(), own_name="LabSprint") == []
 
 
+def one_result(title: str, snippet: str, competitor=KILLERCODA) -> list[NewsResult]:
+    return [NewsResult(competitor, "https://news.example/r", title, snippet)]
+
+
+def test_a_name_cut_short_is_kept_in_full_as_the_news_writes_it():
+    found = one_result("Mailgun raises growth round", "Investment was led by Turn/River Capital.")
+    short = pick(result=1, investor="Turn", quote="Investment was led by Turn")
+
+    [(name, _, _)] = backings_from_picks([short], found, own_name="LabSprint")
+
+    assert name == "Turn/River Capital"
+
+
+def test_a_full_name_is_not_stretched_over_the_next_words():
+    found = one_result("Seed news", "Led by Northwind Ventures Announces Expansion")
+    [(name, _, _)] = backings_from_picks(
+        [pick(result=1, quote="Led by Northwind Ventures")], found, own_name="LabSprint"
+    )
+
+    assert name == "Northwind Ventures"
+
+
+def test_lenders_in_a_loan_are_never_investors():
+    loan = one_result(
+        "Killercoda closes $50M credit facility",
+        "J.P. Morgan (lead arranger), Capital One and Citi joined the facility.",
+    )
+    picks = [
+        pick(result=1, investor="Capital One", quote="Capital One"),
+        pick(result=1, investor="Citi", money="equity", quote="Citi"),
+    ]
+
+    assert backings_from_picks(picks, loan, own_name="LabSprint") == []
+
+
+def test_a_pick_the_model_marks_as_debt_is_dropped_even_in_round_news():
+    assert backings_from_picks([pick(money="debt")], results(), own_name="LabSprint") == []
+
+
+def test_a_round_that_mentions_a_loan_too_keeps_its_investors():
+    both = one_result(
+        "Killercoda raises Series A",
+        "A Series A led by Northwind Ventures, plus a loan from a bank.",
+    )
+    kept = backings_from_picks(
+        [pick(result=1, quote="Series A led by Northwind Ventures")], both, own_name="LabSprint"
+    )
+
+    assert [name for name, _, _ in kept] == ["Northwind Ventures"]
+
+
+def test_a_person_investing_is_an_angel():
+    found = one_result("Telnyx seed", "Angel Ana Example also joined the round.")
+    angel = pick(result=1, investor="Ana Example", kind="person", quote="Angel Ana Example")
+
+    [(_, kind, _)] = backings_from_picks([angel], found, own_name="LabSprint")
+
+    assert kind == "angel"
+
+
+def test_a_firm_on_any_backing_makes_the_investor_a_firm():
+    [investor] = merge_investors(
+        [("Northwind", "angel", news("Killercoda")), ("Northwind", "firm", news("KodeKloud"))],
+        limit=15,
+    )
+
+    assert investor.kind == "firm"
+
+
 # --- one list of investors ---------------------------------------------------------------
 
 
@@ -243,9 +316,9 @@ def news(competitor: str, url: str = "https://n.example/1") -> InvestorBacking:
 def test_one_investor_per_name_most_competitors_backed_first():
     merged = merge_investors(
         [
-            ("Bluefield", news("Killercoda")),
-            ("Northwind Ventures", news("Killercoda")),
-            ("northwind ventures.", news("KodeKloud")),
+            ("Bluefield", "firm", news("Killercoda")),
+            ("Northwind Ventures", "firm", news("Killercoda")),
+            ("northwind ventures.", "firm", news("KodeKloud")),
         ],
         limit=15,
     )
@@ -262,14 +335,16 @@ def test_a_portfolio_page_is_kept_over_news_for_the_same_competitor():
     )
 
     [investor] = merge_investors(
-        [("Northwind", news("Killercoda")), ("Northwind", portfolio)], limit=15
+        [("Northwind", "firm", news("Killercoda")), ("Northwind", "firm", portfolio)], limit=15
     )
 
     assert investor.backs == [portfolio]
 
 
 def test_the_list_is_cut_to_the_limit():
-    merged = merge_investors([(f"Fund {i}", news("Killercoda")) for i in range(30)], limit=15)
+    merged = merge_investors(
+        [(f"Fund {i}", "firm", news("Killercoda")) for i in range(30)], limit=15
+    )
 
     assert len(merged) == 15
 

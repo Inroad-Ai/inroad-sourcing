@@ -4,6 +4,8 @@ always comes from the result itself, never from the model."""
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -12,6 +14,10 @@ class InvestorPick(BaseModel):
 
     result: int
     investor: str
+    # firm: a fund or company. person: one person investing their own money.
+    kind: Literal["firm", "person"] = "firm"
+    # equity: a funding round. debt: a loan or credit line, never kept.
+    money: Literal["equity", "debt"] = "equity"
     round: str | None = None
     quote: str
 
