@@ -8,6 +8,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCompetitor,
     FoundCustomer,
+    FoundInvestor,
 )
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.steps.companies.leads import Lead
@@ -23,6 +24,8 @@ class SearchState:
     # Set by the plan stage; every later stage searches only what it says.
     plan: SearchPlan | None = None
     competitors: list[FoundCompetitor] = field(default_factory=list)
+    # Who funded those competitors, read from news and portfolio pages.
+    investors: list[FoundInvestor] = field(default_factory=list)
     # What the company searches found, before the one list merges them.
     leads: list[Lead] = field(default_factory=list)
     customers: list[FoundCustomer] = field(default_factory=list)

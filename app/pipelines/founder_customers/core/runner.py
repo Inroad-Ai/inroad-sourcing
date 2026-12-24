@@ -90,6 +90,7 @@ def result_to_dict(state: SearchState) -> dict[str, Any]:
     """The stored result: what GET /v1/customer-searches/{id} reads back."""
     return {
         "competitors": [competitor.model_dump(mode="json") for competitor in state.competitors],
+        "investors": [investor.model_dump(mode="json") for investor in state.investors],
         "customers": [customer.model_dump(mode="json") for customer in state.customers],
         "candidates_seen": state.candidates_seen,
         "removed": dict(state.removed),

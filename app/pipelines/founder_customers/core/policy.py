@@ -16,8 +16,8 @@ class CustomerSearchPolicy:
     # and model calls once the stages exist.
     deadline_seconds: float = 600.0
     # Model requests for the whole search, every retry included: the plan,
-    # competitors, reading customer leads, and room for retries.
-    max_llm_calls: int = 10
+    # competitors, their investors, reading customer leads, and room for retries.
+    max_llm_calls: int = 11
     # Of those, the last ones only the final check may use. Without them, a
     # provider that keeps answering "busy" lets earlier retries spend it all,
     # and customers are saved unchecked.
@@ -51,6 +51,15 @@ class CustomerSearchPolicy:
     max_competitor_sites: int = 20
     max_competitors: int = 10
     max_about_chars: int = 160
+    # Investors: one funding news search for each of the top competitors, with
+    # its own Olostep budget, then one model call reads every result at once.
+    max_investor_competitors: int = 6
+    max_investor_results: int = 5  # news results read per competitor
+    max_investor_snippet_chars: int = 300
+    max_investors: int = 15
+    # The investor call reads up to 30 news results at once, more than the
+    # shared default input limit holds; results past this are not sent.
+    investor_max_input: int = 20_000  # bytes, about 5,500 tokens
     # What the model reads of each result. 20 results must fit the provider's
     # input limit (LLM_MAX_INPUT_TOKENS, counted as bytes) with the prompt.
     max_title_chars: int = 100

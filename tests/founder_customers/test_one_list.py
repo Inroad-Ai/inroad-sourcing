@@ -12,7 +12,12 @@ from app.net.fetcher import SafeFetcher
 from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
-from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
+from app.pipelines.founder_customers.schemas.customer_search import (
+    BriefAlreadyFound,
+    FoundCompetitor,
+    FoundCustomer,
+    Proof,
+)
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.leads import (
     COMPANY_DISCOVERY,
@@ -289,3 +294,59 @@ async def test_one_failed_website_search_does_not_stop_the_others():
     state = await run(None, [named("Fincome"), named("Moss")], website_search=find.web())
 
     assert {c.name: c.url for c in state.customers} == {"Fincome": None, "Moss": "https://moss.co"}
+
+
+# --- customers an earlier search already found -------------------------------------------
+
+
+def already_found(state: SearchState, *, websites=(), names=()) -> SearchState:
+    state.brief = state.brief.model_copy(
+        update={"already_found": BriefAlreadyFound(websites=list(websites), names=list(names))}
+    )
+    return state
+
+
+def community(name: str, url: str) -> FoundCustomer:
+    return FoundCustomer(
+        kind="community",
+        name=name,
+        url=url,
+        customer_type="devops-communities",
+        why="Meets every month",
+        rank=1,
+        proof=[Proof(quote="Meets every month", url=url)],
+    )
+
+
+async def test_companies_the_founder_already_has_leave_room_for_new_ones():
+    state = already_found(
+        state_with_plan(), websites=["https://www.old.io/"], names=["Named Before"]
+    )
+    state.leads = [lead(domain="old.io"), lead(domain="new.io"), named("Named Before")]
+
+    await OneListStage(None, None, None, POLICY).run(state)
+
+    assert [c.url for c in state.customers] == ["https://new.io"]
+    assert state.removed["already_found"] == 2
+
+
+async def test_places_and_communities_already_listed_are_matched_by_name_not_host():
+    state = already_found(state_with_plan(), names=["Docker Lahore"])
+    state.customers = [
+        community("Docker Lahore", "https://meetup.com/docker-lahore"),
+        community("Kubernetes Karachi", "https://meetup.com/k8s-karachi"),
+    ]
+
+    await OneListStage(None, None, None, POLICY).run(state)
+
+    assert [c.name for c in state.customers if c.kind == "community"] == ["Kubernetes Karachi"]
+    assert state.removed["already_found"] == 1
+
+
+async def test_a_first_search_removes_nothing():
+    state = state_with_plan()
+    state.leads = [lead(domain="new.io")]
+
+    await OneListStage(None, None, None, POLICY).run(state)
+
+    assert "already_found" not in state.removed
