@@ -68,6 +68,7 @@ from app.jobs import refresh_funding_index as funding_index_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
+from app.net import web_access  # noqa: E402
 from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
 from app.pipelines.founder_customers.jobs import read_product as product_read_job  # noqa: E402
 from app.pipelines.industry_explore.jobs import (
@@ -89,6 +90,8 @@ PROFILES = {
     "dev": Profile("inroad_sourcing_dev", 3, "arq:sourcing-dev"),
     "acceptance": Profile("inroad_sourcing_acceptance", 13, "arq:sourcing-acceptance"),
     "validation": Profile("inroad_sourcing_validation", 11, "arq:sourcing-validation"),
+    # Every free collector on, for the job seeker's evidence coverage.
+    "signals": Profile("inroad_sourcing_signals", 6, "arq:sourcing-signals"),
 }
 MOCK_OLOSTEP_CALLS = 2
 # Flags this worker may run with. Everything else that ends in _enabled
@@ -105,7 +108,7 @@ ALLOWED_FLAGS = frozenset(
         # Local places: Overture Maps' public files, no key.
         "customer_search_places_enabled",
         "job_ingestion_enabled",
-        # Validated end to end (docs/signals/DESIGN.md section 19): reads the
+        # Validated end to end: reads the
         # public HN API and company homepages, robots.txt first.
         "hn_intake_enabled",
         "hn_job_intake_enabled",
@@ -127,6 +130,53 @@ ALLOWED_FLAGS = frozenset(
         # Explore the industry: seeds and builds industries people asked for,
         # under the refresh policy's own call caps.
         "industry_explore_enabled",
+    }
+)
+# The signals profile also runs every keyless collector and the opportunity
+# index. GDELT and the signal discovery fallback stay off: neither has passed
+# its gates.
+SIGNALS_FLAGS = ALLOWED_FLAGS | frozenset(
+    {
+        "opportunity_index_enabled",
+        "ats_refresh_enabled",
+        "register_processing_enabled",
+        "bluesky_intake_enabled",
+        "sec_edgar_intake_enabled",
+        "ireland_cro_intake_enabled",
+        "singapore_acra_intake_enabled",
+        "canada_corporations_intake_enabled",
+        "nl_ind_register_enabled",
+        "sbir_intake_enabled",
+        "yc_intake_enabled",
+        "betalist_intake_enabled",
+        "norway_brreg_intake_enabled",
+        "finland_prh_intake_enabled",
+        "czech_ares_intake_enabled",
+        "estonia_ariregister_intake_enabled",
+        "gleif_lei_intake_enabled",
+        "eu_cordis_intake_enabled",
+        "us_usaspending_intake_enabled",
+        "eu_ted_intake_enabled",
+        "israel_companies_intake_enabled",
+        "eic_accelerator_intake_enabled",
+        "ats_board_list_intake_enabled",
+        "nih_reporter_intake_enabled",
+        "innovate_uk_intake_enabled",
+        "wikidata_founders_intake_enabled",
+        "remotive_jobs_intake_enabled",
+        "remoteok_jobs_intake_enabled",
+        "yc_founders_enabled",
+        "hn_hiring_contacts_enabled",
+        "jobboard_deutschland_intake_enabled",
+        "jobtech_se_intake_enabled",
+        "weworkremotely_intake_enabled",
+        "himalayas_intake_enabled",
+        "jobicy_intake_enabled",
+        "workingnomads_intake_enabled",
+        "myjobmag_intake_enabled",
+        "nodesk_intake_enabled",
+        "landingjobs_intake_enabled",
+        "workinluxembourg_jobs_enabled",
     }
 )
 MAX_LLM_CALLS_CAP = 40
@@ -224,7 +274,7 @@ class FixtureExtractionProvider:
         )
 
 
-def problems_for(profile: Profile) -> list[str]:
+def problems_for(profile: Profile, *, allowed: frozenset[str] = ALLOWED_FLAGS) -> list[str]:
     problems = []
     url = urlsplit(settings.database_url)
     if url.hostname not in ("localhost", "127.0.0.1"):
@@ -236,13 +286,21 @@ def problems_for(profile: Profile) -> list[str]:
     if settings.arq_queue_name != profile.queue:
         problems.append(f"ARQ_QUEUE_NAME must be {profile.queue}")
     for name in type(settings).model_fields:
-        if name.endswith("_enabled") and name not in ALLOWED_FLAGS and getattr(settings, name):
+        if name.endswith("_enabled") and name not in allowed and getattr(settings, name):
             problems.append(f"{name} must stay off for the local worker")
     return problems
 
 
+def _job_name(job: Any) -> str:
+    return getattr(job, "name", None) or job.__name__
+
+
 def build_worker(
-    *, mock_olostep: bool, extraction: str = "stub", max_llm_calls: int = MAX_LLM_CALLS_CAP
+    *,
+    mock_olostep: bool,
+    extraction: str = "stub",
+    max_llm_calls: int = MAX_LLM_CALLS_CAP,
+    every_cron: bool = False,
 ) -> Worker:
     limits = replace(
         TEST_LIMITS,
@@ -273,89 +331,105 @@ def build_worker(
     async def shutdown(ctx: dict[str, Any]) -> None:
         await shutdown_redis_pool()
 
+    crons = [
+        cron(
+            research_job.recover_research_runs,
+            minute=set(range(0, 60, research_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            discovery_job.recover_discovery_runs,
+            minute=set(range(1, 60, discovery_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            customer_search_job.recover_customer_searches,
+            minute=set(range(2, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            product_read_job.recover_product_reads,
+            minute=set(range(4, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            signals_job.recover_signal_runs,
+            minute=set(range(0, 60, signals_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        cron(
+            people_job.recover_people_runs,
+            minute=set(range(0, 60, people_job.SWEEP_INTERVAL_MINUTES)),
+            run_at_startup=False,
+        ),
+        hn_intake_job.cron_job(),
+        hn_job_intake_job.cron_job(),
+        funding_index_job.cron_job(),
+        portfolio_intake_job.cron_job(),
+        refresh_job_index_job.cron_job(),
+        job_description_retention_job.cron_job(),
+        uk_register_job.cron_job(),
+        *industry_refresh_job.cron_jobs(),
+    ]
+    if every_cron:
+        # Each production cron re-checks its own flag, so adding them all is
+        # safe: problems_for() has already refused any flag not allowed here.
+        from app.jobs.worker import WorkerSettings
+
+        have = {job.name for job in crons}
+        crons += [job for job in WorkerSettings.cron_jobs if job.name not in have]
+
+    functions: list[Any] = [
+        func(
+            research_job.research_company,
+            name=RESEARCH_JOB_NAME,
+            timeout=research_job.JOB_TIMEOUT_SECONDS,
+            max_tries=research_job.JOB_MAX_TRIES,
+        ),
+        signals_job.collect_company_signals,
+        func(
+            discovery_job.discover_companies,
+            timeout=discovery_job.JOB_TIMEOUT_SECONDS,
+            max_tries=2,
+        ),
+        func(
+            customer_search_job.find_customers,
+            timeout=customer_search_job.JOB_TIMEOUT_SECONDS,
+            max_tries=2,
+        ),
+        func(
+            product_read_job.read_product,
+            timeout=product_read_job.JOB_TIMEOUT_SECONDS,
+            max_tries=2,
+        ),
+        # Explore the industry: the seed of an asked-for industry, then its
+        # build. Retries belong to the refresh row's claim, not arq.
+        func(
+            industry_refresh_job.refresh_industry,
+            timeout=industry_refresh_job.JOB_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
+        func(
+            industry_seed_job.seed_industry,
+            timeout=industry_seed_job.SEED_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
+        func(
+            people_job.collect_company_people,
+            name=people_job.JOB_NAME,
+            timeout=people_job.JOB_TIMEOUT_SECONDS,
+            max_tries=people_job.JOB_MAX_TRIES,
+        ),
+    ]
+    if every_cron:
+        # The production sweeps enqueue these (find_people, ...): register them
+        # too, or recovered jobs fail with "function not found".
+        named = {_job_name(f) for f in functions}
+        functions += [f for f in WorkerSettings.functions if _job_name(f) not in named]
+
     return Worker(
-        functions=[
-            func(
-                research_job.research_company,
-                name=RESEARCH_JOB_NAME,
-                timeout=research_job.JOB_TIMEOUT_SECONDS,
-                max_tries=research_job.JOB_MAX_TRIES,
-            ),
-            signals_job.collect_company_signals,
-            func(
-                discovery_job.discover_companies,
-                timeout=discovery_job.JOB_TIMEOUT_SECONDS,
-                max_tries=2,
-            ),
-            func(
-                customer_search_job.find_customers,
-                timeout=customer_search_job.JOB_TIMEOUT_SECONDS,
-                max_tries=2,
-            ),
-            func(
-                product_read_job.read_product,
-                timeout=product_read_job.JOB_TIMEOUT_SECONDS,
-                max_tries=2,
-            ),
-            # Explore the industry: the seed of an asked-for industry, then its
-            # build. Retries belong to the refresh row's claim, not arq.
-            func(
-                industry_refresh_job.refresh_industry,
-                timeout=industry_refresh_job.JOB_TIMEOUT_SECONDS,
-                max_tries=1,
-            ),
-            func(
-                industry_seed_job.seed_industry,
-                timeout=industry_seed_job.SEED_TIMEOUT_SECONDS,
-                max_tries=1,
-            ),
-            func(
-                people_job.collect_company_people,
-                name=people_job.JOB_NAME,
-                timeout=people_job.JOB_TIMEOUT_SECONDS,
-                max_tries=people_job.JOB_MAX_TRIES,
-            ),
-        ],
-        cron_jobs=[
-            cron(
-                research_job.recover_research_runs,
-                minute=set(range(0, 60, research_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            cron(
-                discovery_job.recover_discovery_runs,
-                minute=set(range(1, 60, discovery_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            cron(
-                customer_search_job.recover_customer_searches,
-                minute=set(range(2, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            cron(
-                product_read_job.recover_product_reads,
-                minute=set(range(4, 60, customer_search_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            cron(
-                signals_job.recover_signal_runs,
-                minute=set(range(0, 60, signals_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            cron(
-                people_job.recover_people_runs,
-                minute=set(range(0, 60, people_job.SWEEP_INTERVAL_MINUTES)),
-                run_at_startup=False,
-            ),
-            hn_intake_job.cron_job(),
-            hn_job_intake_job.cron_job(),
-            funding_index_job.cron_job(),
-            portfolio_intake_job.cron_job(),
-            refresh_job_index_job.cron_job(),
-            job_description_retention_job.cron_job(),
-            uk_register_job.cron_job(),
-            *industry_refresh_job.cron_jobs(),
-        ],
+        functions=functions,
+        cron_jobs=crons,
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),
         on_startup=startup,
@@ -366,9 +440,14 @@ def build_worker(
     )
 
 
+def _use_olostep(build: Any) -> None:
+    """Every job's Olostep in the shared web pool is built by `build` instead."""
+    spec = web_access.PROVIDERS["olostep"]
+    web_access.PROVIDERS["olostep"] = replace(spec, build=build)
+
+
 def install_cassette(cassette: Cassette) -> None:
-    research_job.OlostepClient = client_factory(cassette, research_job.OlostepClient)  # type: ignore[assignment,misc]
-    discovery_job._client = client_factory(cassette, discovery_job._client)  # type: ignore[assignment,assignment]
+    _use_olostep(client_factory(cassette, web_access.PROVIDERS["olostep"].build))
     if cassette.mode == "replay" and not settings.olostep_api_key.get_secret_value():
         settings.olostep_api_key = SecretStr("replay")
 
@@ -439,8 +518,7 @@ def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
     if extraction == "stub":
         research_job.GeminiProvider = lambda **_: StubExtractionProvider()  # type: ignore[assignment,misc]
     if mock_olostep:
-        research_job.OlostepClient = MockOlostep  # type: ignore[assignment,misc]
-        discovery_job._client = lambda budget: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
+        _use_olostep(MockOlostep)
         discovery_job._scanner = MockBoards  # type: ignore[assignment]
         discovery_job.PageReader = lambda *_args: MockPages()  # type: ignore[assignment,misc]
         if not settings.olostep_api_key.get_secret_value():
@@ -461,7 +539,8 @@ async def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="run the checks only")
     args = parser.parse_args(argv)
     profile = PROFILES[args.profile]
-    problems = problems_for(profile)
+    every_cron = args.profile == "signals"
+    problems = problems_for(profile, allowed=SIGNALS_FLAGS if every_cron else ALLOWED_FLAGS)
     if args.extraction in ("gemini", "llm"):
         if args.extraction == "gemini" and not (settings.gemini_api_key and settings.gemini_model):
             problems.append("--extraction gemini needs GEMINI_API_KEY and GEMINI_MODEL")
@@ -503,6 +582,8 @@ async def main(argv: list[str] | None = None) -> int:
             ("people", settings.people_collection_enabled),
             ("hn", settings.hn_intake_enabled),
             ("hn-jobs", settings.hn_job_intake_enabled),
+            ("opportunity-index", settings.opportunity_index_enabled),
+            ("register-processing", settings.register_processing_enabled),
         )
         if on
     ]
@@ -517,8 +598,13 @@ async def main(argv: list[str] | None = None) -> int:
         install_cassette(
             Cassette(args.olostep_cassette, args.cassette_mode, max_live=args.max_live_calls)
         )
+    if every_cron:
+        print(f"olostep daily cap: {settings.olostep_max_calls_per_day or 'none'}")
     worker = build_worker(
-        mock_olostep=args.mock_olostep, extraction=args.extraction, max_llm_calls=args.max_llm_calls
+        mock_olostep=args.mock_olostep,
+        extraction=args.extraction,
+        max_llm_calls=args.max_llm_calls,
+        every_cron=every_cron,
     )
     try:
         await worker.async_run()

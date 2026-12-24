@@ -1,5 +1,4 @@
-"""Read-time currency for people observations (PR #8). Pure. See
-docs/people/DESIGN.md section 7A.
+"""Read-time currency for people observations. Pure.
 
 Never stored, so nothing goes stale silently and no expiry job is needed.
 The default is "not current" whenever anything is unknown, and every

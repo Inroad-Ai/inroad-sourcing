@@ -5,7 +5,7 @@ Revises: 5c9ffcd6464b
 Create Date: 2026-10-21 12:08:04.428983
 
 
-PR #7 Stage 3: the first-party source registry, `signal_sources`. Purely
+: the first-party source registry, `signal_sources`. Purely
 additive, sourcing schema only; its one foreign key is to
 signal_collection_states (domain, provider) - no other table changes.
 Operational state (which feeds and listing pages a company has, and how

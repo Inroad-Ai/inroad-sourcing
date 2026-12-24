@@ -1,9 +1,10 @@
-"""The people-run dispatcher (PR #8 Stage 5, docs/people/DESIGN.md sections
-11.3, 11.4 and 22.3). The only code that creates a people run or puts one on
+"""The people-run dispatcher. The only code that creates a people run or puts one on
 the queue:
 
-- `dispatch_people_run`, called by the authenticated create route (and by
-  nothing else), creates or returns the caller's run and enqueues it;
+- `dispatch_people_run`, called by the authenticated create route, creates
+  or returns the caller's run and enqueues it;
+- `create_inline_run`, called by the customer search, creates the run for a
+  collection that search runs itself, in its own process, and queues nothing;
 - `redispatch_runs`, called by the recovery sweep, re-enqueues runs that
   already exist (`CompanyPeopleService.recover` selects them) - it never
   creates one.
@@ -142,6 +143,22 @@ async def dispatch_people_run(
         await db.refresh(refreshed)
         run = refreshed
     return run, True
+
+
+async def create_inline_run(db: AsyncSession, *, request_id: str, domain: str) -> PeopleRun:
+    """The run for a collection the customer search runs itself, keyed by
+    `customer-search/<search id>/<domain>`. Refuses a suppressed domain before
+    a run exists, like `dispatch_people_run`. Nothing is queued: the caller
+    runs `CompanyPeopleService.run` at once, and a run it cannot finish is
+    re-offered by the recovery sweep."""
+    normalized = people_domain(domain)
+    if await ledger.domain_suppressed(db, normalized):
+        raise AppError(
+            "domain_suppressed", "This company has opted out of collection.", status_code=409
+        )
+    run, _ = await run_db.create_or_get_existing(db, request_id=request_id, domain=normalized)
+    await db.commit()
+    return _same_domain(run, normalized)
 
 
 def _same_domain(run: PeopleRun, domain: str) -> PeopleRun:

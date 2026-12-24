@@ -1,6 +1,5 @@
-"""Deterministic people extraction from one first-party page (PR #8 Stage 3).
-Pure: HTML in, typed candidates out - no network, no database, no LLM. See
-docs/people/DESIGN.md sections 5 and 6.2.
+"""Deterministic people extraction from one first-party page.
+Pure: HTML in, typed candidates out - no network, no database, no LLM.
 
 Three methods, in order: JSON-LD Person data, schema.org/Person microdata,
 and repeated cards (two or more sibling elements of the same shape, each
@@ -83,6 +82,17 @@ _EXCLUDED_SECTION = re.compile(
     re.IGNORECASE,
 )
 _BOARD_SECTION = re.compile(r"\b(board of directors|board members|our board|board)\b", re.I)
+# The company's own leaders, although the heading says "board".
+_MANAGEMENT_BOARD = re.compile(
+    r"(?<!non-)(?<!non )\b(management board|executive board|board of management)\b", re.I
+)
+# A heading for a group of the company's own people. It ends the section above
+# it even when it reads like a person's name ("Global Leadership").
+_STAFF_SECTION = re.compile(
+    r"\b(leadership|leaders|managers|management|executives?|executive team|"
+    r"our team|the team|founders?)\b",
+    re.I,
+)
 _ADVISOR_SECTION = re.compile(r"\b(advisors?|advisers?|advisory (board|council))\b", re.I)
 _TITLE_CLASS = re.compile(r"title|role|position|job|designation", re.IGNORECASE)
 _NAME_CLASS = re.compile(r"name", re.IGNORECASE)
@@ -94,9 +104,9 @@ _SPACES = re.compile(r"\s+")
 
 
 class PageCompleteness(StrEnum):
-    """How far one fetched page can be trusted as a full listing (Stage 4).
+    """How far one fetched page can be trusted as a full listing.
     Only CONFIDENT pages are `complete` - the only ones that can count a
-    previously listed person as absent (DESIGN.md section 21)."""
+    previously listed person as absent."""
 
     # A supported people structure, at least one accepted person, the whole
     # page read, no extraction cap hit.
@@ -281,8 +291,12 @@ def _section_kind(element: Tag) -> AffiliationKind | None:
             return None
         if _ADVISOR_SECTION.search(text):
             return AffiliationKind.ADVISOR
+        if _MANAGEMENT_BOARD.search(text):
+            return AffiliationKind.STAFF
         if _BOARD_SECTION.search(text):
             return AffiliationKind.BOARD
+        if _STAFF_SECTION.search(text):
+            return AffiliationKind.STAFF
         if _is_name_line(text, ()) is None:
             return AffiliationKind.STAFF
     return AffiliationKind.STAFF

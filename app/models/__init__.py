@@ -42,6 +42,8 @@ from app.models.signal_status_event import SignalStatusEvent
 from app.models.source_document import SourceDocument
 from app.models.structured_fact import StructuredFact
 from app.models.uk_sponsor import UkLicensedSponsor
+from app.models.web_finding import WebFinding
+from app.models.web_page import WebPage
 from app.pipelines.founder_customers.models.customer_search import CustomerSearch
 from app.pipelines.founder_customers.models.place import Place, PlaceArea
 from app.pipelines.founder_customers.models.product_read import ProductRead
@@ -53,6 +55,10 @@ from app.pipelines.industry_explore.models.industry_company import (
 from app.pipelines.industry_explore.models.industry_definition import IndustryDefinition
 from app.pipelines.industry_explore.models.industry_news_hit import IndustryNewsHit
 from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh
+from app.pipelines.job_seeker.models.opportunity import (
+    OpportunityEvidence,
+    OpportunityIndexProgress,
+)
 from app.pipelines.people_search.models.people_search import PeopleSearch
 
 __all__ = [
@@ -92,6 +98,8 @@ __all__ = [
     "PeoplePageRevision",
     "PeopleProviderAttempt",
     "PeopleRun",
+    "OpportunityEvidence",
+    "OpportunityIndexProgress",
     "PeopleSearch",
     "PeopleSuppressionRow",
     "Person",
@@ -100,6 +108,8 @@ __all__ = [
     "PersonRole",
     "RegisterDiscovery",
     "ResearchRun",
+    "WebFinding",
+    "WebPage",
     "SignalCollectionState",
     "SignalEvidence",
     "SignalIdentityResolution",

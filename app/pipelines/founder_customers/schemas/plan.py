@@ -29,11 +29,30 @@ class TypePlan(BaseModel):
     web_queries: list[str] = Field(default_factory=list)
 
 
+class SearchChoice(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    use: bool = True
+    # One short sentence, shown to the founder and kept for the run's notes.
+    why: str = ""
+
+
 class SearchPlan(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    # Which of the seven searches fit this product (core/searches.py). Empty
+    # only for a plan nobody made through steps/plan/rules.py.
+    searches: list[SearchChoice] = Field(default_factory=list)
     competitor_queries: list[str] = Field(default_factory=list)
     customer_types: list[TypePlan] = Field(default_factory=list)
     # "model" when the model wrote it, "fallback" when it was built from the
     # founder's own words because the model was unavailable.
     source: Literal["model", "fallback"] = "model"
+
+    def is_on(self, name: str) -> bool:
+        """Whether a search may run. A plan with no choices recorded leaves
+        every search on."""
+        if not self.searches:
+            return True
+        return any(choice.name == name and choice.use for choice in self.searches)

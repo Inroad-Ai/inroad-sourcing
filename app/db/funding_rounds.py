@@ -209,7 +209,12 @@ def has_active_source() -> Any:
 
 
 async def list_rounds(
-    db: AsyncSession, *, since: date, after: tuple[date, UUID] | None, limit: int
+    db: AsyncSession,
+    *,
+    since: date,
+    after: tuple[date, UUID] | None,
+    limit: int,
+    domains: list[str] | None = None,
 ) -> list[RoundRow]:
     """Rounds announced on or after `since`, newest first, that an active
     signal still reports (an invalidated report takes its round with it)."""
@@ -222,6 +227,8 @@ async def list_rounds(
         FundingRound.announced_on,
         FundingRound.date_basis,
     ).where(FundingRound.announced_on >= since, has_active_source())
+    if domains:
+        query = query.where(FundingRound.domain.in_(domains))
     if after is not None:
         query = query.where(tuple_(FundingRound.announced_on, FundingRound.id) < tuple_(*after))
     query = query.order_by(FundingRound.announced_on.desc(), FundingRound.id.desc()).limit(limit)

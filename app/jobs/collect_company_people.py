@@ -1,5 +1,4 @@
-"""arq jobs for people runs (PR #8 Stage 5, docs/people/DESIGN.md section
-11.4). Thin: CompanyPeopleService (Stage 4) owns claiming, the fenced
+"""arq jobs for people runs. Thin: CompanyPeopleService owns claiming, the fenced
 lease, attestation, suppression, persistence and the verdict, and none of
 that is repeated or bypassed here.
 

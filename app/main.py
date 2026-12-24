@@ -22,6 +22,7 @@ from app.api import (
     health,
     register_discoveries,
     visa_sponsors,
+    web,
 )
 from app.core.database import engine
 from app.core.errors import AppError, error_body
@@ -33,6 +34,7 @@ from app.core.settings import settings
 from app.pipelines.founder_customers.api import product_routes as product_reads
 from app.pipelines.founder_customers.api import routes as customer_searches
 from app.pipelines.industry_explore.api import routes as industries
+from app.pipelines.job_seeker.api import routes as opportunities
 from app.pipelines.people_search.api import routes as people_searches
 
 configure_logging()
@@ -66,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(product_reads.router)
     app.include_router(people_searches.router)
     app.include_router(industries.router)
+    app.include_router(opportunities.router)
     app.include_router(company_signals.router)
     app.include_router(funding_rounds.router)
     app.include_router(company_backers.router)
@@ -73,9 +76,9 @@ def create_app() -> FastAPI:
     app.include_router(register_discoveries.router)
     app.include_router(companies.router)
     app.include_router(visa_sponsors.router)
-    # Always mounted: without configured A-03 keys every people route
-    # answers 503, so a public probe sees a refusal, not an absent route
-    # (DESIGN.md 26).
+    app.include_router(web.router)
+    # Always mounted: without configured keys every people route
+    # answers 503, so a public probe sees a refusal, not an absent route.
     app.include_router(company_people.router)
 
     @app.exception_handler(AppError)

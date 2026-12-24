@@ -15,7 +15,6 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import company_discovery_run as discovery_db
 from app.db import job_ingest as job_ingest_db
@@ -39,12 +38,13 @@ from app.domain.job_board import (
     JobBoardPolicy,
 )
 from app.domain.llm import LLMCallBudget
-from app.domain.olostep import OlostepCallBudget
+from app.domain.olostep import OlostepAuthError, OlostepCallBudget
 from app.domain.runtime_search import RuntimeSearchPolicy
 from app.jobs.described_jobs import DbDescribedJobs
 from app.llm.gemini_provider import GeminiProvider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.services.candidate_proof import PageReader, RecordScan
 from app.services.company_discovery import (
     CompanyDiscoveryService,
@@ -80,15 +80,13 @@ def _sessions():
     return async_session_factory()
 
 
-def _client(budget: OlostepCallBudget, redis: Any = None) -> OlostepClient:
-    """Looked up at call time so the local worker can swap in a mock."""
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-    )
+def _client(budget: OlostepCallBudget, redis: Any = None) -> WebAccess:
+    """The shared web pool. Looked up at call time so the local worker can swap
+    in a mock. Callers check web_configured() first."""
+    web = web_access.open_web(redis, budget)
+    if web is None:
+        raise OlostepAuthError("no web provider key")
+    return web
 
 
 def _request(payload: dict[str, Any]) -> DiscoveryRequest:
@@ -189,7 +187,7 @@ def _recorder(claim: discovery_db.DiscoveryClaim) -> RecordScan:
     return record
 
 
-def new_client(budget: OlostepCallBudget, redis: Any = None) -> OlostepClient:
+def new_client(budget: OlostepCallBudget, redis: Any = None) -> WebAccess:
     """For other jobs that run discovery: the same client, under their budget."""
     return _client(budget, redis)
 
@@ -201,7 +199,7 @@ def new_page_fetcher() -> SafeFetcher:
 
 def build_service(
     *,
-    client: OlostepClient,
+    client: WebAccess,
     budget: OlostepCallBudget,
     redis: Any,
     page_fetcher: SafeFetcher,
@@ -244,7 +242,7 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
     if not settings.company_discovery_enabled:
         await fail(DiscoveryErrorCode.COLLECTION_DISABLED)
         return
-    if not settings.olostep_api_key.get_secret_value():
+    if not web_access.web_configured():
         await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE)
         return
 

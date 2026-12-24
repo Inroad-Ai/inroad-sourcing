@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
-from app.pipelines.people_search.core import progress
+from app.pipelines.people_search.core import cancel, partial, progress
 from app.pipelines.people_search.core.policy import PEOPLE_SEARCH_JOB_NAME, people_search_job_id
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.models.people_search import PeopleSearch
@@ -29,7 +29,11 @@ from app.schemas.research_run import ResearchRunError, ResearchRunStatus
 
 logger = logging.getLogger(__name__)
 
+_RUNNING = {ResearchRunStatus.pending, ResearchRunStatus.running}
 _NOT_FOUND = AppError("people_search_not_found", "People search not found", status_code=404)
+_CANNOT_STOP = AppError(
+    "people_search_cannot_stop", "The search cannot be stopped right now.", status_code=503
+)
 _DISABLED = AppError("people_search_disabled", "People search is turned off.", status_code=503)
 _QUOTA_UNAVAILABLE = AppError(
     "quota_unavailable", "Request quotas cannot be checked right now.", status_code=503
@@ -93,6 +97,23 @@ async def start_search(
     return to_result(search)
 
 
+async def cancel_search(
+    db: AsyncSession, *, caller: ServiceCaller, search_id: UUID
+) -> PeopleSearchResult:
+    """Asks a queued or running search to stop. It ends soon after as completed,
+    with whoever it had found. A finished search is returned as it is."""
+    search = await search_db.get_for_caller(db, caller_service=caller.service, search_id=search_id)
+    if search is None:
+        raise _NOT_FOUND
+    if ResearchRunStatus(search.status) in _RUNNING:
+        try:
+            await cancel.request(get_redis_pool(), str(search.id))
+        except Exception:
+            logger.warning("people_search.cancel_unavailable")
+            raise _CANNOT_STOP from None
+    return to_result(search)
+
+
 async def get_search(
     db: AsyncSession, *, caller: ServiceCaller, search_id: UUID
 ) -> PeopleSearchResult:
@@ -104,6 +125,11 @@ async def get_search(
         result.progress = await progress.read(get_redis_pool(), str(search.id))
     except Exception:  # noqa: BLE001 - progress is a view; the search reads without it
         logger.warning("people_search.progress_unreadable")
+    if result.status in _RUNNING:
+        try:
+            result.partial_people = await partial.read(get_redis_pool(), str(search.id))
+        except Exception:  # noqa: BLE001 - a preview; the search reads without it
+            logger.warning("people_search.partial_unreadable")
     return result
 
 

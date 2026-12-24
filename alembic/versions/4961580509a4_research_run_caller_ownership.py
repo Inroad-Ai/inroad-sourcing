@@ -4,7 +4,7 @@ Revision ID: 4961580509a4
 Revises: 796520d6c692
 Create Date: 2026-10-23 12:00:00.000000
 
-A research run now belongs to the A-03 service that created it.
+A research run now belongs to the service that created it.
 
 - `caller_service` (the verified token subject), backfilled to `inroad-api`:
   every run that exists predates caller identity, and `inroad-api` is the

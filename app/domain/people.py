@@ -1,7 +1,7 @@
-"""Domain contracts for people and contact evidence (PR #8). Pure: no
-SQLAlchemy, httpx, Pydantic or Redis. See docs/people/DESIGN.md.
+"""Domain contracts for people and contact evidence. Pure: no
+SQLAlchemy, httpx, Pydantic or Redis.
 
-Four concepts are kept apart on purpose (DESIGN.md section 4): a person
+Four concepts are kept apart on purpose: a person
 (an identity, scoped to one domain), their affiliation with that domain,
 the roles a page gave them, and the contact channels a page published for
 them. A title is a dated observation of a role, never a property of the
@@ -26,7 +26,7 @@ from app.domain.people_attestation import PageAttestation
 
 class PeopleProvider(StrEnum):
     # The only provider. A vendor provider is deliberately not a member
-    # (DESIGN.md D1): vendor results would be user-private and must never
+    #: vendor results would be user-private and must never
     # enter the shared sourcing tables.
     FIRST_PARTY = "first_party"
 
@@ -35,7 +35,7 @@ class AffiliationKind(StrEnum):
     STAFF = "staff"
     BOARD = "board"
     # Only under an explicit first-party "Advisors"/"Advisory board"
-    # section - never inferred from a title word (DESIGN.md D10).
+    # section - never inferred from a title word.
     ADVISOR = "advisor"
 
 
@@ -127,7 +127,7 @@ class Currency(StrEnum):
     NO_LONGER_LISTED = "no_longer_listed"
 
 
-# Text limits. Persistence mirrors these with CHECK constraints (Stage 2).
+# Text limits. Persistence mirrors these with CHECK constraints.
 MAX_DISPLAY_NAME_CHARS = 120
 MAX_TITLE_CHARS = 200
 MAX_EMAIL_CHARS = 254
@@ -137,8 +137,8 @@ MAX_EXCERPT_CHARS = 300
 MAX_EXCERPTS_PER_TARGET = 2
 MAX_CHANNELS_PER_PERSON = 3
 
-# Bumped on any extraction rule change (Stage 3), with negative tests.
-PEOPLE_EXTRACTOR_VERSION = "v1"
+# Bumped on any extraction rule change, with negative tests.
+PEOPLE_EXTRACTOR_VERSION = "v2"
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 

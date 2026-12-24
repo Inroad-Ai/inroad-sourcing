@@ -1,4 +1,4 @@
-"""arq jobs for company-signal runs (PR #7 Stage 5).
+"""arq jobs for company-signal runs.
 
 collect_company_signals(run_id) - the run itself:
 1. Claim the run atomically (app/db/signal_run.claim_run): pending ->

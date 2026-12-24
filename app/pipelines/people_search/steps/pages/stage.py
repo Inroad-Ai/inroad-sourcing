@@ -71,17 +71,30 @@ class PagesStage:
         calls_left = max(0, self._budget.max_calls - self._budget.calls)
         people_hits = people_hits[: min(reads, calls_left * per_call)]
 
+        # Read and name a few pages at a time, so people show up as the search
+        # goes and a stopped search keeps the ones already named.
         read: list[tuple[Hit, str, datetime]] = []
         for hit in people_hits:
+            if await state.should_stop():
+                break
             text = await self._pages.read(hit.url)
             if text:
                 read.append((hit, text, self._clock()))
-        for start in range(0, len(read), per_call):
-            batch = read[start : start + per_call]
-            if not await self._name_people(state, batch):
-                break
-            self._mark_team_pages_read(state, batch)
+            if len(read) == per_call:
+                named = await self._name_batch(state, read)
+                read = []
+                if not named:
+                    break
+        if read and not await state.should_stop():
+            await self._name_batch(state, read)
         await self._list_companies(state, reads - len(people_hits))
+
+    async def _name_batch(self, state: SearchState, batch: list[tuple[Hit, str, datetime]]) -> bool:
+        if not await self._name_people(state, batch):
+            return False
+        self._mark_team_pages_read(state, batch)
+        await state.share_found()
+        return True
 
     @staticmethod
     def _mark_team_pages_read(state: SearchState, batch: list[tuple[Hit, str, datetime]]) -> None:
@@ -149,7 +162,7 @@ class PagesStage:
         room = self._policy.max_companies_per_round - len(state.companies)
         known = {c.domain for c in state.companies} | {d.lower() for d in state.brief.skip_domains}
         for hit in [h for h in state.hits if h.kind == "list"][: max(0, reads_left)]:
-            if room <= 0:
+            if room <= 0 or await state.should_stop():
                 return
             text = await self._pages.read(hit.url)
             if not text:

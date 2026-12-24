@@ -1,6 +1,6 @@
 """G4.5 / D21: a caller of the persistence API cannot manufacture qualifying
 page observations (absence evidence) without a real fetch in the attempt
-it writes under (DESIGN.md sections 24 and 25).
+it writes under.
 
 - the attestor itself: binding, tampering, replay, page swaps, lifetime;
 - the provider: only confidently and fully parsed pages it fetched are
@@ -304,7 +304,7 @@ async def test_swapped_or_modified_pages_are_refused(people):
     lease, attestor = await attempt(people, domain)
     result = await collect(domain, TWO, at=NOW, attestor=attestor)
     versioned = replace(
-        result.batch, pages=tuple(replace(p, extractor_version="v2") for p in result.batch.pages)
+        result.batch, pages=tuple(replace(p, extractor_version="v3") for p in result.batch.pages)
     )
     applied = await people.apply(lease, versioned, report=result.report, attestor=attestor)
     assert applied.page_observations_recorded == 0 and applied.page_observations_unattested == 1

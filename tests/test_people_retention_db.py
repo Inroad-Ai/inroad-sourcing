@@ -1,4 +1,4 @@
-"""Retention purge on real Postgres (DESIGN.md 8.3; D5 provisional): the
+"""Retention purge on real Postgres: the
 90-day ceiling, dependent cleanup, chunking, interrupted and repeated
 runs, verification, and parity with the Stage 1 policy."""
 

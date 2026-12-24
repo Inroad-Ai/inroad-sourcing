@@ -1,5 +1,5 @@
-"""First-party people provider (PR #8 Stage 3). The only people code that
-touches the network. See docs/people/DESIGN.md section 6.
+"""First-party people provider. The only people code that
+touches the network.
 
 One collection, for one domain:
 1. Site, robots first. robots.txt is read before anything else, from the

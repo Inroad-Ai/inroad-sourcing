@@ -1,4 +1,4 @@
-"""HTTP layer for /v1/people-searches. A-03 authentication with the research
+"""HTTP layer for /v1/people-searches. authentication with the research
 scopes and caller allow-lists, then the per-caller quota, then the body. No
 business logic here; see service.py."""
 
@@ -61,6 +61,16 @@ async def create_people_search(
         errors = exc.errors(include_url=False, include_input=False, include_context=False)
         raise RequestValidationError(errors) from None
     return await service.start_search(db, caller=caller, body=body)
+
+
+# Stopping spends nothing, so it is not counted against the create quota.
+@router.post("/{search_id}/cancel", response_model=PeopleSearchResult, status_code=202)
+async def cancel_people_search(
+    search_id: UUID,
+    caller: ServiceCaller = Depends(_collect_caller),
+    db: AsyncSession = Depends(get_db),
+) -> PeopleSearchResult:
+    return await service.cancel_search(db, caller=caller, search_id=search_id)
 
 
 @router.get("/{search_id}", response_model=PeopleSearchResult)

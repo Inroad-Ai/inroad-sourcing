@@ -1,4 +1,4 @@
-"""People batch persistence on real Postgres (DESIGN.md sections 7, 8, 11):
+"""People batch persistence on real Postgres:
 fencing, idempotency, order safety, identity quarantine, channel
 separation, suppression inside the write transaction, absences and
 rollback."""

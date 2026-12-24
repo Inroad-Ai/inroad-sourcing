@@ -4,6 +4,7 @@ company come from the page or the site."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.domain.llm import LLMCallBudget
@@ -81,6 +82,33 @@ async def _run(model, hits=HITS, *, reads: int = 10, llm_budget=None, round_=0, 
     await stage.run(state)
     await client.aclose()
     return state, fake
+
+
+async def test_a_stopped_search_reads_no_more_pages_and_keeps_who_was_named():
+    shared: list[int] = []
+    fake = OlostepFake(pages=pages_by_url())
+    budget = OlostepCallBudget(10)
+    client = fake.client(budget)
+    budget_llm = LLMCallBudget(4)
+    model = FakeModel()
+    model.budget = budget_llm
+    state = SearchState(brief=brief(), hits=list(HITS))
+    state.roles = ["Product Manager"]
+
+    async def share():
+        shared.append(len(state.people))
+
+    async def stop():
+        return bool(shared)  # asked to stop once the first people are shown
+
+    state.share, state.stop_requested = share, stop
+    policy = replace(POLICY, max_pages_per_llm_call=1)
+    stage = PagesStage(PageReads(client, budget), model, budget_llm, policy)
+    await stage.run(state)
+    await client.aclose()
+
+    assert state.cancelled and state.people
+    assert fake.count("scrapes") == 1
 
 
 async def test_an_invented_name_is_dropped_and_real_ones_keep_page_words():

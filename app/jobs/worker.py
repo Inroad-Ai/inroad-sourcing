@@ -83,6 +83,7 @@ from app.pipelines.industry_explore.jobs.seed_industry import (
     SEED_TIMEOUT_SECONDS,
     seed_industry,
 )
+from app.pipelines.job_seeker.jobs.project import cron_job as project_opportunities_cron
 from app.pipelines.people_search.jobs.find_people import (
     JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
 )
@@ -123,7 +124,7 @@ class WorkerSettings:
         # belong to the refresh row's claim, not arq.
         func(refresh_industry, timeout=INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS, max_tries=1),
         func(seed_industry, timeout=SEED_TIMEOUT_SECONDS, max_tries=1),
-        # People runs (PR #8): retries belong to the run's claim, not arq.
+        # People runs: retries belong to the run's claim, not arq.
         func(
             collect_company_people,
             name=PEOPLE_JOB_NAME,
@@ -215,6 +216,8 @@ class WorkerSettings:
         # Explore the industry: daily start (does nothing unless
         # INDUSTRY_EXPLORE_ENABLED) and the refresh recovery sweep.
         *industry_explore_cron_jobs(),
+        # Opportunity index projection: does nothing unless OPPORTUNITY_INDEX_ENABLED.
+        project_opportunities_cron(),
     ]
     on_startup = _on_startup
     on_shutdown = _on_shutdown

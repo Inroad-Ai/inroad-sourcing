@@ -1,4 +1,4 @@
-"""Pure domain types for ATS job-board ingestion (PR #6). No SQLAlchemy, no
+"""Pure domain types for ATS job-board ingestion. No SQLAlchemy, no
 httpx, no Pydantic - same contract as app/domain/website_discovery.py, so
 adapters, the orchestrator and persistence can all share these types
 without dragging in each other's concerns.

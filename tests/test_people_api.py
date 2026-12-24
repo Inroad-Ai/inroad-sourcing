@@ -1,11 +1,11 @@
-"""/v1/company-people (PR #8 Stage 5) over HTTP, on real Postgres and Redis.
+"""/v1/company-people over HTTP, on real Postgres and Redis.
 
 Two worlds:
-- production as it is: A-03 does not exist, so every route, under every
+- production as it is: does not exist, so every route, under every
   flag combination, ENV, peer address and header, answers 503
   `service_auth_unavailable` without touching the database, the queue or
   the quota;
-- with the test-only A-03 stand-in injected through a dependency
+- with the test-only stand-in injected through a dependency
   override: token, caller and scope failures, flags evaluated only after
   authentication, per-caller quotas, dispatch, run-status privacy, and
   the read path's suppression, currency, retention and minimization.
@@ -165,6 +165,12 @@ async def run_count(people: PeopleHarness, domain: str) -> int:
     )
 
 
+def _tampered(token: str) -> str:
+    # Always a different last character: overwriting with a fixed "00" left 1 in 256
+    # signatures unchanged, so the test failed at random.
+    return token[:-1] + ("1" if token.endswith("0") else "0")
+
+
 def code(response) -> str:
     return response.json()["error"]["code"]
 
@@ -262,7 +268,7 @@ async def test_routes_are_mounted_so_a_probe_sees_a_refusal_not_a_404(overrides)
     assert response.status_code == 503
 
 
-# --- with A-03 (test stand-in): authentication ---------------------------------------
+# --- with (test stand-in): authentication ---------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -271,7 +277,7 @@ async def test_routes_are_mounted_so_a_probe_sees_a_refusal_not_a_404(overrides)
         (lambda a: {}, 401, "missing_service_token"),
         (lambda a: {"Authorization": "Basic dXNlcjpwYXNz"}, 401, "invalid_service_token"),
         (lambda a: bearer("garbage"), 401, "invalid_service_token"),
-        (lambda a: bearer(a.token()[:-2] + "00"), 401, "invalid_service_token"),
+        (lambda a: bearer(_tampered(a.token())), 401, "invalid_service_token"),
         (lambda a: bearer(a.token(key=b"k" * 32)), 401, "invalid_service_token"),
         (lambda a: bearer(a.token(lifetime=timedelta(seconds=-60))), 401, "invalid_service_token"),
         (
@@ -665,7 +671,7 @@ async def test_read_serves_current_first_party_observations_only(people, authori
 async def test_read_drops_suppressed_people_and_channels_even_if_rows_remain(
     people, authority, flags
 ):
-    """Defense in depth (DESIGN.md 8.2 point 5): suppression rows inserted
+    """Defense in depth: suppression rows inserted
     directly, as if the write path had been bypassed, still filter reads."""
     flags()
     domain = people.domain()

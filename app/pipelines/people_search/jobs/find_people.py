@@ -13,14 +13,14 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
-from app.pipelines.people_search.core import progress
+from app.net.web_access import WebAccess
+from app.pipelines.people_search.core import cancel, partial, progress
 from app.pipelines.people_search.core.policy import (
     DEFAULT_PEOPLE_SEARCH_POLICY,
     PEOPLE_SEARCH_JOB_NAME,
@@ -36,9 +36,10 @@ from app.pipelines.people_search.core.runner import (
 )
 from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
-from app.pipelines.people_search.schemas.search import PeopleSearchBrief
+from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
+from app.services import web_pool
 
 logger = logging.getLogger(__name__)
 
@@ -67,17 +68,9 @@ def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
         return None
 
 
-def _olostep(budget: OlostepCallBudget, redis: Any) -> OlostepClient | None:
-    if not settings.olostep_api_key.get_secret_value():
-        return None
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-        max_attempts=2,
-    )
+def _olostep(budget: OlostepCallBudget, redis: Any) -> WebAccess | None:
+    """The shared web pool under this budget; None when no provider has a key."""
+    return web_access.open_web(redis, budget)
 
 
 def _github_fetcher() -> SafeFetcher | None:
@@ -168,9 +161,21 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await progress.append(redis, search_id, event)
 
+    async def keep_partial(people: list[FoundPerson]) -> None:
+        if redis is not None:
+            await partial.write(redis, search_id, people)
+
+    async def stop_requested() -> bool:
+        return redis is not None and await cancel.requested(redis, search_id)
+
     try:
         async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report)
+            state = await pipeline.run(
+                brief,
+                on_progress=report,
+                on_partial=keep_partial,
+                stop_requested=stop_requested,
+            )
     except TimeoutError:
         await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
         return
@@ -186,9 +191,12 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
                 logger.warning("people_search.close_failed")
 
     async with _sessions() as db:
+        result = result_to_dict(state)
         written = await search_db.complete_search(
-            db, claim=claim, result=result_to_dict(state), plan=plan_to_dict(state)
+            db, claim=claim, result=result, plan=plan_to_dict(state)
         )
+        if written:
+            await web_pool.keep_from_search(db, "people_search", result["companies"])
     logger.info(
         "people_search.completed" if written else "people_search.stale_result_discarded",
         extra={

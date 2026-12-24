@@ -16,17 +16,23 @@ class CustomerSearchPolicy:
     # and model calls once the stages exist.
     deadline_seconds: float = 600.0
     # Model requests for the whole search, every retry included: the plan,
-    # competitors, reading customer leads, and room for retries.
-    max_llm_calls: int = 8
+    # competitors, their investors, reading customer leads, and room for retries.
+    max_llm_calls: int = 11
     # Of those, the last ones only the final check may use. Without them, a
     # provider that keeps answering "busy" lets earlier retries spend it all,
     # and customers are saved unchecked.
-    reserved_decide_calls: int = 2
+    reserved_decide_calls: int = 4
     # Olostep searches for the whole search: 4 for competitors, 3 for
     # companies (max_customer_web_searches), 4 for groups and people.
     max_olostep_calls: int = 11
-    # Olostep page reads (1 credit each): competitors' customer pages.
-    max_page_reads: int = 6
+    # Olostep page reads (1 credit each): only to fill a gap, a competitor's
+    # page our fetcher read but that had no customers link or too few names.
+    max_page_reads: int = 10
+    # Olostep searches for a competitor whose customers page we could not
+    # find, and for a company's missing website. Each has its own budget so it
+    # can never spend what the main searches need.
+    max_customer_page_searches: int = 5
+    max_website_searches: int = 6
     # Company discovery's own Olostep budget, kept apart so it can't spend
     # what the other searches need.
     max_discovery_calls: int = 6
@@ -45,19 +51,34 @@ class CustomerSearchPolicy:
     max_competitor_sites: int = 20
     max_competitors: int = 10
     max_about_chars: int = 160
+    # Investors: one funding news search for each of the top competitors, with
+    # its own Olostep budget, then one model call reads every result at once.
+    max_investor_competitors: int = 6
+    max_investor_results: int = 5  # news results read per competitor
+    max_investor_snippet_chars: int = 300
+    max_investors: int = 15
+    # The investor call reads up to 30 news results at once, more than the
+    # shared default input limit holds; results past this are not sent.
+    investor_max_input: int = 20_000  # bytes, about 5,500 tokens
     # What the model reads of each result. 20 results must fit the provider's
     # input limit (LLM_MAX_INPUT_TOKENS, counted as bytes) with the prompt.
     max_title_chars: int = 100
     max_snippet_chars: int = 160
     # Customer candidates. Searches per source, then what is kept.
     max_customer_web_searches: int = 3
-    max_customer_page_competitors: int = 3
+    max_customer_page_competitors: int = 5
+    # Fewer names than this on a customers page means the page needs a browser.
+    min_page_names: int = 3
     max_names_per_page: int = 40
     max_github_searches: int = 3
     max_discovery_candidates: int = 10
     max_leads_per_search: int = 15  # rows read per phrase from our own data
     max_lead_results: int = 20  # web results the model reads
-    max_candidates: int = 40  # checked in step 6, which removes some
+    max_candidates: int = 60  # the one list, every company researched in step 6
+    # One search may fill at most this many of those places, so a big source
+    # cannot push the others out. Unused places go to the best of the rest.
+    max_per_search: int = 20
+    max_found_with: int = 5  # sources and queries kept for each customer
     # Of those, how many may be known only from a competitor's customer page.
     # Such pages show off famous names, which step 6 mostly removes as giants.
     max_customer_page_candidates: int = 10
@@ -87,7 +108,16 @@ class CustomerSearchPolicy:
     # Research and decide (step 6). Every shortlisted customer's site is read
     # once with no model, then one model call sees them all together, so that
     # one call gets its own, larger limits.
-    research_seconds: float = 60.0
+    research_seconds: float = 90.0
+    # The people on each customer's site, collected while the sites are read:
+    # this many companies at once, this long for all of them.
+    people_at_once: int = 8
+    people_seconds: float = 100.0
+    max_staff_per_customer: int = 8  # people the model may choose between
+    people_read_limit: int = 50  # people read back per company
+    # One model call decides this many customers; more are split evenly
+    # into two calls that run at the same time.
+    decide_batch: int = 60
     max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
     max_chars_per_customer: int = 900
     decide_max_input: int = 90_000  # bytes, about 25,000 tokens

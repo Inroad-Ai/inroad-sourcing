@@ -1,4 +1,4 @@
-"""HTTP layer for /v1/company-discovery. A-03 authentication with the
+"""HTTP layer for /v1/company-discovery. authentication with the
 research scopes and caller allow-lists, then the per-caller quota, then the
 body. No business logic here; see services/company_discovery_api.py."""
 

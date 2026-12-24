@@ -1,4 +1,4 @@
-"""Collection leases and fencing for (domain, provider) - PR #7. None of
+"""Collection leases and fencing for (domain, provider). None of
 these functions commit; acquire/renew/release should be committed at once.
 
 A lease says "run R may collect provider P for domain D until T". Taking

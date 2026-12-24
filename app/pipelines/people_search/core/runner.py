@@ -9,11 +9,16 @@ from app.domain.llm import LLMCallBudget
 from app.pipelines.people_search.core import progress
 from app.pipelines.people_search.core.stage import Stage
 from app.pipelines.people_search.core.state import SearchState
-from app.pipelines.people_search.schemas.search import PeopleSearchBrief
+from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 
 logger = logging.getLogger(__name__)
 
 ProgressReport = Callable[[dict[str, Any]], Awaitable[None]]
+PartialReport = Callable[[list[FoundPerson]], Awaitable[None]]
+
+# Stages after which the people found so far are worth showing.
+PARTIAL_AFTER = {"pages", "github"}
+STOPPED_NOTE = "The search was stopped early."
 
 
 class UsageMeter(Protocol):
@@ -37,9 +42,13 @@ class PeopleSearchPipeline:
         self._meters = list(meters)
 
     async def run(
-        self, brief: PeopleSearchBrief, on_progress: ProgressReport | None = None
+        self,
+        brief: PeopleSearchBrief,
+        on_progress: ProgressReport | None = None,
+        on_partial: PartialReport | None = None,
+        stop_requested: Callable[[], Awaitable[bool]] | None = None,
     ) -> SearchState:
-        state = SearchState(brief=brief, plan=brief.plan)
+        state = SearchState(brief=brief, plan=brief.plan, stop_requested=stop_requested)
 
         async def report(event: dict[str, Any]) -> None:
             if on_progress is None:
@@ -49,9 +58,23 @@ class PeopleSearchPipeline:
             except Exception:  # noqa: BLE001 - progress never fails a search
                 logger.warning("people_search.progress_failed")
 
+        async def share_partial() -> None:
+            gates = next((s for s in self._stages if s.name == "gates"), None)
+            preview = getattr(gates, "preview", None)
+            if on_partial is None or preview is None or not state.people:
+                return
+            try:
+                await on_partial(preview(state))
+            except Exception:  # noqa: BLE001 - a preview never fails a search
+                logger.warning("people_search.partial_failed")
+
+        state.share = share_partial
         for stage in self._stages:
             if state.stopped:
                 break
+            # A stopped search still checks what it found, which costs nothing.
+            if stage.name != "gates" and await state.should_stop():
+                continue
             label = progress.LABELS.get(stage.name, stage.name)
             await report({"stage": stage.name, "state": "started", "label": label})
             started = time.perf_counter()
@@ -67,6 +90,10 @@ class PeopleSearchPipeline:
                     "detail": progress.summary(stage.name, state),
                 }
             )
+            if stage.name in PARTIAL_AFTER:
+                await share_partial()
+        if state.cancelled:
+            state.notes.append(STOPPED_NOTE)
         state.usage.update(_usage(self._llm_budget, self._meters))
         if self._plan_budget is not None:
             state.usage["llm_calls"] += self._plan_budget.calls

@@ -53,6 +53,7 @@ from app.domain.llm import (
     LLMRateLimitError,
     LLMStructuredResult,
     LLMTimeoutError,
+    refused_unbilled,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,12 +136,17 @@ class AnthropicProvider:
         if self._budget is not None:
             self._budget.reserve()  # before the request: a refused call is never billed
         started = time.monotonic()
-        response = await self._client.messages.create(
-            model=self._model,
-            max_tokens=self._max_output_tokens,
-            system=schema_instruction,
-            messages=[{"role": "user", "content": f"DOCUMENT CONTENT:\n{source_data}"}],
-        )
+        try:
+            response = await self._client.messages.create(
+                model=self._model,
+                max_tokens=self._max_output_tokens,
+                system=schema_instruction,
+                messages=[{"role": "user", "content": f"DOCUMENT CONTENT:\n{source_data}"}],
+            )
+        except Exception as exc:
+            if self._budget is not None and refused_unbilled(exc):
+                self._budget.refund()
+            raise
         latency_ms = int((time.monotonic() - started) * 1000)
         input_tokens = getattr(response.usage, "input_tokens", None)
         output_tokens = getattr(response.usage, "output_tokens", None)

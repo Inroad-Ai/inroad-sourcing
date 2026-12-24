@@ -1,4 +1,4 @@
-"""Erasure and opt-out (DESIGN.md 8.2, 8.4, 18.1; D16, D18, D19) on real
+"""Erasure and opt-out on real
 Postgres: request-level audit with completion state and counts, derived
 keys, atomicity, idempotent retry, conflicts, and suppression that
 survives deletion."""

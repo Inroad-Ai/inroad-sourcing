@@ -1,5 +1,5 @@
 """Service authentication policy (app/core/service_auth, PR #8 Stage 5).
-Pure: the claims every verified A-03 token must pass, bearer parsing, and
+Pure: the claims every verified token must pass, bearer parsing, and
 the fact that production has no binding and no way to get one."""
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
-"""Deterministic title lexicon (PR #8): what a published title's words say
-about function and seniority. Pure. See docs/people/DESIGN.md section 5.1.
+"""Deterministic title lexicon: what a published title's words say
+about function and seniority. Pure.
 
 These are labels of the text, not judgments (D2): nothing here orders,
 scores or compares people. An unrecognized title is `unknown`, never a

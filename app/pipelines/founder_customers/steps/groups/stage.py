@@ -8,6 +8,7 @@ import logging
 
 from app.core.settings import settings
 from app.domain.llm import LLMError, StructuredLLMProvider
+from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.groups import GroupPicks
@@ -40,7 +41,7 @@ class GroupStage:
 
     async def run(self, state: SearchState) -> None:
         types = [t for t in state.brief.customer_types if t.kind in ("community", "person")]
-        if not types or state.plan is None:
+        if not types or state.plan is None or not state.plan.is_on(searches.COMMUNITIES):
             return
         if self._search is None:
             state.notes.append(NO_WEB_SEARCH_NOTE)

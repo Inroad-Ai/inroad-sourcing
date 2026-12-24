@@ -1,4 +1,4 @@
-"""Persisting signal lifecycle transitions (PR #7). The rules are pure
+"""Persisting signal lifecycle transitions. The rules are pure
 (app/domain/signal_lifecycle.py); this module loads a signal's state under
 its row lock, asks the domain what an event does, and writes the result
 with exactly one audit row in signal_status_events. Nothing here deletes.

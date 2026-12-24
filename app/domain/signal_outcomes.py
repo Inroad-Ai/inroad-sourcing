@@ -1,6 +1,5 @@
-"""Run outcomes for company-signal collection (PR #7): what each provider
-did, and what the run as a whole may claim. Pure. See
-docs/signals/DESIGN.md section 12.
+"""Run outcomes for company-signal collection: what each provider
+did, and what the run as a whole may claim. Pure.
 
 The rule this module exists for: a failed collection is never represented
 as a successful empty result. A provider that could not look reports
@@ -78,7 +77,7 @@ class RunErrorCode(StrEnum):
     COLLECTION_FAILED = "collection_failed"
     PERSISTENCE_FAILED = "persistence_failed"
     COLLECTION_IN_PROGRESS = "collection_in_progress"
-    # Set by the run lifecycle (Stage 5), never derived from reports here.
+    # Set by the run lifecycle, never derived from reports here.
     COLLECTION_DISABLED = "collection_disabled"
     DISPATCH_FAILED = "dispatch_failed"
     # Workers kept dying on this run: it was claimed the maximum number of

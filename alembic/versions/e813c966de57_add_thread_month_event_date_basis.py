@@ -5,8 +5,8 @@ Revises: 0f1927bd7c61
 Create Date: 2026-10-26 22:00:00.000000
 
 A Hacker News hiring post is dated by the month its thread names ("Ask HN:
-Who is hiring? (October 2026)"), with that title as the evidence
-(docs/signals/DESIGN.md section 19). company_signals' event-date-basis CHECK
+Who is hiring? (October 2026)"), with that title as the evidence.
+company_signals' event-date-basis CHECK
 gains `thread_month`. Sourcing schema only; no data is rewritten.
 Downgrade fails while a row uses the new value.
 """

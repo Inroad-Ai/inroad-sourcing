@@ -11,9 +11,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.pipelines.founder_customers.core.removed import (
+    REMOVED_ALREADY_FOUND,
     REMOVED_COMPETITOR,
     REMOVED_EXCLUDED,
     REMOVED_NOT_COMPANY,
@@ -50,11 +51,12 @@ SOURCE_NAMES = {
 NEED = "need"  # a need phrase
 COMPETITOR = "competitor"  # names a competitor: already pays for this kind of product
 ROLE = "role"  # hiring a role the need brings
+ROLE_WORD = "role_word"  # hiring a job that shares only a word about the work with a role
 NAMED = "named"  # named by a web result
 CUSTOMER_OF = "customer_of"  # on a competitor's customer page: already buys
 TECH = "tech"  # uses a technology (GitHub)
 
-MATCH_POINTS = {CUSTOMER_OF: 4, COMPETITOR: 4, NEED: 2, ROLE: 2, NAMED: 2, TECH: 1}
+MATCH_POINTS = {CUSTOMER_OF: 4, COMPETITOR: 4, NEED: 2, ROLE: 2, ROLE_WORD: 1, NAMED: 2, TECH: 1}
 SOURCE_POINTS = 3
 # GitHub finds companies by the technology they use, which says little about
 # a need, so it counts for less than the other sources.
@@ -98,6 +100,8 @@ class Candidate:
     funded: bool = False
     in_portfolio: bool = False
     company_words: bool = False
+    # (source, exact query or word) for every lead, in the order found.
+    found_with: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def customer_type(self) -> str:
@@ -119,6 +123,8 @@ def _add(candidate: Candidate, lead: Lead, max_proofs: int) -> None:
     candidate.types[lead.type_id] += 1
     candidate.sources.add(lead.source)
     candidate.matches.setdefault(lead.match.casefold(), (lead.match_kind, lead.match))
+    if (lead.source, lead.match) not in candidate.found_with:
+        candidate.found_with.append((lead.source, lead.match))
     if candidate.name is None and lead.name:
         candidate.name = lead.name
     proof = lead.proof
@@ -149,6 +155,32 @@ def merge(leads: Iterable[Lead], *, max_proofs: int) -> list[Candidate]:
     return list(found.values())
 
 
+def with_website(candidate: Candidate, domain: str) -> Candidate:
+    """The same company, now known by its website."""
+    return replace(candidate, key=domain, domain=domain)
+
+
+def merge_same_site(candidates: Iterable[Candidate], *, max_proofs: int) -> list[Candidate]:
+    """Rows that now have the same website become one row with both sources,
+    both queries and both proofs. A row without a website stays as it is."""
+    found: dict[str, Candidate] = {}
+    for candidate in candidates:
+        first = found.get(candidate.key)
+        if first is None:
+            found[candidate.key] = candidate
+            continue
+        first.types.update(candidate.types)
+        first.sources |= candidate.sources
+        for key, match in candidate.matches.items():
+            first.matches.setdefault(key, match)
+        first.found_with += [w for w in candidate.found_with if w not in first.found_with]
+        for proof in candidate.proofs:
+            if len(first.proofs) < max_proofs and all(p.url != proof.url for p in first.proofs):
+                first.proofs.append(proof)
+        first.name = first.name or candidate.name
+    return list(found.values())
+
+
 def remove_not_customers(
     candidates: Iterable[Candidate],
     *,
@@ -157,9 +189,14 @@ def remove_not_customers(
     competitor_domains: Iterable[str],
     competitor_names: Iterable[str],
     excluded_names: Iterable[str],
+    known_domains: Iterable[str] = (),
+    known_names: Iterable[str] = (),
 ) -> tuple[list[Candidate], Counter[str]]:
     """Drops the founder's own product, competitors, companies the founder
-    excluded, and sites that are never a company (social, news, job boards)."""
+    excluded, companies an earlier search already found, and sites that are
+    never a company (social, news, job boards)."""
+    known_sites = {d for d in (domain_of(x) for x in known_domains) if d}
+    known_keys = {name_key(n) for n in known_names} - {""}
     competitor_domains = {d for d in (domain_of(x) for x in competitor_domains) if d}
     competitor_keys = {name_key(n) for n in competitor_names} - {""}
     excluded_keys = {name_key(n) for n in excluded_names} - {""}
@@ -174,6 +211,8 @@ def remove_not_customers(
             removed[REMOVED_COMPETITOR] += 1
         elif key and key in excluded_keys:
             removed[REMOVED_EXCLUDED] += 1
+        elif candidate.domain in known_sites or (key and key in known_keys):
+            removed[REMOVED_ALREADY_FOUND] += 1
         elif candidate.domain in NOT_COMPETITOR_DOMAINS:
             removed[REMOVED_NOT_COMPANY] += 1
         else:
@@ -181,23 +220,7 @@ def remove_not_customers(
     return kept, removed
 
 
-def ranked(
-    candidates: Iterable[Candidate], limit: int, *, max_from_customer_pages: int
-) -> list[Candidate]:
-    """Highest score first; ties go to the company with a website, then by
-    name so the order is the same every run. Companies known only from a
-    competitor's customer page get `max_from_customer_pages` places; the rest
-    of them wait behind everyone else, for when there is room."""
-    ordered = sorted(
-        candidates,
-        key=lambda c: (-c.score, c.domain is None, (c.name or c.key).casefold()),
-    )
-    from_pages = [c for c in ordered if c.sources == {COMPETITOR_CUSTOMERS}]
-    waiting = {c.key for c in from_pages[max_from_customer_pages:]}
-    return sorted(ordered, key=lambda c: c.key in waiting)[:limit]
-
-
-_SHOWN = frozenset({NEED, COMPETITOR, ROLE, TECH})
+_SHOWN = frozenset({NEED, COMPETITOR, ROLE, ROLE_WORD, TECH})
 
 
 def why(candidate: Candidate) -> str:

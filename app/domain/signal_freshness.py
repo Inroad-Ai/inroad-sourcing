@@ -1,7 +1,6 @@
-"""Signal currency (PR #7): whether a signal may be presented as current.
+"""Signal currency: whether a signal may be presented as current.
 Computed at read time from explicit dates - never stored - so nothing goes
-stale silently and no expiry job is needed. See docs/signals/DESIGN.md
-section 10.
+stale silently and no expiry job is needed.
 
 The rule is conservative by construction: a signal is current only when
 its event date is known and certainly inside the type's window, it is

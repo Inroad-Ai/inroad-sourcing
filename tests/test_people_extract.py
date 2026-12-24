@@ -1,4 +1,4 @@
-"""Deterministic people extraction (DESIGN.md 6.2): what is read, and every
+"""Deterministic people extraction: what is read, and every
 negative named in the Stage 3 brief - testimonials, customers, investors,
 authors, ambiguous identities, protected and lookalike emails, phone
 numbers, unattributed channels and metadata-only claims."""
@@ -344,3 +344,57 @@ def test_completeness_states():
     for html in (TEAM_PAGE, page("<p>x</p>")):
         result = extract(html)
         assert result.complete is (result.state is S.CONFIDENT)
+
+
+# --- the company's own leaders under a "board" heading ----------------------------------------
+
+
+def _two(first: str, second: str, role: str) -> tuple[str, str]:
+    return card(first, role), card(second, role)
+
+
+def test_management_board_and_the_headings_after_it_are_staff():
+    html = page(
+        grid(*_two("Jane Doe", "Ola Nordmann", "CTO"), heading="Management Board")
+        + grid(*_two("Ana Lopez", "Kofi Mensah", "Head of Sales"), heading="Global Leadership")
+        + grid(*_two("Mei Chen", "Ravi Patel", "Country Manager"), heading="Country Managers")
+    )
+    people = by_name(extract(html))
+    assert len(people) == 6
+    assert {c.kind for c in people.values()} == {AffiliationKind.STAFF}
+
+
+def test_executive_board_is_staff():
+    html = page(grid(*_two("Jane Doe", "Ola Nordmann", "CEO"), heading="Executive Board"))
+    assert {c.kind for c in by_name(extract(html)).values()} == {AffiliationKind.STAFF}
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Board of Directors",
+        "Supervisory Board",
+        "Our Board",
+        "Board Members",
+        "Non-Executive Board",
+    ],
+)
+def test_real_boards_stay_board(heading):
+    html = page(grid(*_two("Jane Doe", "Ola Nordmann", "Chair"), heading=heading))
+    assert {c.kind for c in by_name(extract(html)).values()} == {AffiliationKind.BOARD}
+
+
+@pytest.mark.parametrize("heading", ["Advisors", "Advisory Board", "Advisory Council"])
+def test_advisory_boards_stay_advisors(heading):
+    html = page(grid(*_two("Jane Doe", "Ola Nordmann", "Advisor"), heading=heading))
+    assert {c.kind for c in by_name(extract(html)).values()} == {AffiliationKind.ADVISOR}
+
+
+def test_a_board_is_not_staff_just_because_a_later_heading_is_not_a_board():
+    html = page(
+        grid(*_two("Jane Doe", "Ola Nordmann", "Chair"), heading="Board of Directors")
+        + grid(*_two("Ana Lopez", "Kofi Mensah", "Engineer"), heading="Global Leadership")
+    )
+    kinds = {name: c.kind for name, c in by_name(extract(html)).items()}
+    assert kinds["Jane Doe"] is AffiliationKind.BOARD
+    assert kinds["Ana Lopez"] is AffiliationKind.STAFF

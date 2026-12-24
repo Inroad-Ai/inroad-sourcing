@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import exception_fields
+from app.pipelines.founder_customers.core.searches import SAVED_DATA
 from app.pipelines.founder_customers.db import company_leads as leads_db
 from app.pipelines.founder_customers.db.sessions import Sessions
 from app.pipelines.founder_customers.shared.text import quote_of
@@ -78,7 +79,7 @@ class OwnDataLeads:
         self.failed = False
 
     async def find(self, context: LeadContext) -> list[Lead]:
-        if not context.types:
+        if not context.types or not context.plan.is_on(SAVED_DATA):
             return []
         found: list[Lead] = []
         try:

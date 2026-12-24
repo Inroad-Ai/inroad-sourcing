@@ -27,6 +27,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchResult,
     FoundCompetitor,
     FoundCustomer,
+    FoundInvestor,
 )
 from app.schemas.research_run import ResearchRunError, ResearchRunStatus
 
@@ -125,6 +126,7 @@ def to_result(search: CustomerSearch) -> CustomerSearchResult:
             else None
         ),
         competitors=[FoundCompetitor.model_validate(c) for c in result.get("competitors", [])],
+        investors=[FoundInvestor.model_validate(i) for i in result.get("investors", [])],
         customers=[FoundCustomer.model_validate(c) for c in result.get("customers", [])],
         candidates_seen=result.get("candidates_seen", 0),
         removed=result.get("removed", {}),

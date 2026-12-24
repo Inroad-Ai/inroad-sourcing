@@ -1,5 +1,5 @@
 """D20 (Stage 4.5): independent, qualifying page observations, and listing
-status derived from them (DESIGN.md section 23). Real Postgres, scripted
+status derived from them. Real Postgres, scripted
 sites, invented names, no live network."""
 
 from __future__ import annotations
@@ -240,13 +240,13 @@ async def test_an_extractor_version_change_is_not_comparable(people):
     await scan(people, domain, THREE, at=NOW - timedelta(hours=72))
     await scan(people, domain, TWO, at=NOW - timedelta(hours=48))
     result = await collect(domain, TWO, at=NOW)
-    # A v2 extractor's genuine scan (attested by the harness as v2).
-    pages = tuple(replace(p, extractor_version="v2") for p in result.batch.pages)
+    # A v3 extractor's genuine scan (attested by the harness as v3).
+    pages = tuple(replace(p, extractor_version="v3") for p in result.batch.pages)
     applied = await people.apply(
         await people.lease(domain), replace(result.batch, pages=pages), report=result.report
     )
     assert applied.page_observations_recorded == 1
-    assert await kim(people, domain) is ListingStatus.LISTED  # the v2 scan does not count
+    assert await kim(people, domain) is ListingStatus.LISTED  # the v3 scan does not count
 
 
 async def test_a_layout_change_records_no_observation_and_no_departure(people):
@@ -437,7 +437,7 @@ async def test_an_interrupted_purge_leaves_a_detectable_overdue_count(people):
     before = await people.rows(snapshot)
     async with people.session() as db:
         await purge(db, limit=1000)
-        # PurgeResult has no observation count (DESIGN.md 24.4); look in-transaction.
+        # PurgeResult has no observation count; look in-transaction.
         remaining = await db.scalar(
             text(
                 "SELECT count(*) FROM sourcing.people_page_observations o "

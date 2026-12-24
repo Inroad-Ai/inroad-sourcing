@@ -1,4 +1,4 @@
-"""Request/response shapes for /v1/company-signals (PR #7 Stage 5).
+"""Request/response shapes for /v1/company-signals.
 
 What the read shape guarantees a consumer:
 - provenance is never folded into one status: who claims it

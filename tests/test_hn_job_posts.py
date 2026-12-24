@@ -1,4 +1,4 @@
-"""Hacker News job stories (DESIGN.md section 19, "Job stories"): parsing
+"""Hacker News job stories: parsing
 the title, and one intake run against real Postgres, a fake official API
 and a scripted matcher. Every story is synthetic; each test is rolled back."""
 

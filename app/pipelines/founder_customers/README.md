@@ -1,6 +1,6 @@
 # Founder finding customers (sourcing side)
 
-A founder describes a product. This pipeline finds its competitors, then the
+A founder describes a product. This pipeline finds its competitors and who funded them, then the
 companies, local places, communities and people who could buy it, reads them,
 and keeps the ones that fit. `inroad-api` starts a search and collects the
 result; its half is `inroad-api/app/pipelines/founder_customers/`.
@@ -14,13 +14,13 @@ They run in the order listed in `core/steps.py`.
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
 | 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
 | 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
-| 4. Gather | Runs 4a, 4b and 4c at the same time | `steps/gather/` | |
-| 4a. Companies | Own data, discovery, names on the web, GitHub | `steps/companies/` | 1 or 2 |
+| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time | `steps/gather/` | |
+| 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
-| 4c. Groups and people | Web search | `steps/groups/` | 1 |
-| 5. Clean and shortlist | Merges repeats, drops chains, closed and excluded ones, ranks. Companies known only from a competitor's customer page get at most 10 of the 40 places | `rules.py` in each 4x folder, `shared/ranking.py` | 0 |
-| Websites (between 5 and 6) | A website for companies found by name only: the page that named them is on their own site, or links to it. Never guessed | `steps/websites/` | 0 |
-| 6. Research and decide | Reads every site once, then one call decides about all of them | `steps/research/` | 1 |
+| 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
+| 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
+| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
+| 6. Research and decide | Reads every site and its people at the same time, then one call decides about all of them (two when over 60) | `steps/research/` | 1 or 2 |
 | 7. Ways to reach them | Contact page, join link, profile or phone, from pages step 6 read | `steps/contacts/` | 0 |
 
 Naming a person is the second half of step 7 and lives in `inroad-api`
@@ -48,14 +48,44 @@ place to start reading.
    model. Our fetcher goes first, robots.txt before anything else. Olostep
    reads only a page that needs a browser.
 2. `facts.py` picks the lines that matter for this product.
-3. `prompt.py` puts all customers in one numbered list. One call answers for
-   each: size, keep or remove, why, and a quote.
+3. `people.py` reads the company's own people (the people collector, same
+   rules and opt-outs) at the same time. Only job titles, and whether an email
+   exists, are kept in memory. `prompt.py` puts all customers in one numbered
+   list with a PEOPLE line each. One call answers for each: size, keep or
+   remove, why, a quote, and the number of the person to write to. Over 60
+   customers: two calls at the same time, split evenly.
 4. `rules.py` decides. A quote counts only if those exact words were read. A
    kind the founder did not exclude is never removed for its kind. A customer
    the model forgot stays, at the end of the list.
 
 If the model is unavailable, the list is kept and the result says it was not
 checked.
+
+## Rules that decide what a customer is shown
+
+- **Job boards** (`steps/companies/sources/discovery.py`): a post that fits a
+  planned role matches that role (2 points). One that only shares a word about
+  the work with a role ("Data Engineer", "Data Extraction Engineer") matches
+  under its own real title for 1 point. One that shares nothing, or is a
+  general job ("Software Engineer"), is dropped. Helpers: `shared/job_titles.py`.
+- **GitHub**: general technologies (Python, JavaScript, Node.js, Java, Go, Rust,
+  SQL, React, Docker, Git, AWS, API, AI and similar) are dropped from the plan.
+  No technology left means GitHub is off.
+- **People shown to the AI** (`steps/research/titles.py`): the wanted title
+  itself first (CTO equals Chief Technology Officer), then a senior person of
+  the same team, then the leader of the company, then the rest by seniority.
+  Rank words (chief, officer, head, director) alone never make a match. Text
+  that is not a job title (ends with ":" or over 8 words) is skipped. The same
+  idea as `inroad-api` `services/buyer_match.py`.
+- **Management Board** and **Executive Board** headings are staff. Board of
+  Directors, Supervisory Board, Our board and advisory boards stay as they
+  are. A heading like "Global Leadership" starts a new section
+  (`app/people/extract.py`, extractor version v2).
+- **Over the limit**: good customers cut only by the limit of 20 per kind are
+  counted as `over_the_limit` in the result's removed counts.
+- **Website searches** for companies without a site run at the same time.
+- **Places and communities** obey the plan like the other five searches. A
+  place type with categories always keeps places on.
 
 ## Step 7 in short
 
@@ -67,8 +97,10 @@ checked.
 | Community | An invite or "join" link on its page, else the page |
 | Person | Their public page |
 
-No person is named in a search result. Names stay in the people collector,
-which honours opt-outs and deletion; `inroad-api` asks it directly.
+No person is named in a search result. The result holds only `buyer_id` (the
+person step 6 chose, checked against that customer's own PEOPLE line) and
+`people_found`. Names and emails stay in the people tables, which honour
+opt-outs and deletion; `inroad-api` reads them with that id.
 
 ## Rules for this folder
 

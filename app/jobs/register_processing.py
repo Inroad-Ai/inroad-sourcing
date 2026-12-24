@@ -18,8 +18,8 @@ from app.db import register_discoveries as register_db
 from app.domain.olostep import OlostepCallBudget
 from app.domain.register_processing import DEFAULT_PROCESSING_POLICY, Lead
 from app.jobs.register_common import API_POLICY
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
 from app.services import register_processing
 from app.services.research_run import start_research_run
 
@@ -33,8 +33,7 @@ CALLER = ServiceCaller(service="register-processing", scope=ServiceScope.RESEARC
 async def process_register_leads(ctx: dict[str, Any]) -> None:
     if not settings.register_processing_enabled:
         return
-    key = settings.olostep_api_key.get_secret_value()
-    if not key:
+    if not web_access.web_configured():
         logger.warning("register_processing.no_search_key")
         return
     policy = DEFAULT_PROCESSING_POLICY
@@ -63,12 +62,10 @@ async def process_register_leads(ctx: dict[str, Any]) -> None:
                 redis=ctx.get("redis"),
             )
 
-    client = OlostepClient(
-        api_key=key,
-        base_url=settings.olostep_base_url,
-        budget=OlostepCallBudget(len(leads)),
-        timeout_seconds=settings.olostep_timeout_seconds,
-    )
+    client = web_access.open_web(ctx.get("redis"), OlostepCallBudget(len(leads)))
+    if client is None:
+        logger.warning("register_processing.no_search_key")
+        return
     fetcher = SafeFetcher(API_POLICY)
     try:
         outcome = await register_processing.run(

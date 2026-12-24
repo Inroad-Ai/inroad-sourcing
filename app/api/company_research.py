@@ -1,5 +1,5 @@
 """HTTP layer for the company-research run endpoints. Each route resolves,
-in this order, and stops at the first refusal: A-03 service authentication
+in this order, and stops at the first refusal: service authentication
 for its scope (503 with no keys configured), then the per-caller quota, then
 the request body and the service call. The run's owner is always the
 authenticated caller, never a value from the request. No business logic or direct DB access

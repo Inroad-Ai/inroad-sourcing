@@ -69,11 +69,15 @@ class GithubStage:
         try:
             found: list[str] = []
             for term in terms:
+                if await state.should_stop():
+                    break
                 response = await self._get(rules.search_url(term, state.place), budget)
                 self.searches += 1
                 if response is not None:
                     found += [x for x in rules.logins(response.body) if x not in found]
             for login in found[: self._policy.max_github_profiles]:
+                if await state.should_stop():
+                    break
                 url = rules.user_url(login)
                 if url is None:
                     continue

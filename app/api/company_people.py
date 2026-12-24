@@ -1,10 +1,9 @@
-"""HTTP layer for /v1/company-people (PR #8 Stage 5, docs/people/DESIGN.md
-sections 11 and 22.3). Domain-scoped only: no search by name, email or
+"""HTTP layer for /v1/company-people. Domain-scoped only: no search by name, email or
 profile URL, no bulk export, no delete.
 
 Every route resolves, in this order, and stops at the first refusal:
-1. A-03 service authentication for the route's scope
-   (app/core/service_auth). A-03 does not exist yet, so today every
+1. service authentication for the route's scope
+   (app/core/service_auth). does not exist yet, so today every
    request ends here with 503 `service_auth_unavailable`, before any
    header is parsed, any flag is read or the database is touched.
 2. The people flags - only after authentication; they can refuse, never

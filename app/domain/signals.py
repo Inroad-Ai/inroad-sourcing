@@ -1,12 +1,13 @@
-"""Pure domain types for company-signal collection (PR #7). No SQLAlchemy,
+"""Pure domain types for company-signal collection. No SQLAlchemy,
 no httpx, no Pydantic, no Redis - same contract as app/domain/job_board.py.
-docs/signals/DESIGN.md is the full design; this module holds the rules a
+The sourcing design page (inroad-docs docs/architecture/services/sourcing.md)
+is the full design; this module holds the rules a
 signal must satisfy before anything may persist it.
 
 - A signal is one *claim* made by one *source item*:
   (domain, signal_type, source_key, claim_key). Two articles about the
   same event are two signals - cross-source event merging is deliberately
-  not done here (DESIGN.md section 7).
+  not done here.
 - Publishing an item or being mentioned in it does not make a company the
   event's participant. IdentityAssessment says how participation was
   established, and a candidate without it cannot be constructed.
@@ -36,7 +37,7 @@ from app.domain.website_discovery import DiscoveryFailureReason
 SIGNALS_SCHEMA_VERSION = 1
 # Bumped whenever the deterministic classification rules change, so a
 # stored signal always says which rule set produced it.
-# v2 (Stage 6): attribution, hearsay, charity, feature and title-case fixes.
+# v2: attribution, hearsay, charity, feature and title-case fixes.
 SIGNAL_CLASSIFIER_VERSION = "v2"
 
 # Persisted-text limits. Schema-level, not tunable policy: the Stage 2
@@ -99,7 +100,7 @@ ROLES_BY_TYPE: dict[SignalType, frozenset[ClaimRole]] = {
 class SignalProvider(StrEnum):
     FIRST_PARTY = "first_party"  # the company's own news/press/blog pages and feeds
     GDELT = "gdelt"  # experimental; disabled until validated
-    # Hacker News "Who is hiring?" posts (DESIGN.md section 19). Read from a
+    # Hacker News "Who is hiring?" posts. Read from a
     # feed for every company at once, never by a company's signal run.
     HN_HIRING = "hn_hiring"
 
@@ -294,7 +295,7 @@ class InvalidSignalError(ValueError):
 class SignalFailureCode(StrEnum):
     """Why a provider, source or item was not (fully) collected. The public,
     generic vocabulary for collection failures - never a raw exception
-    string. See DESIGN.md section 12."""
+    string."""
 
     UNSAFE_URL = "unsafe_url"
     REDIRECT_REJECTED = "redirect_rejected"
@@ -386,7 +387,7 @@ def make_claim_key(signal_type: SignalType, role: ClaimRole | None, claim_subjec
     """Distinguishes several claims of one type in one source item (a CTO
     joining and a CFO leaving). Deterministic, so re-reading the same item
     yields the same key; a correction that changes the subject yields a new
-    one (DESIGN.md section 9)."""
+    one."""
     payload = "|".join(
         (signal_type.value, role.value if role else "", normalize_identity_text(claim_subject))
     )

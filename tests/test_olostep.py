@@ -74,8 +74,10 @@ class Api:
         return streaming_response(reply.status_code, content=reply.content, headers=reply.headers)
 
     def client(self, budget: OlostepCallBudget, **kwargs) -> OlostepClient:
-        async def no_sleep(_s: float) -> None:
-            return None
+        self.slept: list[float] = []
+
+        async def no_sleep(seconds: float) -> None:
+            self.slept.append(seconds)
 
         transport = HostContainedTransport(
             {"api.olostep.com"}, inner_factory=lambda: StreamingMockTransport(self)
@@ -202,6 +204,44 @@ async def test_a_rate_limit_is_retried_once_and_both_attempts_are_billed():
     assert (len(api.requests), budget.calls) == (2, 2)
 
 
+async def test_a_rate_limit_waits_as_long_as_olostep_asks_but_no_longer_than_ten_seconds():
+    api = Api(httpx.Response(429, headers={"Retry-After": "4"}), scrape_reply("ok"))
+    slow = Api(httpx.Response(429, headers={"Retry-After": "120"}), scrape_reply("ok"))
+
+    for one in (api, slow):
+        client = one.client(OlostepCallBudget(4))
+        assert await client.scrape("https://acme.com/") == "ok"
+        await client.aclose()
+
+    assert api.slept == [4.0] and slow.slept == [10.0]
+
+
+async def test_a_rate_limit_is_not_counted_as_an_outage():
+    class Gate:
+        failures = 0
+
+        async def before_call(self) -> None:
+            return None
+
+        async def record_failure(self) -> None:
+            self.failures += 1
+
+        async def record_success(self) -> None:
+            return None
+
+        async def rate_limited(self) -> None:
+            return None
+
+    gate = Gate()
+    api = Api(httpx.Response(429), scrape_reply("ok"))
+    client = api.client(OlostepCallBudget(4), gate=gate)
+
+    assert await client.scrape("https://acme.com/") == "ok"
+    await client.aclose()
+
+    assert gate.failures == 0
+
+
 async def test_retries_stop_at_two_attempts():
     api = Api(httpx.Response(503), httpx.Response(503))
     budget = OlostepCallBudget(4)
@@ -255,7 +295,7 @@ async def test_only_https_and_a_key_are_accepted():
 
 async def test_the_default_transport_reaches_only_the_olostep_host():
     client = OlostepClient(api_key=KEY, base_url=OLOSTEP, budget=OlostepCallBudget(1))
-    transport = client._http._transport
+    transport = client._http._http._transport
     await client.aclose()
 
     assert isinstance(transport, HostContainedTransport)
@@ -271,7 +311,8 @@ async def test_the_key_and_bodies_never_reach_the_logs(caplog):
 
     assert KEY not in caplog.text
     assert "private page text" not in caplog.text
-    [record] = [r for r in caplog.records if r.getMessage() == "olostep.call"]
+    [record] = [r for r in caplog.records if r.getMessage() == "web.call"]
+    assert record.extra_fields["provider"] == "olostep"
     assert record.extra_fields["operation"] == "scrapes"
     assert record.extra_fields["status_code"] == 200
 
@@ -775,7 +816,7 @@ async def test_a_budget_and_key_build_a_contained_client(monkeypatch):
     )
 
     assert augmentation is not None and client is not None
-    assert client.host == "api.olostep.com"
+    assert client.read_providers == ["olostep"]
     assert augmentation._policy.max_calls == 3
     await client.aclose()
 

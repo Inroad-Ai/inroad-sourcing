@@ -1,6 +1,6 @@
 """D21 attestor (app/domain/people_attestation.py): what an attestation
 binds, what refuses it, its lifetime, and the only call sites allowed to
-open, sign and verify (DESIGN.md section 25). Pure; no database."""
+open, sign and verify. Pure; no database."""
 
 from __future__ import annotations
 
