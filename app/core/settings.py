@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -83,11 +84,31 @@ class Settings(BaseSettings):
     # sourcing's own - never copied from inroad-api automatically.
     olostep_collection_enabled: bool = False
     olostep_api_key: SecretStr = SecretStr("")
+    # More Olostep keys, comma separated. A key that runs out of credits is set
+    # aside until the next UTC day and the next one is used (app/net/web_access.py).
+    olostep_api_keys: SecretStr = SecretStr("")
     olostep_base_url: str = "https://api.olostep.com/v1"
     olostep_timeout_seconds: float = 30.0
-    # The agents' web search pool: providers tried in this order (api/web.py),
-    # each at most this many searches a day; 0 means no cap.
-    web_search_providers: list[str] = Field(default_factory=lambda: ["olostep"])
+    # The other web providers, used after Olostep. Comma-separated keys; a
+    # provider with no key is skipped. Firecrawl searches and reads pages,
+    # Tavily only searches.
+    firecrawl_api_keys: SecretStr = SecretStr("")
+    firecrawl_base_url: str = "https://api.firecrawl.dev/v2"
+    # Firecrawl's free plan allows about 10 calls a minute.
+    firecrawl_min_interval_ms: int = Field(default=6000, ge=0)
+    firecrawl_max_calls_per_day: int = Field(default=0, ge=0)
+    tavily_api_keys: SecretStr = SecretStr("")
+    tavily_base_url: str = "https://api.tavily.com"
+    tavily_min_interval_ms: int = Field(default=1000, ge=0)
+    tavily_max_calls_per_day: int = Field(default=0, ge=0)
+    # The order every journey's searches and page reads try the providers in.
+    # The next one is used only when one is down, refused or out of keys.
+    web_search_providers: list[str] = Field(
+        default_factory=lambda: ["olostep", "firecrawl", "tavily"]
+    )
+    web_read_providers: list[str] = Field(default_factory=lambda: ["olostep", "firecrawl"])
+    # The agents' /v1/web-search: each provider answers at most this many of
+    # its searches a day; 0 means no cap.
     web_search_daily_cap: int = Field(default=200, ge=0)
     olostep_max_calls_per_run: int = Field(default=4, ge=0, le=20)
     # Shared across every run and worker (Redis). 0 = no daily cap. Credits
@@ -334,6 +355,40 @@ class Settings(BaseSettings):
                     f"PEOPLE_SUPPRESSION_KEYS refused: {exc.code.value}"
                 ) from None
         return self
+
+
+@dataclass(frozen=True)
+class WebProviderLimits:
+    min_interval_ms: int
+    max_calls_per_day: int
+
+
+def web_provider_keys(provider: str, source: Settings | None = None) -> list[str]:
+    """A provider's keys in order, blanks and repeats dropped. Olostep's single
+    OLOSTEP_API_KEY comes first, so an existing setup keeps working."""
+    current = source or settings
+    raw = {
+        "olostep": [current.olostep_api_key, current.olostep_api_keys],
+        "firecrawl": [current.firecrawl_api_keys],
+        "tavily": [current.tavily_api_keys],
+    }.get(provider, [])
+    keys: list[str] = []
+    for secret in raw:
+        for key in secret.get_secret_value().split(","):
+            if key.strip() and key.strip() not in keys:
+                keys.append(key.strip())
+    return keys
+
+
+def web_provider_limits(provider: str, source: Settings | None = None) -> WebProviderLimits:
+    current = source or settings
+    if provider == "firecrawl":
+        return WebProviderLimits(
+            current.firecrawl_min_interval_ms, current.firecrawl_max_calls_per_day
+        )
+    if provider == "tavily":
+        return WebProviderLimits(current.tavily_min_interval_ms, current.tavily_max_calls_per_day)
+    return WebProviderLimits(current.olostep_min_interval_ms, current.olostep_max_calls_per_day)
 
 
 settings = Settings()

@@ -83,8 +83,22 @@ lost ones but never create work, and the four crons above. Research
 recovery acts on every run in its database, so never point a worker at a
 database whose runs are not meant to be retried.
 
-**Paid vs free.** Olostep and the LLM providers (Anthropic, Gemini, Groq,
-ModelScope) are metered and need this service's own keys. Greenhouse,
+**Paid vs free.** The web providers (Olostep, Firecrawl, Tavily) and the LLM
+providers (Anthropic, Gemini, Groq, ModelScope) are metered and need this
+service's own keys.
+
+**Shared web pool.** Every journey and job gets its web searches and page
+reads from one pool (`app/net/web_access.py`, `open_web`); what each journey
+searches for and how it reads the results stay in the journey. Providers are
+tried in the order of `WEB_SEARCH_PROVIDERS` and `WEB_READ_PROVIDERS`, and only
+those able to do the call: Olostep and Firecrawl search and read pages, Tavily
+only searches. Each provider takes several keys (`OLOSTEP_API_KEYS`,
+`FIRECRAWL_API_KEYS`, `TAVILY_API_KEYS`, comma separated). A key out of credits
+is set aside until the next UTC day and a refused key for a day, both in Redis
+by a short id, never the key. A provider that is down, refused by its breaker
+or out of keys passes the call to the next. The run's call budget counts calls
+on every provider; each provider has its own breaker, pacing and daily cap.
+`GET /v1/web-providers` shows the counts. Greenhouse,
 Lever, Ashby and the other ATS listing APIs, GDELT, the Hacker News API and
 gov.uk are free public sources.
 
@@ -303,7 +317,7 @@ app/
   jobs/        arq jobs, crons and the worker entrypoint
   llm/         LLM provider implementations, the only SDK importers
   models/      SQLAlchemy models, all in the `sourcing` schema
-  net/         SafeFetcher, SSRF-safe transport, Olostep client, crawler identity
+  net/         SafeFetcher, SSRF-safe transport, the web provider pool and clients, crawler identity
   people/      pure people-page extraction and scope rules
   schemas/     Pydantic request/response models
   services/    business logic and orchestration

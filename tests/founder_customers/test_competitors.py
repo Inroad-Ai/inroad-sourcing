@@ -30,6 +30,7 @@ from app.pipelines.founder_customers.steps.competitors.stage import (
 )
 from tests.founder_customers.test_plan import BRIEF, GOOD
 from tests.mock_transport import StreamingMockTransport, streaming_response
+from tests.web_helpers import use_web_client
 
 POLICY = CustomerSearchPolicy()
 QUERIES = ["online hands-on Docker labs", "browser Docker practice"]
@@ -271,7 +272,7 @@ async def test_the_job_stores_competitors_and_counts_olostep(sessions, monkeypat
     monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
     monkeypatch.setattr(job, "_llm", lambda budget, **limits: PlanThenPicks(budget))
     hits = {query: HITS[QUERIES[i % 2]] for i, query in enumerate(GOOD["competitor_queries"])}
-    monkeypatch.setattr(job, "OlostepClient", lambda **kwargs: _Closable(hits, kwargs["budget"]))
+    use_web_client(monkeypatch, lambda **kwargs: _Closable(hits, kwargs["budget"]))
     monkeypatch.setattr(job, "_github_fetcher", lambda: None)
     monkeypatch.setattr(job, "SafeFetcher", _fetcher_of_plain_pages)
     search, _ = await search_db.create_or_get_existing(

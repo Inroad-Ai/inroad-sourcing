@@ -13,7 +13,7 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import OlostepGate, olostep_gate
+from app.core.olostep_gate import OlostepGate
 from app.core.settings import settings
 from app.discovery.github_orgs import auth_headers
 from app.domain.company_discovery import DiscoveryRequest, DiscoveryResult
@@ -22,8 +22,9 @@ from app.domain.olostep import SEARCH_CREDITS, OlostepCallBudget
 from app.jobs import discover_companies
 from app.jobs.register_common import API_POLICY
 from app.llm.factory import structured_provider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.pipelines.founder_customers.core import progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
@@ -118,21 +119,12 @@ class _SiteGate(OlostepGate):
         return None
 
 
-def _olostep(
-    budget: OlostepCallBudget, redis: Any, *, for_sites: bool = False
-) -> OlostepClient | None:
-    """None without an Olostep key: the competitor stage then says so."""
-    if not settings.olostep_api_key.get_secret_value():
-        return None
-    gate = olostep_gate(redis)
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=_SiteGate(gate) if for_sites and gate is not None else gate,
-        max_attempts=1 if for_sites else 2,
-    )
+def _olostep(budget: OlostepCallBudget, redis: Any, *, for_sites: bool = False) -> WebAccess | None:
+    """The shared web pool under this budget. None without any provider key:
+    the competitor stage then says so."""
+    if for_sites:
+        return web_access.open_web(redis, budget, max_attempts=1, wrap_gate=_SiteGate)
+    return web_access.open_web(redis, budget)
 
 
 class _Discovery:
