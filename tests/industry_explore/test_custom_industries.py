@@ -181,6 +181,8 @@ def test_a_custom_first_version_goes_live_only_with_enough_companies():
 @pytest.fixture
 def jobs_on(monkeypatch, sessions):  # noqa: F811
     monkeypatch.setattr(job, "_sessions", sessions)
+    # The seed job holds its own reference, so it needs the test database too.
+    monkeypatch.setattr(seed_job, "_sessions", sessions)
     monkeypatch.setattr(job.settings, "industry_explore_enabled", True)
 
 
