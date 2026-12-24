@@ -186,7 +186,7 @@ def jobs_on(monkeypatch, sessions):  # noqa: F811
     monkeypatch.setattr(job.settings, "industry_explore_enabled", True)
 
 
-async def test_asking_finds_ours_or_defines_and_builds_once(db_session, jobs_on):
+async def test_asking_finds_ours_or_defines_and_builds_once(db_session, stored_industries, jobs_on):
     redis, calls = Redis(), []
     listed = await industry_requests.request_industry(
         db_session, words="Health Tech", redis=redis, model=model_step(calls=calls)
@@ -236,7 +236,9 @@ async def test_non_industries_and_the_daily_cap(db_session, jobs_on, monkeypatch
     assert capped.status == "daily_limit" and redis.jobs == []
 
 
-async def test_the_model_match_is_saved_and_never_asked_again(db_session, jobs_on):
+async def test_the_model_match_is_saved_and_never_asked_again(
+    db_session, stored_industries, jobs_on
+):
     redis, calls, prompts = Redis(), [], []
     same = DESIGN.model_copy(update={"same_as": "health-tech"})
 
@@ -326,6 +328,7 @@ async def test_a_custom_industry_sorts_in_its_own_scope_and_publishes(
 
 async def test_an_area_makes_its_own_build_from_the_industry_we_have(
     db_session,
+    stored_industries,
     jobs_on,
     monkeypatch,
     sessions,  # noqa: F811

@@ -61,19 +61,6 @@ def company(domain, problem="Storing energy costs too much", roles=0):
 # --- the industry list -------------------------------------------------------
 
 
-def test_the_six_of_pdf_10_are_seeded_open():
-    assert [i.slug for i in core_seed.CORE] == [
-        "climate-tech",
-        "ai-infrastructure",
-        "fintech-mena",
-        "developer-tools",
-        "health-tech",
-        "open-source",
-    ]
-    assert all(i.open for i in core_seed.CORE)
-    assert not industry_list.hint_matches(core_seed.BY_SLUG["ai-infrastructure"], "paint")
-
-
 def test_hint_words_match_whole_words():
     assert industry_list.hint_matches(CLIMATE, "Solar panels for farms")
     assert not industry_list.hint_matches(CLIMATE, "Carbonated drinks")
@@ -428,10 +415,3 @@ def test_people_with_research_titles_are_researchers_founders_stay_founders():
     assert pick(person(("Co-Founder & Chief Scientist", "founder", "executive")))[0] == "founder"
     assert pick(person(("Chief Marketing Officer", "c_level", "marketing"))) is None
     assert pick(person(("VP Engineering", "vp", "engineering")))[0] == "leader"
-
-
-def test_every_industry_has_picked_communities_with_https_links():
-    for industry in core_seed.CORE:
-        picked = industry.communities
-        assert picked, industry.slug
-        assert all(c.url.startswith("https://") and c.why_join for c in picked)

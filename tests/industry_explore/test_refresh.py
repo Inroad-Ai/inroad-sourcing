@@ -165,7 +165,7 @@ async def run(sessions, llm, *, previous=None, previous_totals=None, policy=POLI
     return await pipeline.run(state)
 
 
-async def test_a_refresh_builds_a_checked_package(db_session, sessions):
+async def test_a_refresh_builds_a_checked_package(db_session, stored_industries, sessions):
     await seed(db_session)
     llm = fake_model()
     state = await run(sessions, llm, policy=IndustryRefreshPolicy(primer_min_sources=1))
@@ -317,7 +317,9 @@ async def test_the_job_does_nothing_while_explore_is_off(db_session, monkeypatch
     assert Redis.jobs == []
 
 
-async def test_people_come_from_yc_pages_and_investor_portfolios(db_session, sessions):
+async def test_people_come_from_yc_pages_and_investor_portfolios(
+    db_session, stored_industries, sessions
+):
     from datetime import UTC, datetime
 
     from app.models.portfolio import PortfolioEntry
@@ -353,7 +355,9 @@ async def test_people_come_from_yc_pages_and_investor_portfolios(db_session, ses
     assert sum(p.name == "Ada Volt" for p in state.package.people) == 1
 
 
-async def test_a_company_only_in_the_company_file_waits_for_its_site(db_session, sessions):
+async def test_a_company_only_in_the_company_file_waits_for_its_site(
+    db_session, stored_industries, sessions
+):
     db_session.add(
         RegisterDiscovery(
             source="company_dataset",
