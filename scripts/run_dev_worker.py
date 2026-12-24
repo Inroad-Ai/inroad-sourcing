@@ -67,6 +67,7 @@ from app.jobs import refresh_funding_index as funding_index_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
+from app.net import web_access  # noqa: E402
 from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
 from app.pipelines.founder_customers.jobs import read_product as product_read_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
@@ -412,9 +413,14 @@ def build_worker(
     )
 
 
+def _use_olostep(build: Any) -> None:
+    """Every job's Olostep in the shared web pool is built by `build` instead."""
+    spec = web_access.PROVIDERS["olostep"]
+    web_access.PROVIDERS["olostep"] = replace(spec, build=build)
+
+
 def install_cassette(cassette: Cassette) -> None:
-    research_job.OlostepClient = client_factory(cassette, research_job.OlostepClient)  # type: ignore[assignment,misc]
-    discovery_job._client = client_factory(cassette, discovery_job._client)  # type: ignore[assignment,assignment]
+    _use_olostep(client_factory(cassette, web_access.PROVIDERS["olostep"].build))
     if cassette.mode == "replay" and not settings.olostep_api_key.get_secret_value():
         settings.olostep_api_key = SecretStr("replay")
 
@@ -485,8 +491,7 @@ def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
     if extraction == "stub":
         research_job.GeminiProvider = lambda **_: StubExtractionProvider()  # type: ignore[assignment,misc]
     if mock_olostep:
-        research_job.OlostepClient = MockOlostep  # type: ignore[assignment,misc]
-        discovery_job._client = lambda budget: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
+        _use_olostep(MockOlostep)
         discovery_job._scanner = MockBoards  # type: ignore[assignment]
         discovery_job.PageReader = lambda *_args: MockPages()  # type: ignore[assignment,misc]
         if not settings.olostep_api_key.get_secret_value():

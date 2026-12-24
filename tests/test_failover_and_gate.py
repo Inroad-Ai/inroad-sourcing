@@ -161,15 +161,16 @@ async def test_redis_failure_never_blocks_a_call():
     await OlostepGate(Broken(), max_calls_per_day=1).before_call()
 
 
-async def test_out_of_credits_opens_the_breaker_at_once():
+async def test_out_of_credits_leaves_the_breaker_closed():
+    # A spent key says nothing about Olostep: the pool sets that key aside and
+    # moves on (tests/test_web_access.py), other keys and callers keep working.
     redis = MemoryRedis()
-    api = Api(httpx.Response(402))
+    api = Api(httpx.Response(402), scrape_reply("# Acme"))
     client = api.client(OlostepCallBudget(10), gate=OlostepGate(redis, threshold=3))
     with pytest.raises(OlostepUnavailable, match="http_402"):
         await client.scrape("https://acme.com/")
-    with pytest.raises(OlostepUnavailable, match="breaker_open"):
-        await client.scrape("https://acme.com/")
-    assert len(api.requests) == 1
+    assert await client.scrape("https://acme.com/") == "# Acme"
+    assert len(api.requests) == 2
     await client.aclose()
 
 

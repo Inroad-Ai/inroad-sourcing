@@ -13,13 +13,13 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.pipelines.people_search.core import cancel, partial, progress
 from app.pipelines.people_search.core.policy import (
     DEFAULT_PEOPLE_SEARCH_POLICY,
@@ -68,17 +68,9 @@ def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
         return None
 
 
-def _olostep(budget: OlostepCallBudget, redis: Any) -> OlostepClient | None:
-    if not settings.olostep_api_key.get_secret_value():
-        return None
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-        max_attempts=2,
-    )
+def _olostep(budget: OlostepCallBudget, redis: Any) -> WebAccess | None:
+    """The shared web pool under this budget; None when no provider has a key."""
+    return web_access.open_web(redis, budget)
 
 
 def _github_fetcher() -> SafeFetcher | None:

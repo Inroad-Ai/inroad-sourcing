@@ -295,7 +295,7 @@ async def test_only_https_and_a_key_are_accepted():
 
 async def test_the_default_transport_reaches_only_the_olostep_host():
     client = OlostepClient(api_key=KEY, base_url=OLOSTEP, budget=OlostepCallBudget(1))
-    transport = client._http._transport
+    transport = client._http._http._transport
     await client.aclose()
 
     assert isinstance(transport, HostContainedTransport)
@@ -311,7 +311,8 @@ async def test_the_key_and_bodies_never_reach_the_logs(caplog):
 
     assert KEY not in caplog.text
     assert "private page text" not in caplog.text
-    [record] = [r for r in caplog.records if r.getMessage() == "olostep.call"]
+    [record] = [r for r in caplog.records if r.getMessage() == "web.call"]
+    assert record.extra_fields["provider"] == "olostep"
     assert record.extra_fields["operation"] == "scrapes"
     assert record.extra_fields["status_code"] == 200
 
@@ -815,7 +816,7 @@ async def test_a_budget_and_key_build_a_contained_client(monkeypatch):
     )
 
     assert augmentation is not None and client is not None
-    assert client.host == "api.olostep.com"
+    assert client.read_providers == ["olostep"]
     assert augmentation._policy.max_calls == 3
     await client.aclose()
 

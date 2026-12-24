@@ -14,12 +14,12 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import DEFAULT_OLOSTEP_POLICY, OlostepCallBudget
 from app.llm.factory import structured_provider
-from app.net.olostep import OlostepClient
+from app.net import web_access
+from app.net.web_access import WebAccess
 from app.pipelines.founder_customers.core.policy import (
     PRODUCT_READ_JOB_NAME,
     PRODUCT_READ_MAX_ATTEMPTS,
@@ -56,20 +56,15 @@ def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
         return None
 
 
-def _gap_filler(redis: Any) -> tuple[SourceAugmentationService | None, OlostepClient | None]:
+def _gap_filler(redis: Any) -> tuple[SourceAugmentationService | None, WebAccess | None]:
     """Olostep fills only what our own fetcher could not read, as in the
     job seeker's research. None without a key: the read goes on without it."""
-    api_key = settings.olostep_api_key.get_secret_value()
-    if not api_key or not settings.olostep_collection_enabled:
+    if not settings.olostep_collection_enabled:
         return None, None
     budget = OlostepCallBudget(setting.OLOSTEP_CALLS)
-    client = OlostepClient(
-        api_key=api_key,
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-    )
+    client = web_access.open_web(redis, budget)
+    if client is None:
+        return None, None
     service = SourceAugmentationService(
         olostep=client,
         crawl_policy=setting.CRAWL,
