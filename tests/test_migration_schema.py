@@ -365,6 +365,12 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "industry_companies_raw",
             "industry_labels",
             "industry_refreshes",
+            # Industries people asked for (74aed7ba403f).
+            "industry_definitions",
+            # News results per industry (c3e7a91f5b20).
+            "industry_news_hits",
+            # Words the model matched to an industry (f3c8a1d9e2b4).
+            "industry_aliases",
             # Local places copied from Overture Maps (e6a9c3d7f5b1).
             "place_areas",
             "places",

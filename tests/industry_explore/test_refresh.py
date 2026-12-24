@@ -14,7 +14,6 @@ from sqlalchemy import select, update
 from app.core.errors import AppError
 from app.models.register_discovery import RegisterDiscovery
 from app.pipelines.industry_explore.api import service
-from app.pipelines.industry_explore.core import industry_list
 from app.pipelines.industry_explore.core.policy import IndustryRefreshPolicy, RefreshErrorCode
 from app.pipelines.industry_explore.core.runner import IndustryRefreshPipeline
 from app.pipelines.industry_explore.core.state import RefreshState
@@ -37,8 +36,9 @@ from app.pipelines.industry_explore.schemas.answers import (
 )
 from app.pipelines.industry_explore.shared.model_calls import ModelStep
 from tests.fake_llm_provider import FakeStructuredLLMProvider
+from tests.industry_explore import core_seed
 
-CLIMATE = industry_list.BY_SLUG["climate-tech"]
+CLIMATE = core_seed.BY_SLUG["climate-tech"]
 POLICY = IndustryRefreshPolicy()
 TODAY = date(2026, 12, 15)
 COMPANIES = {
@@ -183,9 +183,9 @@ async def test_a_refresh_builds_a_checked_package(db_session, sessions):
     assert [p.kind for p in package.problems] == ["other", "unknown"]
     assert package.summary == "Inroad knows 3 companies."
     assert package.primer.status == "ready"
-    assert state.publish is False and state.hold_reason == "first_version"
+    assert state.publish is False and state.hold_reason == "too_few_companies"
     assert state.usage["sort_llm_calls"] == 0  # the fake keeps no budget
-    labels = await db_session.get(IndustryLabel, "fizz.io")
+    labels = await db_session.get(IndustryLabel, ("fizz.io", "core"))
     assert labels is not None and labels.verdict == "none"
 
 

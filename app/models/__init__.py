@@ -45,10 +45,13 @@ from app.models.uk_sponsor import UkLicensedSponsor
 from app.pipelines.founder_customers.models.customer_search import CustomerSearch
 from app.pipelines.founder_customers.models.place import Place, PlaceArea
 from app.pipelines.founder_customers.models.product_read import ProductRead
+from app.pipelines.industry_explore.models.industry_alias import IndustryAlias
 from app.pipelines.industry_explore.models.industry_company import (
     IndustryCompanyRaw,
     IndustryLabel,
 )
+from app.pipelines.industry_explore.models.industry_definition import IndustryDefinition
+from app.pipelines.industry_explore.models.industry_news_hit import IndustryNewsHit
 from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh
 from app.pipelines.people_search.models.people_search import PeopleSearch
 
@@ -73,6 +76,9 @@ __all__ = [
     "ProductRead",
     "HnHiringThread",
     "IndustryCompanyRaw",
+    "IndustryAlias",
+    "IndustryDefinition",
+    "IndustryNewsHit",
     "IndustryLabel",
     "IndustryRefresh",
     "JobBoard",

@@ -10,6 +10,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.core.logging import configure_logging
+from app.core.redis import shutdown_redis_pool, startup_redis_pool
 from app.core.settings import settings
 from app.jobs.ats_refresh import cron_job as ats_refresh_cron
 from app.jobs.betalist_intake import cron_job as betalist_intake_cron
@@ -78,6 +79,10 @@ from app.pipelines.industry_explore.jobs.refresh_industries import (
     cron_jobs as industry_explore_cron_jobs,
 )
 from app.pipelines.industry_explore.jobs.refresh_industries import refresh_industry
+from app.pipelines.industry_explore.jobs.seed_industry import (
+    SEED_TIMEOUT_SECONDS,
+    seed_industry,
+)
 from app.pipelines.people_search.jobs.find_people import (
     JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
 )
@@ -89,6 +94,13 @@ from app.pipelines.people_search.jobs.find_people import find_people, recover_pe
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
     configure_logging()
+    # Jobs that start other runs (the industry refresh's news reads) enqueue
+    # through the shared pool, same as the API.
+    await startup_redis_pool()
+
+
+async def _on_shutdown(ctx: dict[str, Any]) -> None:
+    await shutdown_redis_pool()
 
 
 class WorkerSettings:
@@ -110,6 +122,7 @@ class WorkerSettings:
         # Explore the industry: re-checks INDUSTRY_EXPLORE_ENABLED; retries
         # belong to the refresh row's claim, not arq.
         func(refresh_industry, timeout=INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS, max_tries=1),
+        func(seed_industry, timeout=SEED_TIMEOUT_SECONDS, max_tries=1),
         # People runs (PR #8): retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -204,5 +217,6 @@ class WorkerSettings:
         *industry_explore_cron_jobs(),
     ]
     on_startup = _on_startup
+    on_shutdown = _on_shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

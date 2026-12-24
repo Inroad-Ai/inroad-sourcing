@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from app.pipelines.industry_explore.core.industry_list import INDUSTRIES
+from collections.abc import Sequence
+
+from app.pipelines.industry_explore.core.industry_list import Industry
 
 SYSTEM_PROMPT = """You sort companies into industries for a public guide.
 
@@ -27,10 +29,17 @@ Industries (slug: name; sub-industry slugs):
 """
 
 
-def system_prompt() -> str:
+def choices(industry: Industry, core: Sequence[Industry]) -> Sequence[Industry]:
+    """The core industries are sorted together, so each company gets the
+    one that fits best. An industry a person asked for is asked on its own:
+    a company can be in it and in a core one."""
+    return (industry,) if industry.custom else core
+
+
+def system_prompt(industries: Sequence[Industry]) -> str:
     lines = [
-        f"- {i.slug}: {i.name}; " + ", ".join(sub.slug for sub in i.sub_industries)
-        for i in INDUSTRIES
+        f"- {i.slug}: {i.name} ({i.blurb}); " + ", ".join(sub.slug for sub in i.sub_industries)
+        for i in industries
     ]
     return SYSTEM_PROMPT + "\n".join(lines)
 

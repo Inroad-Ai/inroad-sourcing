@@ -8,7 +8,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.pipelines.industry_explore.schemas.answers import ProblemsAnswer
-from app.pipelines.industry_explore.schemas.package import Approach, Company, Problem
+from app.pipelines.industry_explore.schemas.package import (
+    Approach,
+    Company,
+    Problem,
+    SoftwareRole,
+)
 from app.pipelines.industry_explore.shared.text import clip, slugify, unique_slug
 
 UNKNOWN_SLUG = "not-known-yet"
@@ -103,6 +108,9 @@ class Registry:
         return slug
 
 
+MAX_ROLE_CARDS = 8
+
+
 def software_fit(members: Sequence[Company]) -> str | None:
     """A fixed sentence from hiring posts: the companies that posted the
     most software roles in 90 days. No model, so it never says more than the
@@ -118,6 +126,26 @@ def software_fit(members: Sequence[Company]) -> str | None:
     who = " and ".join(names) if len(hiring) <= 2 else f"{', '.join(names)} and others"
     roles = "role" if total == 1 else "roles"
     return f"{who} posted {total} software {roles} in the last 90 days."
+
+
+def software_roles(members: Sequence[Company]) -> list[SoftwareRole]:
+    """The postings behind software_fit, newest first, one card per title
+    and company."""
+    posts = sorted(
+        (p for c in members for p in c.software_posts),
+        key=lambda p: (p.seen_on, p.title),
+        reverse=True,
+    )
+    seen: set[tuple[str, str]] = set()
+    cards: list[SoftwareRole] = []
+    for post in posts:
+        if (post.domain, post.title) in seen:
+            continue
+        seen.add((post.domain, post.title))
+        cards.append(post)
+        if len(cards) >= MAX_ROLE_CARDS:
+            break
+    return cards
 
 
 def build(registry: Registry, companies: Sequence[Company], *, shared_min: int) -> list[Problem]:
@@ -164,6 +192,7 @@ def build(registry: Registry, companies: Sequence[Company], *, shared_min: int) 
                 domains=sorted(c.domain for c in members),
                 software_roles_90d=sum(c.software_roles_90d for c in members),
                 software_fit=software_fit(members),
+                software_roles=software_roles(members),
             )
         )
     problems.sort(key=lambda p: (p.kind != "shared", -len(p.domains), p.slug))

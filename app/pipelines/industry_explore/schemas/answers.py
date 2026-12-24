@@ -53,3 +53,21 @@ class PrimerSectionAnswer(BaseModel):
 
 class PrimerAnswer(BaseModel):
     sections: list[PrimerSectionAnswer]
+
+
+class DefinedSub(BaseModel):
+    slug: str
+    name: str
+
+
+class DefineAnswer(BaseModel):
+    # False for words that are not an industry ("hello", a company, a job title).
+    is_industry: bool
+    # A slug from the known list when the words mean that industry.
+    same_as: str | None = None
+    name: str | None = None
+    blurb: str | None = None
+    sub_industries: list[DefinedSub] = Field(default_factory=list)
+    hint_words: list[str] = Field(
+        default_factory=list, description="Lowercase words a company in it uses about itself"
+    )

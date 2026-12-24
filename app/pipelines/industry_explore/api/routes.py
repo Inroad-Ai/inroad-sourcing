@@ -7,16 +7,51 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller, ServiceScope, require_service_caller
 from app.core.settings import settings
+from app.pipelines.industry_explore.api import requests as industry_requests
 from app.pipelines.industry_explore.api import service as industries
-from app.pipelines.industry_explore.schemas.package import IndustryDetail, IndustryVersionList
+from app.pipelines.industry_explore.schemas.package import (
+    IndustryDetail,
+    IndustryRequestIn,
+    IndustryRequestOut,
+    IndustryStatusOut,
+    IndustryVersionList,
+)
 
 router = APIRouter(prefix="/v1/industries", tags=["industries"])
 
 _read_caller = require_service_caller(
     ServiceScope.SIGNALS_READ, lambda: settings.signal_read_callers
 )
+
+_collect_caller = require_service_caller(
+    ServiceScope.RESEARCH_COLLECT, lambda: settings.research_collect_callers
+)
+SLUG = r"^[a-z0-9-]+$"
+
+
+@router.post("/requests", response_model=IndustryRequestOut)
+async def request_industry(
+    body: IndustryRequestIn,
+    caller: ServiceCaller = Depends(_collect_caller),
+    db: AsyncSession = Depends(get_db),
+) -> IndustryRequestOut:
+    """An industry a person typed: the one we have, or a new one defined now
+    and built in the background. Public words only, never who asked."""
+    return await industry_requests.request_industry(
+        db, words=body.words, location=body.location, redis=get_redis_pool()
+    )
+
+
+@router.get("/{slug}/status", response_model=IndustryStatusOut)
+async def industry_status(
+    slug: str = Path(..., min_length=1, max_length=64, pattern=SLUG),
+    caller: ServiceCaller = Depends(_read_caller),
+    db: AsyncSession = Depends(get_db),
+) -> IndustryStatusOut:
+    return await industry_requests.industry_status(db, slug=slug, redis=get_redis_pool())
 
 
 @router.get("", response_model=IndustryVersionList)

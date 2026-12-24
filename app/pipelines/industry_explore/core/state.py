@@ -30,6 +30,8 @@ class RefreshState:
     # The last published package, or None before the first one.
     previous: IndustryPackage | None = None
     candidates_seen: int = 0
+    # The stage running now, for the progress a waiting page shows.
+    stage: str = ""
     # Domains step 2 kept for this industry; step 3 sorts the ones not sorted yet.
     candidates: list[str] = field(default_factory=list)
     # Accepted companies of this industry, from step 3.

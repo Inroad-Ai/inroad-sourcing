@@ -13,16 +13,23 @@ from bs4 import BeautifulSoup
 
 from app.discovery.robots_policy import RobotsPolicy
 from app.domain.budget import JobBoardBudget
-from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY, JobBoardPolicy
+from app.domain.job_board import JobBoardPolicy
 from app.net.fetcher import SafeFetcher
 from app.pipelines.industry_explore.shared.text import squash
 
-READ_POLICY: JobBoardPolicy = replace(
-    DEFAULT_JOB_BOARD_POLICY,
+
+@dataclass(frozen=True)
+class HomepagePolicy(JobBoardPolicy):
+    # One try: a dead homepage retried twice held a read slot for ~30 s.
+    max_retries: int = 0
+
+
+READ_POLICY: HomepagePolicy = replace(
+    HomepagePolicy(),
     max_total_requests=1000,
     overall_timeout_seconds=900.0,
-    connect_timeout_seconds=5.0,
-    read_timeout_seconds=8.0,
+    connect_timeout_seconds=4.0,
+    read_timeout_seconds=6.0,
     max_response_bytes=2 * 1024 * 1024,
     max_decompressed_bytes=4 * 1024 * 1024,
 )

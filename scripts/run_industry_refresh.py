@@ -21,7 +21,7 @@ from sqlalchemy import delete  # noqa: E402
 
 import app.models  # noqa: E402,F401  (loads every model before the Explore ones)
 from app.core.database import async_session_factory  # noqa: E402
-from app.pipelines.industry_explore.core import industry_list  # noqa: E402
+from app.pipelines.industry_explore.db import definitions as definitions_db  # noqa: E402
 from app.pipelines.industry_explore.db import refresh as refresh_db  # noqa: E402
 from app.pipelines.industry_explore.jobs.refresh_industries import refresh_industry  # noqa: E402
 from app.pipelines.industry_explore.models.industry_refresh import IndustryRefresh  # noqa: E402
@@ -60,9 +60,14 @@ async def main(slug: str, again: bool) -> None:
         print("note:", note)
 
 
+async def _open_industries() -> list:
+    async with async_session_factory() as db:
+        return await definitions_db.open_industries(db)
+
+
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    open_slugs = sorted(i.slug for i in industry_list.open_industries())
+    open_slugs = sorted(i.slug for i in asyncio.run(_open_industries()))
     if len(args) != 1 or args[0] not in open_slugs:
         print(__doc__)
         print("Open industries:", ", ".join(open_slugs))

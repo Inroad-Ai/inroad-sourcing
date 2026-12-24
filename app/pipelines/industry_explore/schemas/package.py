@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.pipelines.industry_explore.core.progress import IndustryProgress
+
 PACKAGE_SCHEMA_VERSION = 1
 
 EventKind = Literal["funding", "hiring", "launch", "other"]
@@ -38,6 +40,8 @@ class Company(BaseModel):
     # and "Where software people fit" are computed from these in inroad-api.
     role_words: list[str] = Field(default_factory=list)
     software_roles_90d: int = 0
+    # Its software postings, for the problem's role cards; not published here.
+    software_posts: list[SoftwareRole] = Field(default_factory=list, exclude=True)
     funding_rounds_12m: int = 0
     hiring_posts_90d: int = 0
 
@@ -79,7 +83,7 @@ class Person(BaseModel):
     role: str
     # founder and leader: named on their company's site or YC page;
     # investor: a firm whose own portfolio page lists companies here.
-    kind: Literal["founder", "leader", "investor"]
+    kind: Literal["founder", "leader", "researcher", "investor"]
     domain: str | None = None
     company_name: str | None = None
     why: str
@@ -101,6 +105,16 @@ class Course(BaseModel):
     url: str
 
 
+class SoftwareRole(BaseModel):
+    """One software posting from a company's own job board."""
+
+    title: str
+    company_name: str
+    domain: str
+    url: str
+    seen_on: date
+
+
 class Approach(BaseModel):
     slug: str
     name: str
@@ -119,6 +133,8 @@ class Problem(BaseModel):
     # "Where software people fit": a fixed sentence from hiring posts, no
     # model. None when no company here posted a software role in 90 days.
     software_fit: str | None = None
+    # The postings behind that sentence, newest first, at most MAX_ROLE_CARDS.
+    software_roles: list[SoftwareRole] = Field(default_factory=list)
 
 
 class PrimerSentence(BaseModel):
@@ -198,3 +214,38 @@ class IndustryVersionList(BaseModel):
 
 class IndustryDetail(IndustryVersion):
     package: IndustryPackage
+
+
+class IndustryRequestIn(BaseModel):
+    words: str = Field(min_length=1, max_length=200)
+    # A country or region to look in; None means anywhere.
+    location: str | None = Field(default=None, max_length=60)
+    # False: only find an industry we have; never define a new one.
+    allow_new: bool = True
+
+
+class IndustryRequestOut(BaseModel):
+    """existing: we have it (listed, or asked for before). created: defined
+    now and its first build started. not_an_industry: the words are not one.
+    daily_limit: today's new industries are used up. unavailable: no model.
+    not_found: allow_new was false and we have no such industry."""
+
+    status: Literal[
+        "existing", "created", "not_an_industry", "daily_limit", "unavailable", "not_found"
+    ]
+    slug: str | None = None
+    name: str | None = None
+
+
+class IndustryStatusOut(BaseModel):
+    """building: a refresh is queued or running. published: a version is live.
+    collecting: built, but too few companies to go live yet. failed: the last
+    build failed. unknown: no such industry."""
+
+    slug: str
+    name: str | None
+    state: Literal["building", "published", "collecting", "failed", "unknown"]
+    version: int | None = None
+    companies: int | None = None
+    # While building: the step running now and its counts.
+    progress: IndustryProgress | None = None

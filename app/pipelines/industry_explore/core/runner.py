@@ -28,6 +28,7 @@ class IndustryRefreshPipeline:
     async def run(self, state: RefreshState) -> RefreshState:
         for stage in self._stages:
             started = time.perf_counter()
+            state.stage = stage.name
             try:
                 await stage.run(state)
             except Exception as exc:

@@ -10,7 +10,12 @@ from datetime import UTC, datetime, timedelta
 from app.pipelines.industry_explore.core.state import RefreshState
 from app.pipelines.industry_explore.db import activity as activity_db
 from app.pipelines.industry_explore.db.sessions import Sessions
-from app.pipelines.industry_explore.schemas.package import Company, Counts, SubIndustryCounts
+from app.pipelines.industry_explore.schemas.package import (
+    Company,
+    Counts,
+    SoftwareRole,
+    SubIndustryCounts,
+)
 from app.pipelines.industry_explore.steps.count.rules import is_software_role, role_words
 
 POSTS_PER_COMPANY = 20
@@ -47,7 +52,18 @@ class CountStage:
             company.funding_rounds_12m = rounds_by.get(company.domain, 0)
             company.hiring_posts_90d = hiring.get(company.domain, 0)
             company.role_words = role_words(mine)
-            company.software_roles_90d = sum(1 for p in mine if is_software_role(p.title))
+            software = [p for p in mine if is_software_role(p.title)]
+            company.software_roles_90d = len(software)
+            company.software_posts = [
+                SoftwareRole(
+                    title=p.title,
+                    company_name=company.name,
+                    domain=company.domain,
+                    url=p.source_url,
+                    seen_on=p.seen_from.date(),
+                )
+                for p in software
+            ]
 
         def total(field: str, known: bool, members: list[Company]) -> int | None:
             return sum(getattr(c, field) for c in members) if known else None

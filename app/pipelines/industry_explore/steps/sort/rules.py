@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.pipelines.industry_explore.core.industry_list import BY_SLUG
+from app.pipelines.industry_explore.core.industry_list import CORE_SCOPE, Industry
 from app.pipelines.industry_explore.core.policy import IndustryRefreshPolicy
 from app.pipelines.industry_explore.schemas.answers import SortAnswer
 from app.pipelines.industry_explore.shared.text import clip, quote_found, squash
@@ -38,6 +38,8 @@ def labels_from(
     *,
     policy: IndustryRefreshPolicy,
     model: str | None,
+    allowed: Mapping[str, Industry],
+    scope: str = CORE_SCOPE,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Rows for industry_labels, and how many of each verdict. A number the
     model skipped gets no row, so it is asked again on another day."""
@@ -51,6 +53,7 @@ def labels_from(
         seen.add(label.number)
         base: dict[str, Any] = {
             "domain": item.domain,
+            "scope": scope,
             "content_hash": item.content_hash,
             "model": model,
             "industry_slug": None,
@@ -60,7 +63,7 @@ def labels_from(
             "quote": None,
             "quote_url": None,
         }
-        industry = BY_SLUG.get(label.industry or "")
+        industry = allowed.get(label.industry or "")
         if label.industry is None:
             verdict = "none"
         elif industry is None or not quote_found(label.quote, item.text):

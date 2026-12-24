@@ -253,3 +253,13 @@ async def _count_fail(db: AsyncSession, where: tuple[Any, ...], code: RefreshErr
     )
     await db.commit()
     return outcome.rowcount
+
+
+async def latest(db: AsyncSession, *, industry_slug: str) -> Refresh | None:
+    """The newest refresh of one industry, published or not."""
+    return await db.scalar(
+        select(Refresh)
+        .where(Refresh.industry_slug == industry_slug)
+        .order_by(Refresh.run_date.desc(), Refresh.created_at.desc())
+        .limit(1)
+    )

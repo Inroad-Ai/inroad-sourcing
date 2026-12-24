@@ -35,8 +35,13 @@ class CollectStage:
     async def run(self, state: RefreshState) -> None:
         policy = state.policy
         async with self._sessions() as db:
+            # One asked for in a place reads only what its own search found
+            # there; the shared sources carry no reliable country.
             rows = await companies_db.leads(
-                db, pattern=hint_pattern(state.industry), limit=policy.max_candidates
+                db,
+                pattern=hint_pattern(state.industry),
+                limit=policy.max_candidates,
+                seeded_for=state.industry.slug if state.industry.location else None,
             )
             if len(rows) >= policy.max_candidates:
                 state.notes.append(

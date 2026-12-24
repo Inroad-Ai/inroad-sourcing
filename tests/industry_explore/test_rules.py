@@ -29,8 +29,9 @@ from app.pipelines.industry_explore.steps.primer.rules import Source, check
 from app.pipelines.industry_explore.steps.problems.rules import UNKNOWN_SLUG, Registry, build
 from app.pipelines.industry_explore.steps.publish.rules import FIRST_VERSION, decide
 from app.pipelines.industry_explore.steps.sort.rules import SortInput, cut, labels_from
+from tests.industry_explore import core_seed
 
-CLIMATE = industry_list.BY_SLUG["climate-tech"]
+CLIMATE = core_seed.BY_SLUG["climate-tech"]
 POLICY = IndustryRefreshPolicy()
 
 
@@ -60,8 +61,8 @@ def company(domain, problem="Storing energy costs too much", roles=0):
 # --- the industry list -------------------------------------------------------
 
 
-def test_the_six_of_pdf_10_and_only_climate_is_open():
-    assert [i.slug for i in industry_list.INDUSTRIES] == [
+def test_the_six_of_pdf_10_are_seeded_open():
+    assert [i.slug for i in core_seed.CORE] == [
         "climate-tech",
         "ai-infrastructure",
         "fintech-mena",
@@ -69,8 +70,8 @@ def test_the_six_of_pdf_10_and_only_climate_is_open():
         "health-tech",
         "open-source",
     ]
-    assert [i.slug for i in industry_list.open_industries()] == ["climate-tech"]
-    assert not industry_list.hint_matches(industry_list.BY_SLUG["ai-infrastructure"], "paint")
+    assert all(i.open for i in core_seed.CORE)
+    assert not industry_list.hint_matches(core_seed.BY_SLUG["ai-infrastructure"], "paint")
 
 
 def test_hint_words_match_whole_words():
@@ -152,7 +153,9 @@ def test_sort_accepts_only_a_listed_industry_with_a_quote_found_in_the_text():
             SortLabel(number=99, industry="climate-tech", quote="anything at all"),
         ]
     )
-    rows, counts = labels_from(answer, sort_batch(), policy=POLICY, model="m")
+    rows, counts = labels_from(
+        answer, sort_batch(), policy=POLICY, model="m", allowed=core_seed.BY_SLUG
+    )
     by_domain = {row["domain"]: row for row in rows}
     assert counts == {"accepted": 1, "none": 1, "rejected": 1}
     assert by_domain["volt.io"]["verdict"] == "accepted"
@@ -172,7 +175,7 @@ def test_an_unknown_industry_or_sub_industry_is_not_trusted():
             ),
         ]
     )
-    rows, _ = labels_from(answer, sort_batch(), policy=POLICY, model="m")
+    rows, _ = labels_from(answer, sort_batch(), policy=POLICY, model="m", allowed=core_seed.BY_SLUG)
     assert rows[0]["verdict"] == "rejected"
     assert rows[1]["verdict"] == "accepted" and rows[1]["sub_industry"] is None
 
@@ -299,6 +302,32 @@ def test_where_software_people_fit_is_a_fixed_sentence_from_counts():
     assert software_fit([company("d.io")]) is None
 
 
+def test_role_cards_are_the_postings_newest_first_one_per_title():
+    from datetime import date
+
+    from app.pipelines.industry_explore.schemas.package import SoftwareRole
+    from app.pipelines.industry_explore.steps.problems.rules import software_fit, software_roles
+
+    def role(title: str, day: int) -> SoftwareRole:
+        return SoftwareRole(
+            title=title,
+            company_name="Alpha",
+            domain="a.io",
+            url=f"https://jobs.example/{title}",
+            seen_on=date(2026, 12, day),
+        )
+
+    a = company("a.io", roles=3)
+    a.name = "Alpha"
+    a.software_posts = [role("Data Engineer", 1), role("ML Engineer", 5), role("Data Engineer", 3)]
+    assert software_fit([a]) == "Alpha posted 3 software roles in the last 90 days."
+    assert [(r.title, r.seen_on.day) for r in software_roles([a])] == [
+        ("ML Engineer", 5),
+        ("Data Engineer", 3),
+    ]
+    assert "software_posts" not in a.model_dump()
+
+
 def test_a_company_without_a_place_fails_the_check():
     with pytest.raises(ValueError):
         build(Registry([]), [company("c.io")], shared_min=3)
@@ -353,3 +382,56 @@ def test_a_total_below_half_is_held_and_a_normal_day_publishes():
         {"companies": 40, "funding_rounds_12m": 0, "problems": 8}, before, hold_below_share=0.5
     )
     assert not publish and reason == "companies_dropped:100->40"
+
+
+def test_a_stored_refresh_totals_with_run_details_still_compare():
+    previous = {
+        "companies": 10,
+        "problems": 4,
+        "candidates": 44,
+        "usage": {"sort_llm_calls": 3},
+        "timings": [],
+    }
+    assert decide({"companies": 11, "problems": 4}, previous, hold_below_share=0.5) == (True, None)
+    assert decide({"companies": 2, "problems": 4}, previous, hold_below_share=0.5) == (
+        False,
+        "companies_dropped:10->2",
+    )
+
+
+def test_people_with_research_titles_are_researchers_founders_stay_founders():
+    from app.pipelines.industry_explore.steps.people.rules import pick
+    from app.schemas.company_people import Affiliation, PersonView, Role
+
+    def person(*roles: tuple[str, str, str]) -> PersonView:
+        return PersonView.model_construct(
+            display_name="A",
+            affiliations=[
+                Affiliation.model_construct(
+                    kind="staff",
+                    roles=[
+                        Role.model_construct(title=t, seniority=s, function=f, evidence=[])
+                        for t, s, f in roles
+                    ],
+                )
+            ],
+        )
+
+    assert pick(person(("Chief Scientist", "c_level", "unknown"))) == (
+        "researcher",
+        "Chief Scientist",
+        None,
+    )
+    assert pick(person(("Vice President, Global Hardware R&D", "vp", "engineering")))[0] == (
+        "researcher"
+    )
+    assert pick(person(("Co-Founder & Chief Scientist", "founder", "executive")))[0] == "founder"
+    assert pick(person(("Chief Marketing Officer", "c_level", "marketing"))) is None
+    assert pick(person(("VP Engineering", "vp", "engineering")))[0] == "leader"
+
+
+def test_every_industry_has_picked_communities_with_https_links():
+    for industry in core_seed.CORE:
+        picked = industry.communities
+        assert picked, industry.slug
+        assert all(c.url.startswith("https://") and c.why_join for c in picked)

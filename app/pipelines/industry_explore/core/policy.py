@@ -21,12 +21,13 @@ class IndustryRefreshPolicy:
     max_candidates: int = 6000  # rows the hint filter may return per industry
     max_description_chars: int = 600
     homepage_reads_per_run: int = 300
-    homepage_concurrency: int = 12
+    homepage_concurrency: int = 32
     homepage_seconds: float = 600.0
     recheck_days: int = 30  # a site is read again after this many days
 
     # Step 3, sort. Batches are cut by bytes, never only by count.
     sort_batch_size: int = 18
+    sort_concurrency: int = 4
     sort_max_input_bytes: int = 24_000
     sort_max_output_tokens: int = 8_000
     max_sort_calls: int = 160
@@ -61,6 +62,13 @@ class IndustryRefreshPolicy:
     # Step 7, publish: a fall to under this share of the last published total
     # holds the new version.
     hold_below_share: float = 0.5
+    # An industry a person asked for goes live with no one approving it, so
+    # its first version needs at least this many sorted, quoted companies.
+    custom_first_publish_min_companies: int = 5
+    # Seeding a new industry, once: Olostep searches (about 15 credits each)
+    # and the most companies one Wikidata query returns.
+    seed_max_searches: int = 6
+    seed_wikidata_limit: int = 500
 
 
 DEFAULT_POLICY = IndustryRefreshPolicy()

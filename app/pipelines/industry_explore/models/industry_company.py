@@ -58,6 +58,9 @@ class IndustryLabel(Base):
     __tablename__ = "industry_labels"
 
     domain: Mapped[str] = mapped_column(Text, primary_key=True)
+    # "core": the one sort across the listed industries. An industry a person
+    # asked for is sorted on its own, so its slug is its scope.
+    scope: Mapped[str] = mapped_column(Text, primary_key=True, server_default=text("'core'"))
     verdict: Mapped[str] = mapped_column(Text, nullable=False)
     industry_slug: Mapped[str | None] = mapped_column(Text, nullable=True)
     sub_industry: Mapped[str | None] = mapped_column(Text, nullable=True)

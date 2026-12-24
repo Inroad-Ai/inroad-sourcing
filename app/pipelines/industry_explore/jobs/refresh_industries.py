@@ -21,7 +21,7 @@ from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.net.fetcher import SafeFetcher
-from app.pipelines.industry_explore.core import industry_list
+from app.pipelines.industry_explore.core import progress
 from app.pipelines.industry_explore.core.policy import (
     DEFAULT_POLICY,
     REFRESH_JOB_NAME,
@@ -33,6 +33,7 @@ from app.pipelines.industry_explore.core.policy import (
 from app.pipelines.industry_explore.core.runner import IndustryRefreshPipeline, UsageMeter
 from app.pipelines.industry_explore.core.state import RefreshState
 from app.pipelines.industry_explore.core.steps import default_stages, model_steps
+from app.pipelines.industry_explore.db import definitions as definitions_db
 from app.pipelines.industry_explore.db import refresh as refresh_db
 from app.pipelines.industry_explore.schemas.package import IndustryPackage
 from app.pipelines.industry_explore.steps.collect.homepage import READ_POLICY, HomepageReader
@@ -64,23 +65,54 @@ async def start_industry_refreshes(ctx: dict[str, Any]) -> None:
     nothing new."""
     if not settings.industry_explore_enabled:
         return
+    async with _sessions() as db:
+        industries = await definitions_db.open_industries(db)
+    for industry in industries:
+        await start_one(ctx["redis"], industry.slug)
+
+
+async def start_one(redis: Any, slug: str) -> None:
+    """Today's refresh of one industry, unless it already ran today."""
     today = datetime.now(UTC).date()
-    for industry in industry_list.open_industries():
+    async with _sessions() as db:
+        row, _ = await refresh_db.create_or_get(db, industry_slug=slug, run_date=today)
+    if row.status != "pending":
+        return
+    try:
+        await redis.enqueue_job(JOB_NAME, str(row.id), _job_id=refresh_job_id(row.id, row.attempt))
+    except Exception as exc:  # noqa: BLE001 - one industry never stops the others
+        logger.warning(
+            "industry_refresh.enqueue_failed",
+            extra={"extra_fields": {"industry": slug, **exception_fields(exc)}},
+        )
         async with _sessions() as db:
-            row, _ = await refresh_db.create_or_get(db, industry_slug=industry.slug, run_date=today)
-        if row.status != "pending":
-            continue
-        try:
-            await ctx["redis"].enqueue_job(
-                JOB_NAME, str(row.id), _job_id=refresh_job_id(row.id, row.attempt)
-            )
-        except Exception as exc:  # noqa: BLE001 - one industry never stops the others
-            logger.warning(
-                "industry_refresh.enqueue_failed",
-                extra={"extra_fields": {"industry": industry.slug, **exception_fields(exc)}},
-            )
-            async with _sessions() as db:
-                await refresh_db.mark_dispatch_failed(db, refresh_id=row.id)
+            await refresh_db.mark_dispatch_failed(db, refresh_id=row.id)
+
+
+PROGRESS_EVERY_SECONDS = 3
+
+
+def progress_of(state: RefreshState, sites: Any) -> progress.IndustryProgress:
+    usage = sites.usage() if sites is not None else {}
+    read = usage.get("homepages_read", 0) + usage.get("homepages_unread", 0)
+    return progress.IndustryProgress(
+        step=state.stage or "collect",
+        candidates=state.candidates_seen or None,
+        sites_read=read or None,
+        sites_total=state.usage.get("homepage_queue"),
+        companies=len(state.companies) or None,
+        problems=len(state.problems) or None,
+        people=len(state.people) or None,
+        news=len(state.events) or None,
+    )
+
+
+async def _report(redis: Any, state: RefreshState, sites: Any) -> None:
+    if redis is None:
+        return
+    while True:
+        await progress.write(redis, state.industry.slug, progress_of(state, sites))
+        await asyncio.sleep(PROGRESS_EVERY_SECONDS)
 
 
 async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
@@ -104,7 +136,8 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
     if not settings.industry_explore_enabled:
         await fail(RefreshErrorCode.DISABLED)
         return
-    industry = industry_list.get(claim.industry_slug)
+    async with _sessions() as db:
+        industry = await definitions_db.resolve(db, claim.industry_slug)
     if industry is None:
         await fail(RefreshErrorCode.UNKNOWN_INDUSTRY)
         return
@@ -131,6 +164,7 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
         ),
         meters=meters,
     )
+    ticker = asyncio.create_task(_report(ctx.get("redis"), state, sites))
     try:
         async with asyncio.timeout(policy.deadline_seconds):
             await pipeline.run(state)
@@ -145,6 +179,9 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
         await fail(RefreshErrorCode.UNEXPECTED_ERROR)
         raise
     finally:
+        ticker.cancel()
+        if ctx.get("redis") is not None:
+            await progress.clear(ctx["redis"], industry.slug)
         if sites is not None:
             try:
                 await sites.aclose()

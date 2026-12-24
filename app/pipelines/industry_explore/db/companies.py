@@ -44,10 +44,13 @@ def _tags() -> Any:
     )
 
 
-async def leads(db: AsyncSession, *, pattern: str, limit: int) -> list[LeadRow]:
+async def leads(
+    db: AsyncSession, *, pattern: str, limit: int, seeded_for: str | None = None
+) -> list[LeadRow]:
     """Register leads with a website whose industry hint, tags or industries
     match `pattern` (a case-insensitive Postgres regex). Most recent first,
-    so a capped read keeps the live sources."""
+    so a capped read keeps the live sources. With `seeded_for`, only the
+    leads that industry's own search stored, whatever their hint."""
     hint_text = func.coalesce(RegisterDiscovery.industry_hint, "") + literal(" ") + _tags()
     statement = (
         select(
@@ -65,7 +68,12 @@ async def leads(db: AsyncSession, *, pattern: str, limit: int) -> list[LeadRow]:
             ),
             func.coalesce(_data("yc_url"), _data("betalist_url"), _data("url")),
         )
-        .where(RegisterDiscovery.domain.is_not(None), hint_text.op("~*")(pattern))
+        .where(
+            RegisterDiscovery.domain.is_not(None),
+            RegisterDiscovery.external_id.startswith(f"{seeded_for}:")
+            if seeded_for
+            else hint_text.op("~*")(pattern),
+        )
         .order_by(RegisterDiscovery.discovered_at.desc())
         .limit(limit)
     )
@@ -198,10 +206,14 @@ async def save_site_read(
     await db.commit()
 
 
-async def labels(db: AsyncSession, *, domains: Sequence[str]) -> dict[str, IndustryLabel]:
+async def labels(
+    db: AsyncSession, *, domains: Sequence[str], scope: str
+) -> dict[str, IndustryLabel]:
     if not domains:
         return {}
-    rows = await db.scalars(select(IndustryLabel).where(IndustryLabel.domain.in_(domains)))
+    rows = await db.scalars(
+        select(IndustryLabel).where(IndustryLabel.domain.in_(domains), IndustryLabel.scope == scope)
+    )
     return {row.domain: row for row in rows}
 
 
@@ -211,10 +223,10 @@ async def save_labels(db: AsyncSession, *, rows: Iterable[dict[str, Any]]) -> in
         return 0
     statement = insert(IndustryLabel).values(values)
     excluded = statement.excluded
-    columns = [c for c in values[0] if c != "domain"]
+    columns = [c for c in values[0] if c not in ("domain", "scope")]
     await db.execute(
         statement.on_conflict_do_update(
-            index_elements=["domain"],
+            index_elements=["domain", "scope"],
             set_={**{c: excluded[c] for c in columns}, "labeled_at": func.now()},
         )
     )
@@ -249,3 +261,16 @@ async def accepted(
         .order_by(IndustryCompanyRaw.domain)
     )
     return [(label, company) for label, company in rows.all()]
+
+
+async def seeded_sources(db: AsyncSession, *, slug: str, sources: Sequence[str]) -> set[str]:
+    """Which seed sources already stored leads for this industry."""
+    rows = await db.scalars(
+        select(RegisterDiscovery.source)
+        .where(
+            RegisterDiscovery.source.in_(list(sources)),
+            RegisterDiscovery.external_id.startswith(f"{slug}:"),
+        )
+        .distinct()
+    )
+    return set(rows)
