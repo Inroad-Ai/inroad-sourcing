@@ -33,6 +33,7 @@ from app.core.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.pipelines.founder_customers.api import product_routes as product_reads
 from app.pipelines.founder_customers.api import routes as customer_searches
+from app.pipelines.industry_explore.api import routes as industries
 from app.pipelines.job_seeker.api import routes as opportunities
 from app.pipelines.people_search.api import routes as people_searches
 
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(customer_searches.router)
     app.include_router(product_reads.router)
     app.include_router(people_searches.router)
+    app.include_router(industries.router)
     app.include_router(opportunities.router)
     app.include_router(company_signals.router)
     app.include_router(funding_rounds.router)

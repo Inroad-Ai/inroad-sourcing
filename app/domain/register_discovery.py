@@ -49,6 +49,12 @@ class RegisterSource(StrEnum):
     MYJOBMAG = "myjobmag"
     NODESK = "nodesk"
     LANDINGJOBS = "landingjobs"
+    # Seeds for an industry a person asked for (app/pipelines/industry_explore/
+    # steps/seed/): one Olostep search run and Wikidata's industry field.
+    OLOSTEP_INDUSTRY = "olostep_industry"
+    WIKIDATA_INDUSTRY = "wikidata_industry"
+    # The merged company CSV, loaded by hand (scripts/load_company_dataset.py).
+    COMPANY_DATASET = "company_dataset"
 
 
 @dataclass(frozen=True)
