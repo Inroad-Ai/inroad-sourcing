@@ -18,10 +18,10 @@ from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.jobs import find_customers as job
 from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
-from app.pipelines.founder_customers.schemas.plan import SearchPlan
+from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
 from app.pipelines.founder_customers.shared.text import clean_terms
 from app.pipelines.founder_customers.steps.plan.prompt import source_data, system_prompt
-from app.pipelines.founder_customers.steps.plan.rules import NO_PLACE_CATEGORY_NOTE
+from app.pipelines.founder_customers.steps.plan.rules import NO_PLACE_CATEGORY_NOTE, buyers_by_type
 from app.pipelines.founder_customers.steps.plan.stage import FALLBACK_NOTE, PlanStage
 
 POLICY = CustomerSearchPolicy()
@@ -364,3 +364,59 @@ async def test_the_plan_is_the_first_stage():
     assert [stage.name for stage in stages][0] == "plan"
     state = await CustomerSearchPipeline(stages).run(brief())
     assert state.plan is not None
+
+
+# --- buyers for each customer type -------------------------------------------------------
+
+
+def with_buyers(*lists: list[str]) -> dict:
+    types = [{**t, "buyer_titles": b} for t, b in zip(GOOD["customer_types"], lists, strict=True)]
+    return {**GOOD, "customer_types": types}
+
+
+async def test_each_type_keeps_the_buyers_the_model_wrote_for_it():
+    answer = with_buyers(["Head of Platform", "VP Engineering"], ["Organizer"], ["Director"])
+
+    state = await plan_for(answer)
+
+    assert entry(state.plan, "moving-to-containers").buyer_titles == [
+        "Head of Platform",
+        "VP Engineering",
+    ]
+    assert entry(state.plan, "devops-communities").buyer_titles == ["Organizer"]
+
+
+async def test_the_same_buyers_for_every_type_are_caught_and_dropped():
+    same = ["CTO", "Co-founder & CEO", "CEO"]
+
+    state = await plan_for(with_buyers(same, list(reversed(same)), same))
+
+    assert all(t.buyer_titles == [] for t in state.plan.customer_types)
+
+
+def test_one_buyer_list_for_every_type_is_replaced_by_the_plans_own():
+    same = ["CTO", "CEO"]
+    value = brief(customer_types=[{**t, "buyer_titles": same} for t in BRIEF["customer_types"]])
+    plan = SearchPlan(
+        customer_types=[
+            TypePlan(id="moving-to-containers", buyer_titles=["Head of Platform"]),
+            TypePlan(id="devops-communities", buyer_titles=[]),
+            TypePlan(id="training-centers", buyer_titles=["Training Director"]),
+        ]
+    )
+
+    assert buyers_by_type(value, plan) == {
+        "moving-to-containers": ["Head of Platform"],
+        "devops-communities": same,
+        "training-centers": ["Training Director"],
+    }
+
+
+def test_buyers_the_founder_wrote_per_type_are_kept():
+    plan = SearchPlan(customer_types=[TypePlan(id="moving-to-containers", buyer_titles=["CTO"])])
+
+    assert buyers_by_type(brief(), plan)["moving-to-containers"] == ["Head of Platform"]
+
+
+def test_the_plan_asks_for_buyers_that_fit_each_type():
+    assert '"buyer_titles"' in system_prompt(POLICY)

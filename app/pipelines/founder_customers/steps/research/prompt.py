@@ -4,7 +4,7 @@ everything read go only in source_data."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
@@ -76,7 +76,10 @@ For a customer you keep:
 - "why" is one plain sentence of at most 20 words saying why this product would help THIS
   customer. The founder who sells the product reads it, so call the product by its name and the
   customer by its name or "they", and never write "you" or "your". Use only what its lines say;
-  never invent a need, and never mention the CUSTOMER TYPE or its id.
+  never invent a need, and never mention the CUSTOMER TYPE or its id. Name something from THIS
+  customer's own lines, such as what they build, sell or hire for. Never repeat the PRODUCT's
+  own description or what the product does in general, and never give two customers the same
+  sentence. Empty when its lines show nothing of its own.
 - "quote" is the one sentence from its PAGE or FOUND lines that shows it, copied exactly, at most
   {policy.max_quote_chars} characters. It must by itself say what they do, need or use. Never a
   menu, a button, a slogan or an address. Empty when nothing shows it, and "fit" is then
@@ -89,7 +92,11 @@ For a removed one leave "fit", "why", "quote" and "person" empty or 0.
 Answer with the JSON only."""
 
 
-def _about_business(brief: CustomerSearchBrief, competitors: Sequence[FoundCompetitor]) -> str:
+def _about_business(
+    brief: CustomerSearchBrief,
+    competitors: Sequence[FoundCompetitor],
+    buyers: Mapping[str, Sequence[str]],
+) -> str:
     product, where = brief.product, brief.where
     return "\n".join(
         [
@@ -100,7 +107,8 @@ def _about_business(brief: CustomerSearchBrief, competitors: Sequence[FoundCompe
             f"COMPETITORS: {', '.join(c.name for c in competitors) or 'none found'}",
             *(
                 f"CUSTOMER TYPE {t.id} | {t.kind} | {t.name} | {t.description[:300]} | "
-                f"signs: {'; '.join(t.signals)} | buyers: {'; '.join(t.buyer_titles) or 'unknown'}"
+                f"signs: {'; '.join(t.signals)} | "
+                f"buyers: {'; '.join(buyers.get(t.id, t.buyer_titles)) or 'unknown'}"
                 for t in brief.customer_types
             ),
         ]
@@ -139,10 +147,12 @@ def source_data(
     customers: Sequence[CustomerFacts],
     *,
     max_bytes: int,
+    buyers: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[str, list[CustomerFacts]]:
     """The text sent, and the customers in it. The room is shared equally, so
-    the last customer is shown as much as the first."""
-    about = _about_business(brief, competitors)
+    the last customer is shown as much as the first. `buyers` are the job
+    titles to look for per customer type, when they differ from the brief's."""
+    about = _about_business(brief, competitors, buyers or {})
     room = max_bytes - len(about.encode())
     share = max(0, room) // max(1, len(customers))
     blocks: list[str] = []

@@ -44,6 +44,7 @@ class CustomerSearchPolicy:
     max_company_words: int = 4
     max_hiring_roles: int = 4  # company discovery takes at most 4 roles
     max_tech_terms: int = 4
+    max_buyer_titles: int = 4
     max_place_categories: int = 4
     max_web_queries: int = 4
     max_term_chars: int = 80

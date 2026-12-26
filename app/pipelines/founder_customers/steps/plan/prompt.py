@@ -31,6 +31,10 @@ Write a JSON object with exactly these keys:
   OTHER businesses selling the same kind of product. Describe the product category and what it
   does, never the business's own name.
 - "customer_types": one entry for EVERY customer type in the data, with its "id" copied exactly,
+  "buyer_titles": up to {policy.max_buyer_titles} job titles of the people at THIS kind of
+  customer who would choose and pay for the product, such as "Head of Procurement" for supply
+  chain teams or "Organizer" for a meetup. Each type has its own buyers: never the same list for
+  every type, and never only "CEO" or "Founder" unless that type is very small businesses,
   and, by that type's "kind":
   - "company": five lists, each read by a different source:
     - "need_phrases": up to {policy.max_need_phrases} phrases of 2 to 5 words that such a

@@ -16,7 +16,9 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     FoundCustomer,
     Proof,
 )
+from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
 from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
+from app.pipelines.founder_customers.steps.companies.leads import NOTHING_KNOWN
 from app.pipelines.founder_customers.steps.research import stage as research
 from app.pipelines.founder_customers.steps.research.facts import best_lines, stems
 from app.pipelines.founder_customers.steps.research.page_text import (
@@ -25,7 +27,11 @@ from app.pipelines.founder_customers.steps.research.page_text import (
     from_markdown,
     second_page,
 )
-from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts, source_data
+from app.pipelines.founder_customers.steps.research.prompt import (
+    CustomerFacts,
+    source_data,
+    system_prompt,
+)
 from app.pipelines.founder_customers.steps.research.rules import decide
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
@@ -498,3 +504,118 @@ async def test_the_limit_is_counted_when_the_model_is_down_too():
     state = await run(customers, FakeModel(LLMProviderError("down")), sites)
 
     assert state.removed["over_the_limit"] == 30 - POLICY.max_customers_per_kind
+
+
+# --- each customer gets its own reason and real proof ------------------------------------
+
+OWN_WORDS = "LabSprint is a microlearning web app: every lesson ends with a Docker lab."
+
+
+async def test_a_why_that_repeats_the_founders_product_text_is_not_shown():
+    found = customer("Acme", why='Mentions "migrate to Kubernetes".')
+    sites = FakeSites({"https://acme.example": page(DOCKER)})
+    copied = Verdict(number=1, keep=True, fit="strong", why=OWN_WORDS, quote=DOCKER)
+
+    state = await run([found], FakeModel([copied]), sites)
+
+    [kept] = state.customers
+    assert kept.why == 'Mentions "migrate to Kubernetes".'
+    assert kept.proof[0].quote == DOCKER
+
+
+async def test_the_same_why_on_two_customers_is_not_shown_on_either():
+    customers = [customer("Acme", 1), customer("Globex", 2)]
+    sites = FakeSites({c.url: page(DOCKER, c.url) for c in customers})
+    same = "LabSprint would help them train engineers on containers."
+    model = FakeModel(
+        [Verdict(number=n, keep=True, why=same, quote=DOCKER) for n in (1, 2)],
+    )
+
+    state = await run(customers, model, sites)
+
+    assert [c.why for c in state.customers] == ["Found by job posts.", "Found by job posts."]
+
+
+async def test_a_copied_why_with_nothing_known_leaves_the_reason_empty():
+    found = customer("Acme", why=NOTHING_KNOWN)
+    sites = FakeSites({"https://acme.example": page(DOCKER)})
+    copied = Verdict(number=1, keep=True, why=OWN_WORDS, quote=DOCKER)
+
+    state = await run([found], FakeModel([copied]), sites)
+
+    assert state.customers[0].why == ""
+
+
+async def test_a_why_about_the_customer_itself_is_kept():
+    customers = [customer("Acme", 1), customer("Globex", 2)]
+    sites = FakeSites({c.url: page(DOCKER, c.url) for c in customers})
+    model = FakeModel(
+        [
+            Verdict(
+                number=1, keep=True, why="Acme trains each new engineer on Docker.", quote=DOCKER
+            ),
+            Verdict(number=2, keep=True, why="Globex runs every service on Docker.", quote=DOCKER),
+        ]
+    )
+
+    state = await run(customers, model, sites)
+
+    assert [c.why.split(".")[0] for c in state.customers] == [
+        "Acme trains each new engineer on Docker",
+        "Globex runs every service on Docker",
+    ]
+
+
+def test_the_model_is_told_the_why_is_never_the_products_own_description():
+    instructions = system_prompt(POLICY)
+    assert "Never repeat the PRODUCT's" in instructions
+    assert "never give two customers the same" in instructions
+
+
+async def test_a_proof_that_is_only_the_company_name_is_dropped():
+    found = customer(
+        "Replit",
+        url="https://replit.com",
+        proof=[
+            Proof(quote="Replit", url="https://rival.example/customers"),
+            Proof(quote="Replit Inc. logo", url="https://rival.example/customers"),
+            Proof(quote="Staff Data Engineer", url="https://jobs.example/1"),
+        ],
+    )
+
+    state = await run([found], FakeModel([Verdict(number=1, keep=True)]))
+
+    assert [p.quote for p in state.customers[0].proof] == ["Staff Data Engineer"]
+
+
+async def test_name_only_proofs_are_dropped_when_the_model_is_down_too():
+    found = customer("Canva", proof=[Proof(quote="Canva", url="https://rival.example/c")])
+
+    state = await run([found], None)
+
+    assert state.customers[0].proof == []
+
+
+async def test_each_type_is_shown_its_own_planned_buyers_when_the_founder_gave_one_list():
+    same = ["CTO", "CEO"]
+    data = {
+        **BRIEF,
+        "customer_types": [{**t, "buyer_titles": same} for t in BRIEF["customer_types"]],
+    }
+    plan = SearchPlan(
+        customer_types=[
+            TypePlan(id="moving-to-containers", buyer_titles=["Head of Platform"]),
+            TypePlan(id="devops-communities", buyer_titles=["Organizer"]),
+            TypePlan(id="training-centers", buyer_titles=["Training Director"]),
+        ]
+    )
+    state = SearchState(
+        brief=CustomerSearchBrief.model_validate(data), customers=[customer("Acme")], plan=plan
+    )
+    model = FakeModel([Verdict(number=1, keep=True)])
+
+    await ResearchStage(FakeSites({}), model, POLICY).run(state)
+
+    assert "buyers: Head of Platform" in model.asked[0]
+    assert "buyers: Organizer" in model.asked[0]
+    assert "buyers: CTO; CEO" not in model.asked[0]

@@ -5,6 +5,7 @@ were in what was read. Pure."""
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
@@ -20,13 +21,15 @@ from app.pipelines.founder_customers.core.removed import (
     REMOVED_WRONG_PLACE,
 )
 from app.pipelines.founder_customers.schemas.customer_search import (
+    BriefProduct,
     ContactRoute,
     FoundCustomer,
     Proof,
 )
 from app.pipelines.founder_customers.schemas.verdicts import Verdict
-from app.pipelines.founder_customers.shared.text import clean_terms, quote_of
+from app.pipelines.founder_customers.shared.text import clean_terms, domain_of, quote_of
 from app.pipelines.founder_customers.steps.companies.leads import NOTHING_KNOWN
+from app.pipelines.founder_customers.steps.research.facts import stems
 from app.pipelines.founder_customers.steps.research.page_text import PageText
 from app.pipelines.founder_customers.steps.research.people import CompanyStaff, Staff
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
@@ -54,6 +57,15 @@ MAX_WHY_CHARS = 200
 MIN_QUOTE_CHARS = 12
 # Best first: shown by its own words, said but not shown, not checked.
 STRONG, POSSIBLE, UNCHECKED = 0, 1, 2
+# A why that shares this much of its wording with the founder's own product
+# text says what the product does, not why this customer needs it.
+MAX_PRODUCT_SHARE = 0.6
+# A proof needs this many words besides the company's own name to say anything.
+MIN_PROOF_WORDS = 2
+_ALNUM = re.compile(r"[^\W_]+", re.UNICODE)
+_NAME_WORDS = frozenset(
+    {"inc", "ltd", "llc", "plc", "gmbh", "corp", "co", "company", "logo", "the", "com", "www"}
+)
 
 
 def ordered_staff(
@@ -102,6 +114,46 @@ def _read_proof(
     return None
 
 
+def copies_product(why: str, product: BriefProduct | None) -> bool:
+    """The why is the founder's own product text, or close to it, instead of
+    a reason about this customer."""
+    if product is None:
+        return False
+    words = stems([why]) - stems([product.name])
+    if not words:
+        return True
+    own = stems([product.one_liner, product.description, product.category])
+    return len(words & own) / len(words) >= MAX_PRODUCT_SHARE
+
+
+def _given_twice(verdicts: Iterable[Verdict]) -> set[str]:
+    """Whys the model wrote for more than one customer: about none of them."""
+    counts = Counter(_plain(v.why) for v in verdicts if v.keep and v.why.strip())
+    return {why for why, count in counts.items() if count > 1}
+
+
+def says_something(quote: str, customer: FoundCustomer) -> bool:
+    """More than the company's own name, its website or a word next to them."""
+    domain = domain_of(customer.url) or ""
+    own = set(_ALNUM.findall(f"{customer.name} {domain}".casefold())) | _NAME_WORDS
+    left = [w for w in _ALNUM.findall(quote.casefold()) if w not in own and len(w) >= 2]
+    return len(left) >= MIN_PROOF_WORDS
+
+
+def with_real_proof(customer: FoundCustomer) -> FoundCustomer:
+    """Without the proofs that carry nothing but its name, such as a logo on a
+    competitor's customer page."""
+    proof = [p for p in customer.proof if says_something(p.quote, customer)]
+    if len(proof) == len(customer.proof):
+        return customer
+    return customer.model_copy(update={"proof": proof})
+
+
+def _known_why(customer: FoundCustomer) -> str:
+    """What the search itself found about the customer, or nothing."""
+    return "" if customer.why == NOTHING_KNOWN else customer.why
+
+
 def _was_found_with(quote: str, customer: FoundCustomer) -> bool:
     wanted = _plain(quote)
     return len(wanted) >= MIN_QUOTE_CHARS and any(wanted in _plain(p.quote) for p in customer.proof)
@@ -113,7 +165,10 @@ def _kept(
     pages: Sequence[PageText],
     max_chars: int,
     max_proofs: int,
+    own_why: bool,
 ) -> tuple[int, FoundCustomer]:
+    """`own_why` is False when the model's sentence is not about this customer:
+    the founder's product text, or the same for several customers."""
     customer = facts.customer
     if (buyer := _buyer(verdict, facts)) is not None:
         customer = customer.model_copy(
@@ -126,9 +181,11 @@ def _kept(
         return POSSIBLE, customer
     [why] = clean_terms([verdict.why], limit=1, max_chars=MAX_WHY_CHARS) or [""]
     changes: dict[str, object] = {}
-    if why:
-        known = "" if customer.why == NOTHING_KNOWN else f" {customer.why}"
-        changes["why"] = f"{why.rstrip('.')}.{known}"
+    if why and not own_why:
+        changes["why"] = _known_why(customer)
+    elif why:
+        known = _known_why(customer)
+        changes["why"] = f"{why.rstrip('.')}." + (f" {known}" if known else "")
     if proof is not None:
         changes["proof"] = [proof, *customer.proof][:max_proofs]
     fit = STRONG if verdict.fit.strip().casefold() == "strong" else POSSIBLE
@@ -163,6 +220,7 @@ def decide(
     max_quote_chars: int,
     max_proofs: int,
     giant_staff: int,
+    product: BriefProduct | None = None,
 ) -> tuple[list[FoundCustomer], Counter[str], int]:
     """(kept, removed by reason, how many the model gave no verdict for).
     Kept customers are ranked again: strong ones first, and within the same
@@ -170,6 +228,7 @@ def decide(
     by_number: dict[int, Verdict] = {}
     for given in verdicts:
         by_number.setdefault(given.number, given)
+    repeated = _given_twice(by_number.values())
     excluded = set(excluded_kinds)
     removed: Counter[str] = Counter()
     kept: list[tuple[int, int, FoundCustomer]] = []
@@ -184,8 +243,9 @@ def decide(
         if reason is not None:
             removed[reason] += 1
             continue
+        own_why = _plain(verdict.why) not in repeated and not copies_product(verdict.why, product)
         fit, customer = _kept(
-            verdict, facts, pages.get(facts.number, []), max_quote_chars, max_proofs
+            verdict, facts, pages.get(facts.number, []), max_quote_chars, max_proofs, own_why
         )
         kept.append((fit, customer.rank, customer))
     kept.sort(key=lambda entry: entry[:2])
