@@ -49,6 +49,22 @@ class RegisterSource(StrEnum):
     MYJOBMAG = "myjobmag"
     NODESK = "nodesk"
     LANDINGJOBS = "landingjobs"
+    # Seeds for an industry a person asked for (app/pipelines/industry_explore/
+    # steps/seed/): one Olostep search run and Wikidata's industry field.
+    OLOSTEP_INDUSTRY = "olostep_industry"
+    WIKIDATA_INDUSTRY = "wikidata_industry"
+    # The merged company CSV, loaded by hand (scripts/load_company_dataset.py).
+    COMPANY_DATASET = "company_dataset"
+
+
+# Leads only Industry Explore reads: its seeds and the loaded company file.
+# Register processing, ATS probing and the visa sponsor match skip them, so
+# they never get paid research or push other sources' leads out.
+EXPLORE_ONLY_SOURCES: tuple[str, ...] = (
+    RegisterSource.OLOSTEP_INDUSTRY.value,
+    RegisterSource.WIKIDATA_INDUSTRY.value,
+    RegisterSource.COMPANY_DATASET.value,
+)
 
 
 @dataclass(frozen=True)

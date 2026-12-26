@@ -51,6 +51,7 @@ from pydantic import SecretStr  # noqa: E402
 
 from app.ats.normalize import build_job  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
+from app.core.redis import shutdown_redis_pool, startup_redis_pool  # noqa: E402
 from app.core.settings import settings  # noqa: E402
 from app.domain.job_board import BoardRef, BoardScan, ScanOutcome  # noqa: E402
 from app.domain.llm import LLMStructuredResult  # noqa: E402
@@ -70,6 +71,10 @@ from app.jobs import research_company as research_job  # noqa: E402
 from app.net import web_access  # noqa: E402
 from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
 from app.pipelines.founder_customers.jobs import read_product as product_read_job  # noqa: E402
+from app.pipelines.industry_explore.jobs import (
+    refresh_industries as industry_refresh_job,  # noqa: E402
+)
+from app.pipelines.industry_explore.jobs import seed_industry as industry_seed_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
 
@@ -122,6 +127,9 @@ ALLOWED_FLAGS = frozenset(
         "runtime_search_enabled",
         # Founder customer search; its stages spend from the run's own budgets.
         "customer_search_enabled",
+        # Explore the industry: seeds and builds industries people asked for,
+        # under the refresh policy's own call caps.
+        "industry_explore_enabled",
     }
 )
 # The signals profile also runs every keyless collector and the opportunity
@@ -317,6 +325,11 @@ def build_worker(
         ctx["research_limits"] = limits
         if extraction == "gemini":
             ctx["extraction_provider"] = "gemini"
+        # The industry refresh enqueues its news reads through the shared pool.
+        await startup_redis_pool()
+
+    async def shutdown(ctx: dict[str, Any]) -> None:
+        await shutdown_redis_pool()
 
     crons = [
         cron(
@@ -356,6 +369,7 @@ def build_worker(
         refresh_job_index_job.cron_job(),
         job_description_retention_job.cron_job(),
         uk_register_job.cron_job(),
+        *industry_refresh_job.cron_jobs(),
     ]
     if every_cron:
         # Each production cron re-checks its own flag, so adding them all is
@@ -388,6 +402,18 @@ def build_worker(
             timeout=product_read_job.JOB_TIMEOUT_SECONDS,
             max_tries=2,
         ),
+        # Explore the industry: the seed of an asked-for industry, then its
+        # build. Retries belong to the refresh row's claim, not arq.
+        func(
+            industry_refresh_job.refresh_industry,
+            timeout=industry_refresh_job.JOB_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
+        func(
+            industry_seed_job.seed_industry,
+            timeout=industry_seed_job.SEED_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
         func(
             people_job.collect_company_people,
             name=people_job.JOB_NAME,
@@ -407,6 +433,7 @@ def build_worker(
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),
         on_startup=startup,
+        on_shutdown=shutdown,
         handle_signals=True,
         allow_abort_jobs=False,
         max_jobs=3,

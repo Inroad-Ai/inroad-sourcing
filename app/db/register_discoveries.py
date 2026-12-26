@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.register_discovery import RegisterEntry
+from app.domain.register_discovery import EXPLORE_ONLY_SOURCES, RegisterEntry
 from app.models.register_discovery import RegisterDiscovery
 
 _CHUNK = 1000  # 8 columns per row stays far under asyncpg's bind limit
@@ -67,6 +67,14 @@ async def existing_external_ids(db: AsyncSession, source: str, external_ids: lis
     return set((await db.scalars(stmt)).all())
 
 
+async def existing_domains(db: AsyncSession, domains: list[str]) -> set[str]:
+    """Which of these domains any source already has a lead for."""
+    if not domains:
+        return set()
+    stmt = select(RegisterDiscovery.domain).where(RegisterDiscovery.domain.in_(domains))
+    return {domain for domain in (await db.scalars(stmt)).all() if domain}
+
+
 async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[RegisterDiscovery]:
     """Oldest unprocessed rows of one source. SKIP LOCKED keeps two workers
     from claiming the same row."""
@@ -81,10 +89,13 @@ async def claim_unprocessed(db: AsyncSession, source: str, limit: int) -> list[R
 
 
 async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDiscovery]:
-    """Oldest unprocessed rows across every source."""
+    """Oldest unprocessed rows across every source but Explore's own."""
     stmt = (
         select(RegisterDiscovery)
-        .where(RegisterDiscovery.processed.is_(False))
+        .where(
+            RegisterDiscovery.processed.is_(False),
+            RegisterDiscovery.source.not_in(EXPLORE_ONLY_SOURCES),
+        )
         .order_by(RegisterDiscovery.discovered_at)
         .limit(limit)
         .with_for_update(skip_locked=True)
@@ -93,10 +104,14 @@ async def claim_unprocessed_any(db: AsyncSession, limit: int) -> list[RegisterDi
 
 
 async def resolved_leads(db: AsyncSession, limit: int) -> list[tuple[str, str]]:
-    """(domain, company name) of the newest leads that have a domain."""
+    """(domain, company name) of the newest leads that have a domain, from
+    every source but Explore's own."""
     stmt = (
         select(RegisterDiscovery.domain, RegisterDiscovery.company_name)
-        .where(RegisterDiscovery.domain.is_not(None))
+        .where(
+            RegisterDiscovery.domain.is_not(None),
+            RegisterDiscovery.source.not_in(EXPLORE_ONLY_SOURCES),
+        )
         .order_by(RegisterDiscovery.discovered_at.desc())
         .limit(limit)
     )

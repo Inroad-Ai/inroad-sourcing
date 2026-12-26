@@ -251,3 +251,11 @@ async def test_an_industry_the_page_does_not_support_is_not_kept(db_session):
         select(RegisterDiscovery).where(RegisterDiscovery.domain == "voltgrid.example")
     )
     assert row is not None and row.industry_hint is None
+
+
+async def test_an_explore_only_lead_does_not_block_another_source(db_session):
+    await web_pool.add_companies(db_session, "company_dataset", [("Volt", "volt.example", None)])
+    await web_pool.add_companies(db_session, "yc", [("Volt", "volt.example", "DE")])
+
+    rows = (await db_session.scalars(select(RegisterDiscovery))).all()
+    assert {r.source for r in rows} == {"company_dataset", "yc"}

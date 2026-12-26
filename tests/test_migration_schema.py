@@ -364,6 +364,16 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "customer_searches",
             # A founder's own website, read to suggest the product (d8a3f6c2e941).
             "product_reads",
+            # Explore the industry (a3c7e9f1b2d4).
+            "industry_companies_raw",
+            "industry_labels",
+            "industry_refreshes",
+            # Industries people asked for (74aed7ba403f).
+            "industry_definitions",
+            # News results per industry (c3e7a91f5b20).
+            "industry_news_hits",
+            # Words the model matched to an industry (f3c8a1d9e2b4).
+            "industry_aliases",
             # Local places copied from Overture Maps (e6a9c3d7f5b1).
             "place_areas",
             "places",
