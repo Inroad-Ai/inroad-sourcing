@@ -12,6 +12,7 @@ from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.jobs import find_customers as job
 from app.pipelines.founder_customers.schemas.customer_search import (
+    BriefProduct,
     CustomerSearchBrief,
     FoundCustomer,
     Proof,
@@ -32,7 +33,7 @@ from app.pipelines.founder_customers.steps.research.prompt import (
     source_data,
     system_prompt,
 )
-from app.pipelines.founder_customers.steps.research.rules import decide
+from app.pipelines.founder_customers.steps.research.rules import about_the_customer, decide
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
 from app.services.own_pages import READ_POLICY, OwnPages
@@ -564,6 +565,83 @@ async def test_a_why_about_the_customer_itself_is_kept():
         "Acme trains each new engineer on Docker",
         "Globex runs every service on Docker",
     ]
+
+
+OLOSTEP = BriefProduct(
+    name="Olostep",
+    one_liner="Web data API for AI agents.",
+    description="Scrape, crawl and search the web through one API.",
+    category="Web data infrastructure",
+    kind="software",
+)
+
+
+def test_a_why_that_helps_the_customer_becomes_about_the_customer():
+    seon = (
+        "Olostep provides web data infrastructure API to help Seon combine fraud checks,"
+        " identity verification and AML screening into one automated journey."
+    )
+    wayve = (
+        "Olostep provides web data infrastructure API to help Wayve build a general-purpose"
+        " driving intelligence."
+    )
+    assert about_the_customer(seon, "Seon", OLOSTEP) == (
+        "Seon combines fraud checks, identity verification and AML screening into one"
+        " automated journey."
+    )
+    assert about_the_customer(wayve, "Wayve", OLOSTEP) == (
+        "Wayve builds a general-purpose driving intelligence."
+    )
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "Olostep gives Seon fresh web data for its fraud checks.",
+        "olostep would help Seon with fraud checks.",
+        "Olostep helps teams to help Seon fix fraud checks.",
+        "Olostep provides data to help Seon build checks on Olostep.",
+    ],
+)
+def test_a_why_about_the_product_that_cannot_be_rewritten_is_dropped(why):
+    assert about_the_customer(why, "Seon", OLOSTEP) is None
+
+
+def test_a_why_that_never_names_the_product_is_left_alone():
+    why = "Incogni scans the web every week for private info and exposures."
+    assert about_the_customer(why, "Incogni", OLOSTEP) == why
+    assert about_the_customer("Olostepper runs scrapers.", "Olostepper", OLOSTEP) == (
+        "Olostepper runs scrapers."
+    )
+
+
+async def test_a_why_about_the_product_is_rewritten_or_falls_back():
+    customers = [customer("Acme", 1), customer("Globex", 2, why=NOTHING_KNOWN)]
+    sites = FakeSites({c.url: page(DOCKER, c.url) for c in customers})
+    model = FakeModel(
+        [
+            Verdict(
+                number=1,
+                keep=True,
+                why="LabSprint offers labs to help Acme train each new engineer on Docker.",
+                quote=DOCKER,
+            ),
+            Verdict(number=2, keep=True, why="LabSprint suits Globex well.", quote=DOCKER),
+        ]
+    )
+
+    state = await run(customers, model, sites)
+
+    assert [c.why for c in state.customers] == [
+        "Acme trains each new engineer on Docker. Found by job posts.",
+        "",
+    ]
+
+
+def test_the_model_is_told_the_why_is_about_the_customer_not_the_product():
+    instructions = system_prompt(POLICY)
+    assert "The customer is its subject" in instructions
+    assert "Never name the PRODUCT" in instructions
 
 
 def test_the_model_is_told_the_why_is_never_the_products_own_description():

@@ -63,6 +63,15 @@ MAX_PRODUCT_SHARE = 0.6
 # A proof needs this many words besides the company's own name to say anything.
 MIN_PROOF_WORDS = 2
 _ALNUM = re.compile(r"[^\W_]+", re.UNICODE)
+# "<product> ... to help <customer> <verb> ...": the part after the customer
+# reads as a sentence about it once the verb takes an s.
+_HELPS = r"\bto\s+help\s+{customer}\s+(?:to\s+)?(?P<verb>(?-i:[a-z]{{2,}}))\b(?P<rest>.*)"
+# Verbs these end in need more than an s (watch, fix, try, go), and words that
+# are not verbs at all (with, in): such a why is dropped, not rewritten.
+_NOT_PLAIN_ENDS = ("s", "x", "z", "h", "y", "o")
+_NOT_VERBS = frozenset(
+    {"with", "in", "on", "at", "by", "for", "from", "and", "or", "the", "a", "an", "their", "its"}
+)
 _NAME_WORDS = frozenset(
     {"inc", "ltd", "llc", "plc", "gmbh", "corp", "co", "company", "logo", "the", "com", "www"}
 )
@@ -124,6 +133,26 @@ def copies_product(why: str, product: BriefProduct | None) -> bool:
         return True
     own = stems([product.one_liner, product.description, product.category])
     return len(words & own) / len(words) >= MAX_PRODUCT_SHARE
+
+
+def _names(name: str, text: str) -> bool:
+    return bool(name) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I) is not None
+
+
+def about_the_customer(why: str, customer: str, product: BriefProduct | None) -> str | None:
+    """The why as a sentence about the customer, or None when it is about the
+    founder's product instead. "Olostep provides X to help Seon combine Y"
+    becomes "Seon combines Y"; anything else that names the product is None."""
+    name = product.name.strip() if product is not None else ""
+    if not _names(name, why):
+        return why
+    found = re.search(_HELPS.format(customer=re.escape(customer)), why, re.I | re.S)
+    if found is None:
+        return None
+    verb, rest = found["verb"], found["rest"]
+    if verb in _NOT_VERBS or verb.endswith(_NOT_PLAIN_ENDS) or _names(name, rest):
+        return None
+    return f"{customer} {verb}s{rest}"
 
 
 def _given_twice(verdicts: Iterable[Verdict]) -> set[str]:
@@ -243,7 +272,13 @@ def decide(
         if reason is not None:
             removed[reason] += 1
             continue
-        own_why = _plain(verdict.why) not in repeated and not copies_product(verdict.why, product)
+        about = about_the_customer(verdict.why, facts.customer.name, product)
+        own_why = (
+            about is not None
+            and _plain(verdict.why) not in repeated
+            and not copies_product(about, product)
+        )
+        verdict = verdict.model_copy(update={"why": about or verdict.why})
         fit, customer = _kept(
             verdict, facts, pages.get(facts.number, []), max_quote_chars, max_proofs, own_why
         )
