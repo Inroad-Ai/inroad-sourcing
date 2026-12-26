@@ -4,6 +4,7 @@ The model only proposes; anything that fails a check is not an industry."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -57,6 +58,11 @@ def clean_location(text: str | None) -> str | None:
     "anywhere", or cannot be a place name. Strict: a place becomes part of a
     public industry's name, so anything but a short plain name is dropped."""
     place = " ".join((text or "").split())
+    # Industry ids are ASCII: letters outside it would drop out of the id and a
+    # local industry would take over the worldwide one's.
+    plain = unicodedata.normalize("NFKD", place)
+    if any(c.isalpha() and not c.isascii() for c in plain):
+        return None
     if not place or place.lower() in _ANYWHERE:
         return None
     if not MIN_PLACE <= len(place) <= MAX_PLACE or not _PLACE.match(place):

@@ -89,12 +89,21 @@ async def start_industry_refreshes(ctx: dict[str, Any]) -> None:
         await start_one(ctx["redis"], industry.slug, defer_by=delay)
 
 
-async def start_one(redis: Any, slug: str, *, defer_by: timedelta | None = None) -> None:
-    """Today's refresh of one industry, unless it already ran today."""
+async def start_one(
+    redis: Any, slug: str, *, defer_by: timedelta | None = None, retry_failed: bool = False
+) -> None:
+    """Today's refresh of one industry, unless it already ran today. With
+    `retry_failed`, someone is asking for it, so a failed one is tried again."""
     today = datetime.now(UTC).date()
     async with _sessions() as db:
         row, _ = await refresh_db.create_or_get(db, industry_slug=slug, run_date=today)
-    if row.status != "pending":
+    if row.status == "failed" and retry_failed:
+        async with _sessions() as db:
+            if not await refresh_db.reopen_failed(
+                db, refresh_id=row.id, max_attempts=REFRESH_MAX_ATTEMPTS
+            ):
+                return
+    elif row.status != "pending":
         return
     try:
         await redis.enqueue_job(

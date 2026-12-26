@@ -61,7 +61,7 @@ def _patch(monkeypatch, *, seeded: set[str], failed: bool, marked: bool = False)
     async def failed_before(redis, slug):
         return failed
 
-    async def start_one(redis, slug):
+    async def start_one(redis, slug, **_):
         started.append(slug)
 
     monkeypatch.setattr(seed_job, "_sessions", no_sessions)
@@ -182,10 +182,60 @@ async def test_with_explore_off_the_seed_does_nothing(seed_on, monkeypatch):
     monkeypatch.setattr(settings, "industry_explore_enabled", False)
     started: list[str] = []
 
-    async def start_one(redis: Any, slug: str) -> None:
+    async def start_one(redis: Any, slug: str, **_: Any) -> None:
         started.append(slug)
 
     monkeypatch.setattr(seed_job, "start_one", start_one)
     assert await seed_job.seed(core_seed.BY_SLUG["health-tech"]) == {}
     assert await seed_job.seed_industry({"redis": None}, "health-tech") == {}
     assert seed_on == [] and started == []
+
+
+@pytest.mark.parametrize("answering,marked", [(False, False), (True, True)])
+async def test_an_industry_counts_as_seeded_only_once_a_search_came_back(
+    monkeypatch, answering, marked
+):
+    class Web:
+        async def search(self, query):
+            if not answering:
+                raise seed_job.WebError("down")
+            return []
+
+        async def aclose(self):
+            pass
+
+    seen: list[str] = []
+
+    @asynccontextmanager
+    async def no_sessions():
+        yield None
+
+    async def no(db, slug):
+        return False
+
+    async def nothing(db, **kwargs):
+        return set()
+
+    async def no_news(db, **kwargs):
+        return 0
+
+    async def no_leads(industry, policy):
+        return []
+
+    async def mark(db, slug):
+        seen.append(slug)
+
+    monkeypatch.setattr(seed_job.settings, "industry_explore_enabled", True)
+    monkeypatch.setattr(seed_job, "_sessions", no_sessions)
+    monkeypatch.setattr(seed_job, "open_web", lambda redis, calls: Web())
+    monkeypatch.setattr(seed_job, "wikidata_leads", no_leads)
+    monkeypatch.setattr(seed_job.definitions_db, "seeded", no)
+    monkeypatch.setattr(seed_job.definitions_db, "mark_seeded", mark)
+    monkeypatch.setattr(seed_job.companies_db, "seeded_sources", nothing)
+    monkeypatch.setattr(seed_job.news_db, "count", no_news)
+    monkeypatch.setattr(seed_job.news_db, "store", no_news)
+
+    industry = core_seed.CORE[0]
+    await seed_job.seed(industry)
+
+    assert bool(seen) is marked

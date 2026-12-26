@@ -419,6 +419,9 @@ def test_a_place_is_cleaned_or_dropped():
     assert clean_location("anywhere") is None
     assert clean_location("") is None
     assert clean_location("<script>") is None
+    # Letters that would drop out of the industry's id.
+    assert clean_location("Россия") is None
+    assert clean_location("پاکستان") is None
 
 
 @pytest.mark.parametrize(

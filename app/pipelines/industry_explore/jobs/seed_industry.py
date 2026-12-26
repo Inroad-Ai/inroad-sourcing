@@ -13,7 +13,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from arq.jobs import Job
 
@@ -60,8 +60,25 @@ def open_web(redis: Any, calls: int) -> WebAccess | None:
     return web_access.open_web(redis, WebCallBudget(calls))
 
 
+class Searcher(Protocol):
+    async def search(self, query: str) -> list[SearchHit]: ...
+
+
+class _Answered:
+    """The web pool, remembering whether any search came back."""
+
+    def __init__(self, web: WebAccess) -> None:
+        self._web = web
+        self.any = False
+
+    async def search(self, query: str) -> list[SearchHit]:
+        hits = await self._web.search(query)
+        self.any = True
+        return hits
+
+
 async def olostep_leads(
-    industry: Industry, policy: IndustryRefreshPolicy, web: WebAccess, report: Report = _quiet
+    industry: Industry, policy: IndustryRefreshPolicy, web: Searcher, report: Report = _quiet
 ) -> list[RegisterEntry]:
     queries = rules.search_queries(industry, limit=policy.seed_max_searches)
     results: list[tuple[str, list[SearchHit]]] = []
@@ -84,7 +101,7 @@ async def olostep_leads(
 
 
 async def news_hits(
-    industry: Industry, web: WebAccess, report: Report = _quiet
+    industry: Industry, web: Searcher, report: Report = _quiet
 ) -> list[news.NewsHit]:
     """Public news about the industry's funding, launches and hiring, once."""
     today = datetime.now(UTC).date()
@@ -160,22 +177,23 @@ async def seed(
     news_searches = 0 if has_news else len(news.news_queries(industry, datetime.now(UTC).date()))
     web = open_web(redis, searches + news_searches)
     stored_news = 0
+    searcher = _Answered(web) if web is not None else None
     try:
         for name, source in SEED_SOURCES.items():
             if source.value in done:
                 continue  # seeded once already: never paid for twice
             if name == "olostep":
-                if web is None:
+                if searcher is None:
                     continue
-                found[name] = await olostep_leads(industry, policy, web, tell)
+                found[name] = await olostep_leads(industry, policy, searcher, tell)
                 await tell(searches_done=counts.get("searches_total", 0),
                              found_search=len(found[name]))  # fmt: skip
             else:
                 await tell()
                 found[name] = await wikidata_leads(industry, policy)
                 await tell(found_wikidata=len(found[name]))
-        if web is not None and not has_news:
-            items = await news_hits(industry, web, tell)
+        if searcher is not None and not has_news:
+            items = await news_hits(industry, searcher, tell)
             async with _sessions() as db:
                 stored_news = await news_db.store(db, slug=industry.slug, hits=items)
             await tell(news_found=stored_news)
@@ -186,9 +204,9 @@ async def seed(
     for name, entries in found.items():
         report[f"{name}_found"] = len(entries)
         report[f"{name}_stored"] = await store_entries(entries) if entries else 0
-    if web is not None:
-        # Marked only once the paid searches could run: with the pool off,
-        # a later seed may still search.
+    if searcher is not None and (searcher.any or searches + news_searches == 0):
+        # Marked only once a search came back: with the pool off, or every call
+        # failing, a later seed may still search.
         async with _sessions() as db:
             await definitions_db.mark_seeded(db, industry.slug)
     logger.info("industry_seed.done", extra={"extra_fields": {"industry": industry.slug, **report}})
@@ -215,7 +233,7 @@ async def start_seed(redis: Any, slug: str) -> None:
     async with _sessions() as db:
         already = await definitions_db.seeded(db, slug)
     if already:
-        await start_one(redis, slug)
+        await start_one(redis, slug, retry_failed=True)
         return
     try:
         job = await redis.enqueue_job(JOB_NAME, slug, _job_id=f"{JOB_NAME}:{slug}")
@@ -224,7 +242,7 @@ async def start_seed(redis: Any, slug: str) -> None:
             "industry_seed.enqueue_failed",
             extra={"extra_fields": {"industry": slug, **exception_fields(exc)}},
         )
-        await start_one(redis, slug)
+        await start_one(redis, slug, retry_failed=True)
         return
     if job is None:
         # Its id is taken: queued now (the seed starts the build itself) or done before.
@@ -233,7 +251,7 @@ async def start_seed(redis: Any, slug: str) -> None:
                 db, slug=slug, sources=[s.value for s in SEED_SOURCES.values()]
             )
         if done:
-            await start_one(redis, slug)
+            await start_one(redis, slug, retry_failed=True)
         elif await _failed_before(redis, slug):
             # A failed seed keeps its id until arq drops the result; without a
             # new id the industry would wait on a seed that never comes.

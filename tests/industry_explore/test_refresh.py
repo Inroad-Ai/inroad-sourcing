@@ -6,15 +6,19 @@ from __future__ import annotations
 
 import re
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import null, select, update
 
 from app.core.errors import AppError
 from app.models.register_discovery import RegisterDiscovery
 from app.pipelines.industry_explore.api import service
-from app.pipelines.industry_explore.core.policy import IndustryRefreshPolicy, RefreshErrorCode
+from app.pipelines.industry_explore.core.policy import (
+    REFRESH_MAX_ATTEMPTS,
+    IndustryRefreshPolicy,
+    RefreshErrorCode,
+)
 from app.pipelines.industry_explore.core.runner import IndustryRefreshPipeline
 from app.pipelines.industry_explore.core.state import RefreshState
 from app.pipelines.industry_explore.core.steps import default_stages
@@ -269,6 +273,22 @@ async def test_claim_publish_approve_and_read(db_session):
     assert (await service.get_industry(db_session, slug="climate-tech")).version == 2
 
 
+async def test_a_held_refresh_without_its_package_cannot_be_approved(db_session):
+    row, _ = await refresh_db.create_or_get(
+        db_session, industry_slug="climate-tech", run_date=TODAY
+    )
+    claim = await refresh_db.claim(
+        db_session, refresh_id=row.id, ttl=timedelta(minutes=5), max_attempts=3
+    )
+    await refresh_db.complete(
+        db_session, claim=claim, result={"slug": "climate-tech"}, totals={},
+        publish=False, hold_reason="first_version",
+    )  # fmt: skip
+    await db_session.execute(update(refresh_db.Refresh).values(result=null()))
+
+    assert await refresh_db.approve(db_session, refresh_id=row.id) is None
+
+
 async def run_package(db_session):
     @asynccontextmanager
     async def sessions():
@@ -276,6 +296,40 @@ async def run_package(db_session):
 
     await seed(db_session)
     return await run(sessions, fake_model())
+
+
+async def test_a_failed_build_asked_for_again_is_queued_until_attempts_run_out(
+    db_session, sessions, monkeypatch
+):
+    monkeypatch.setattr(job, "_sessions", sessions)
+    queued: list[str] = []
+
+    class Queue:
+        async def enqueue_job(self, name, *args, _job_id, _defer_by=None):
+            queued.append(_job_id)
+
+    queue = Queue()
+
+    async def fail_once() -> None:
+        row, _ = await refresh_db.create_or_get(
+            db_session, industry_slug="health-tech", run_date=datetime.now(UTC).date()
+        )
+        claim = await refresh_db.claim(
+            db_session, refresh_id=row.id, ttl=timedelta(minutes=5), max_attempts=9
+        )
+        assert claim is not None
+        await refresh_db.fail(db_session, claim=claim, code=RefreshErrorCode.ABANDONED)
+
+    await fail_once()
+    # The daily start leaves a failed build alone.
+    await job.start_one(queue, "health-tech")
+    assert queued == []
+    for _ in range(REFRESH_MAX_ATTEMPTS - 1):
+        await job.start_one(queue, "health-tech", retry_failed=True)
+        await fail_once()
+    await job.start_one(queue, "health-tech", retry_failed=True)
+    assert len(queued) == REFRESH_MAX_ATTEMPTS - 1
+    assert len(set(queued)) == len(queued)
 
 
 async def test_a_lost_claim_writes_nothing(db_session):

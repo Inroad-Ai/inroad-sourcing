@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, null, select, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +51,31 @@ async def create_or_get(
     if existing is None:
         raise RuntimeError("industry and day conflicted but no row could be read back")
     return existing, False
+
+
+async def reopen_failed(db: AsyncSession, *, refresh_id: UUID, max_attempts: int) -> bool:
+    """Puts a failed refresh back in the queue while it has attempts left."""
+    outcome = cast(
+        CursorResult[Any],
+        await db.execute(
+            update(Refresh)
+            .where(
+                Refresh.id == refresh_id,
+                Refresh.status == "failed",
+                Refresh.attempt < max_attempts,
+            )
+            .values(
+                status="pending",
+                error_code=None,
+                error_message=None,
+                completed_at=None,
+                # The lost-dispatch sweep counts from here.
+                created_at=func.clock_timestamp(),
+            )
+        ),
+    )
+    await db.commit()
+    return outcome.rowcount == 1
 
 
 async def get(db: AsyncSession, refresh_id: UUID) -> Refresh | None:
@@ -157,6 +182,7 @@ async def approve(db: AsyncSession, *, refresh_id: UUID) -> int | None:
                 Refresh.id == refresh_id,
                 Refresh.status == "completed",
                 Refresh.publish_state == "held",
+                Refresh.result.is_not(None),
             )
             .values(
                 publish_state="published",
@@ -243,7 +269,7 @@ async def prune_packages(db: AsyncSession, *, industry_slug: str, keep: int) -> 
                 Refresh.id.not_in(newest_published),
                 Refresh.id.not_in(newest_held),
             )
-            .values(result=None)
+            .values(result=null())
         ),
     )
     await db.commit()
