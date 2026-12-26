@@ -8,13 +8,19 @@ from typing import Any, Protocol
 from app.domain.llm import LLMCallBudget
 from app.pipelines.founder_customers.core import progress
 from app.pipelines.founder_customers.core.stage import Stage
-from app.pipelines.founder_customers.core.state import SearchState
-from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+from app.pipelines.founder_customers.core.state import Preview, SearchState
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+)
+from app.pipelines.founder_customers.steps.contacts.stage import with_routes
 
 logger = logging.getLogger(__name__)
 
 # Called with one event as a stage starts and as it ends (core/progress.py).
 ProgressReport = Callable[[dict[str, Any]], Awaitable[None]]
+# Called with the customers checked so far, while the search still runs.
+CustomersReport = Callable[[list[FoundCustomer]], Awaitable[None]]
 
 NO_STAGES_NOTE = "No search stages are enabled yet, so both lists are empty."
 
@@ -39,9 +45,14 @@ class CustomerSearchPipeline:
         self._meters = list(meters)
 
     async def run(
-        self, brief: CustomerSearchBrief, on_progress: ProgressReport | None = None
+        self,
+        brief: CustomerSearchBrief,
+        on_progress: ProgressReport | None = None,
+        on_customers: CustomersReport | None = None,
     ) -> SearchState:
         state = SearchState(brief=brief)
+        if on_customers is not None:
+            state.preview = _preview(state, on_customers)
         if not self._stages:
             state.notes.append(NO_STAGES_NOTE)
 
@@ -84,6 +95,16 @@ class CustomerSearchPipeline:
             # What Olostep bills for the whole search, every source together.
             state.usage["olostep_credits"] = credits
         return state
+
+
+def _preview(state: SearchState, on_customers: CustomersReport) -> Preview:
+    async def show(customers: list[FoundCustomer]) -> None:
+        try:
+            await on_customers(with_routes(customers, state.pages))
+        except Exception:  # noqa: BLE001 - showing early customers never fails a search
+            logger.warning("customer_search.preview_failed")
+
+    return show
 
 
 def result_to_dict(state: SearchState) -> dict[str, Any]:
