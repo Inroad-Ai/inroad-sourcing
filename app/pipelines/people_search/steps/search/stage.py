@@ -16,9 +16,12 @@ from app.pipelines.people_search.steps.search.rules import (
     host_of,
     is_directory_host,
     not_a_company,
+    page_key,
 )
 
 NO_WEB_SEARCH_NOTE = "The web was not searched, because web search is not set up."
+# Never read for people, and without this it fills most of the results.
+NOT_LINKEDIN = " -site:linkedin.com"
 SEARCH_DOWN_NOTE = "Web search did not answer this time."
 
 
@@ -40,11 +43,12 @@ class SearchStage:
         if await state.should_stop():
             return
         # Together, since one after another they take most of a minute.
-        for results in await asyncio.gather(*(self._search.search(q) for q in queries)):
+        found = await asyncio.gather(*(self._search.search(q + NOT_LINKEDIN) for q in queries))
+        for results in found:
             for result in results:
-                if result.url in seen:
+                if page_key(result.url) in seen:
                     continue
-                seen.add(result.url)
+                seen.add(page_key(result.url))
                 title, snippet = result.title or "", result.description or ""
                 host = host_of(result.url)
                 if not_a_company(result.url, title, snippet):

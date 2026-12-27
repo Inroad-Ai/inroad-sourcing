@@ -22,11 +22,13 @@ class PeopleSearchPolicy:
     max_llm_calls: int = 8
     # Olostep per round. Round 0 searches widest; rounds 1 and 2 widen.
     max_searches_round0: int = 6
-    max_reads_round0: int = 10
+    max_reads_round0: int = 18
+    # Pages of the round being read at one moment.
+    max_reads_at_once: int = 9
     max_searches_round_n: int = 3
     max_reads_round_n: int = 3
     # Credit caps. Searches are 15, reads 1, retries included.
-    max_credits_round0: int = 100
+    max_credits_round0: int = 108
     max_credits_round_n: int = 48
     max_people_per_round: int = 40
     max_pages_per_llm_call: int = 3

@@ -4,6 +4,7 @@ of companies, an article about people, or nothing we use."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 from urllib.parse import urlsplit
 
 from app.pipelines.people_search.core.state import Hit
@@ -20,6 +21,15 @@ STOP_HOSTS = frozenset(
         "youtube.com",
         "wikipedia.org",
         "linktr.ee",
+        # Brokers that copy people's profiles from elsewhere.
+        "zoominfo.com",
+        "rocketreach.co",
+        "apollo.io",
+        "signalhire.com",
+        "contactout.com",
+        "lusha.com",
+        "village.ai",
+        "bold.pro",
     }
 )
 EVENT_HOSTS = frozenset({"lu.ma", "sessionize.com", "eventbrite.com", "meetup.com"})
@@ -37,6 +47,11 @@ JOB_HOSTS = frozenset(
         "lever.co",
         "greenhouse.io",
         "workable.com",
+        "ashbyhq.com",
+        "smartrecruiters.com",
+        "myworkdayjobs.com",
+        "jobs.nhs.uk",
+        "builtin.com",
     }
 )
 # Mentor and speaker directories: they name people without a company, so
@@ -59,6 +74,16 @@ TEAM_SEGMENTS = frozenset(
      "company"}
 )  # fmt: skip
 _JOB_SEGMENTS = frozenset({"careers", "jobs", "job", "vacancies", "hiring"})
+# "jobs.acme.com", "/product-manager-jobs-london", "19 open roles": adverts.
+_JOB_HOST = re.compile(r"^(?:jobs?|careers?|job-boards)\.")
+_JOB_PATH = re.compile(r"(?<!steve)(?:^|-)jobs?(?:-|$)|^vacancy$|^jobadvert$")
+_JOB_TITLE = re.compile(
+    r"(?<!steve )\bjobs\b|\bopen roles\b|\bjob (?:advert|opening|description)\b|\bvacancy\b"
+    r"|\bwe(?:'re| are) hiring\b",
+    re.IGNORECASE,
+)
+# Sample CVs name people who do not exist.
+_RESUME = re.compile(r"\b(?:cvs?|resumes?|résumés?|curriculum vitae)\b|cover letter", re.IGNORECASE)
 _RECRUITING = re.compile(
     r"\b(recruiting|recruitment|staffing|talent acquisition|job board|vacancies)\b",
     re.IGNORECASE,
@@ -125,7 +150,12 @@ def names_the_site(title: str, host: str) -> bool:
 def not_a_company(url: str, title: str, snippet: str = "") -> bool:
     """A job board, a careers page, or a recruiter: never a company to meet."""
     host = host_of(url)
-    if _on(host, JOB_HOSTS) or _JOB_SEGMENTS & set(_segments(url)):
+    segments = _segments(url)
+    if _on(host, JOB_HOSTS) or _JOB_SEGMENTS & set(segments):
+        return True
+    if _JOB_HOST.match(host) or any(_JOB_PATH.search(s) for s in segments):
+        return True
+    if _JOB_TITLE.search(title):
         return True
     return bool(_RECRUITING.search(f"{title} {snippet}"))
 
@@ -137,6 +167,8 @@ def classify(
     of people. The stage counts job boards and directories before this."""
     host = host_of(url)
     if not host or _on(host, STOP_HOSTS) or not_a_company(url, title, snippet):
+        return None
+    if _RESUME.search(f"{title} {main_label(host).replace('-', ' ')}"):
         return None
     if _on(host, EVENT_HOSTS) or _EVENT_WORDS.search(title):
         return "event"
@@ -150,10 +182,81 @@ def classify(
     return None
 
 
+# Pages whose title says they are about someone, with their job.
+_ABOUT_SOMEONE = re.compile(
+    r"\b(appoint(?:s|ed|ment)?|joins|joined|named|names|promoted|hires|welcomes|interview|"
+    r"q&a|in conversation|meet|profile|spotlight|speakers?|our team|the team|staff|committee|"
+    r"winners?|awards?|\d+ under \d+|to watch|founders?|founded)\b",
+    re.IGNORECASE,
+)
+_TITLE_WORD = re.compile(r"[^\W_]{3,}")
+SAME_STORY = 0.5
+MAX_PAGES_PER_HOST = 2
+
+
+def _role_in(text: str, roles: list[str]) -> bool:
+    lowered = text.lower()
+    return any(role.lower() in lowered for role in roles)
+
+
+def promise(hit: Hit, roles: list[str]) -> int:
+    """How likely the page names the people wanted, from its title and snippet."""
+    return (
+        3 * _role_in(hit.title, roles)
+        + 2 * bool(_ABOUT_SOMEONE.search(hit.title))
+        + _role_in(hit.snippet, roles)
+        + bool(_ABOUT_SOMEONE.search(hit.snippet))
+        + (hit.kind == "event")
+    )
+
+
+def _same_story(one: set[str], other: set[str]) -> bool:
+    return bool(one and other) and len(one & other) / len(one | other) >= SAME_STORY
+
+
+def best_pages(hits: list[Hit], roles: list[str], limit: int) -> list[Hit]:
+    """The most promising pages, the search's own order breaking ties. The
+    same news on several sites is read once, and one site never fills the list."""
+    kept: list[Hit] = []
+    stories: list[set[str]] = []
+    hosts: Counter[str] = Counter()
+    for hit in sorted(hits, key=lambda h: -promise(h, roles)):
+        story = {w.lower() for w in _TITLE_WORD.findall(hit.title)}
+        if len(kept) == limit:
+            break
+        if hosts[hit.host] >= MAX_PAGES_PER_HOST or any(_same_story(story, s) for s in stories):
+            continue
+        hosts[hit.host] += 1
+        stories.append(story)
+        kept.append(hit)
+    return kept
+
+
+MAX_COMPANY_WORDS = 5
+
+
+def _words_of_the_site(title: str, host: str) -> str | None:
+    """The words of a headline that spell the site's name: "Asaan Ghar" from
+    "Meet the Minds Driving Asaan Ghar Forward" on asaanghar.com."""
+    label, words = _squash(main_label(host)), title.split()
+    for start in range(len(words)):
+        for end in range(start + 1, len(words) + 1):
+            if _squash("".join(words[start:end])) == label:
+                return " ".join(words[start:end]).strip(" ,.:;'\"()")
+    return None
+
+
+def page_key(url: str) -> str:
+    """The same page with and without "www." or a closing slash."""
+    parts = urlsplit(url)
+    return f"{host_of(url)}{parts.path.rstrip('/')}?{parts.query}"
+
+
 def company_of(hit: Hit) -> FoundCompany:
     """A team page's company: the site's own name from the title, else its host."""
     name = title_company(hit.title) if names_the_site(hit.title, hit.host) else ""
-    if not name or len(name) > 60:
+    name = _words_of_the_site(name, hit.host) or name
+    if not name or len(name) > 60 or len(name.split()) > MAX_COMPANY_WORDS:
         name = main_label(hit.host).capitalize()
     return FoundCompany(
         domain=hit.host, name=name, source_url=hit.url, why=hit.title[:160] or hit.host

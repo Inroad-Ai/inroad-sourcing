@@ -22,7 +22,8 @@ from app.pipelines.people_search.core.state import Hit, SearchState
 from app.pipelines.people_search.shared.founder_helpers import PageReads, ask, data_room
 from app.pipelines.people_search.steps.pages import prompt as page_prompt
 from app.pipelines.people_search.steps.pages.prompt import PagePeople, ReadPage
-from app.pipelines.people_search.steps.pages.rules import companies_in_list, to_person
+from app.pipelines.people_search.steps.pages.rules import companies_in_list, plain_lines, to_person
+from app.pipelines.people_search.steps.search.rules import best_pages
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,8 @@ class PagesStage:
         # The team page the search found is the best source, then events, then articles.
         team = [h for h in state.hits if h.kind == "company_site"]
         team = team[: self._policy.team_page_reads_for(round_)]
-        people_hits = team + [h for h in state.hits if h.kind in ("event", "article")]
+        named = [h for h in state.hits if h.kind in ("event", "article")]
+        people_hits = team + best_pages(named, state.roles, reads)
         if self._llm is None:
             if people_hits:
                 state.notes.append(MODEL_FAILED_NOTE)
@@ -72,21 +74,40 @@ class PagesStage:
         calls_left = max(0, self._budget.max_calls - self._budget.calls)
         people_hits = people_hits[: min(reads, calls_left * per_call)]
 
-        # Read and name a few pages at a time, so people show up as the search
-        # goes and a stopped search keeps the ones already named.
-        for start in range(0, len(people_hits), per_call):
-            if await state.should_stop():
-                break
-            batch = people_hits[start : start + per_call]
-            texts = await asyncio.gather(*(self._read(hit.url) for hit in batch))
-            read = [
-                (hit, text, self._clock()) for hit, text in zip(batch, texts, strict=True) if text
-            ]
-            if not read:
-                continue
-            if await state.should_stop() or not await self._name_batch(state, read):
-                break
+        await self._read_and_name(state, people_hits, per_call)
         await self._list_companies(state, reads - len(people_hits))
+
+    async def _read_and_name(self, state: SearchState, hits: list[Hit], per_call: int) -> None:
+        """Pages are read together and named a few at a time in the order they
+        arrive: a slow page holds up nothing, people show up as the search
+        goes, and a stopped search keeps the ones already named."""
+        at_once = asyncio.Semaphore(self._policy.max_reads_at_once)
+
+        async def read(hit: Hit) -> tuple[Hit, str, datetime] | None:
+            async with at_once:
+                if await state.should_stop():
+                    return None
+                text = await self._read(hit.url)
+                return (hit, text, self._clock()) if text else None
+
+        reading = [asyncio.create_task(read(hit)) for hit in hits]
+        waiting: list[tuple[Hit, str, datetime]] = []
+        try:
+            for done, arrived in enumerate(asyncio.as_completed(reading), start=1):
+                page = await arrived
+                if page is not None:
+                    waiting.append(page)
+                if len(waiting) < per_call and done < len(reading):
+                    continue
+                batch, waiting = waiting[:per_call], waiting[per_call:]
+                if batch and (
+                    await state.should_stop() or not await self._name_batch(state, batch)
+                ):
+                    return
+        finally:
+            for task in reading:
+                task.cancel()
+            await asyncio.gather(*reading, return_exceptions=True)
 
     async def _read(self, url: str) -> str | None:
         """The page's text, or None when it fails or is too slow."""
@@ -120,14 +141,15 @@ class PagesStage:
             ReadPage(
                 i + 1,
                 hit.url,
-                text[: self._policy.max_page_chars],
+                # Menus, images and links cut away first: the names come sooner.
+                plain_lines(text)[: self._policy.max_page_chars],
                 "team page" if hit.kind == "company_site" else "page",
             )
             for i, (hit, text, _) in enumerate(batch)
         ]
         system = page_prompt.system_prompt(self._policy)
         room = data_room(system, PagePeople, max_input=settings.llm_max_input_tokens)
-        looking_for = ", ".join(state.roles) or state.brief.who
+        looking_for = state.brief.who + (f" ({', '.join(state.roles)})" if state.roles else "")
         try:
             answer = await ask(
                 self._llm,

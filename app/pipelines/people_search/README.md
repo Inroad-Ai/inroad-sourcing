@@ -37,8 +37,8 @@ next place; round 2 also takes the role synonyms.
 
 ## Limits
 
-`core/policy.py`. Round 0: 6 searches (15 credits each) and 10 page reads
-(1 each), so at most 100 credits. Rounds 1 and 2: 3 and 3, at most 48. The
+`core/policy.py`. Round 0: 6 searches (15 credits each) and 18 page reads
+(1 each), so at most 108 credits. Rounds 1 and 2: 3 and 3, at most 48. The
 budgets count every request, retries included, and a refused call is never
 sent. At most 4 model calls to read pages, plus 2 for the plan; no page is
 read when no call is left to look at it. Team page reads come out of the
