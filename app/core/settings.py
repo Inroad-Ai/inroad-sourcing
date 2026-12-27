@@ -122,13 +122,15 @@ class Settings(BaseSettings):
     # turn up to the wait below, then is refused and the next provider is
     # tried. Measured 22 Dec: the account answered 429 after about 30 searches
     # in one minute; Olostep publishes no per-minute number, and the Starter
-    # plan allows 20 requests open at once. So: at most 20 calls in any
-    # rolling minute (0 = no minute limit), at least 300 ms apart so a burst
-    # is not one spike (0 = no spacing), and at most 6 open at once, as a
-    # call can take up to about 25 s (0 = no limit). A larger plan can raise
-    # all three. Before 27 Dec it was one call every 2 s, which made the 20
-    # searches of one customer search take about a minute.
-    olostep_max_calls_per_minute: int = Field(default=20, ge=0)
+    # plan allows 20 requests open at once. So: at most 30 calls in any
+    # rolling minute (0 = no minute limit), the same 30 a minute one call
+    # every 2 s gave before, at least 300 ms apart so a burst is not one
+    # spike (0 = no spacing), and at most 6 open at once, as a call can take
+    # up to about 25 s (0 = no limit). A 429 only pauses calls for the
+    # cooldown below; they wait it out. A larger plan can raise all three.
+    # Before 27 Dec it was one call every 2 s, which made the 20 searches of
+    # one customer search take about a minute.
+    olostep_max_calls_per_minute: int = Field(default=30, ge=0)
     olostep_min_interval_ms: int = Field(default=300, ge=0)
     olostep_max_in_flight: int = Field(default=6, ge=0)
     olostep_pace_max_wait_seconds: float = Field(default=40.0, gt=0, le=120)

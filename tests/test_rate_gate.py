@@ -544,10 +544,10 @@ async def test_twenty_olostep_searches_go_out_together_not_one_every_two_seconds
 
     _defaults(monkeypatch, *OLOSTEP_PACING)
     budget = settings.olostep_max_calls_per_minute
-    assert budget == 20  # 30 a minute got 429 on 22 Dec
+    assert budget == 30  # the 30 a minute one call every 2 s gave before
     paces = [provider_gate(redis, "olostep")._pace for _ in range(budget)]  # type: ignore[union-attr]
     reservations = await asyncio.gather(*(pace.reserve() for pace in paces))  # type: ignore[union-attr]
-    # 19 gaps of 300 ms: under 6 s, against 38 s at one call every 2 s.
+    # 29 gaps of 300 ms: under 9 s, against 58 s at one call every 2 s.
     assert max(r.wait_ms for r in reservations) <= (budget - 1) * 300
 
     with pytest.raises(OlostepGateClosed, match="rate_limited"):
