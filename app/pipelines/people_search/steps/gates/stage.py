@@ -66,6 +66,8 @@ class GatesStage:
                 removed[reason] += 1
                 continue
             key = rules.dedup_key(person)
+            if key not in checked:
+                key = next((k for k, p in checked.items() if rules.same_person(p, person)), key)
             if key in checked:
                 rules.merge(checked[key], person)
                 removed["duplicate"] += 1

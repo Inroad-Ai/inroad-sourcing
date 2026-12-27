@@ -8,7 +8,12 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.schemas.plan import SearchPlan
 from app.pipelines.people_search.schemas.search import FoundPerson, PersonSource
-from app.pipelines.people_search.steps.gates.rules import profession_fits, real_name, role_fits
+from app.pipelines.people_search.steps.gates.rules import (
+    profession_fits,
+    real_name,
+    role_fits,
+    same_person,
+)
 from app.pipelines.people_search.steps.gates.stage import NONE_KEPT_NOTE, GatesStage
 from tests.people_search.fakes import brief
 
@@ -230,3 +235,17 @@ def test_a_title_written_as_one_word_or_two_is_the_same_job(title, role, fits):
 )
 def test_a_profession_fits_when_the_page_names_its_field(title, role, page, fits):
     assert profession_fits(title, [role], page) is fits
+
+
+@pytest.mark.parametrize(
+    ("org", "other", "same"),
+    [
+        ("Kate Spade", "Kate Spade New York", True),
+        ("TransitionZero", None, True),
+        ("Coach", "Saks", False),
+        ("Bank of Punjab", "Bank Alfalah", False),
+    ],
+)
+def test_one_person_on_two_pages_is_kept_once(org, other, same):
+    assert same_person(person(org=org), person(org=other)) is same
+    assert not same_person(person(org=org), person(name="Someone Else", org=other))

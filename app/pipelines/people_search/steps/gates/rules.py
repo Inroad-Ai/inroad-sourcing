@@ -161,6 +161,16 @@ def dedup_key(person: FoundPerson) -> str:
     return f"{norm_name(person.name)}|{tie}"
 
 
+def same_person(one: FoundPerson, other: FoundPerson) -> bool:
+    """The same name with a company missing on one side, or written shorter:
+    "Kate Spade" and "Kate Spade New York"."""
+    if norm_name(one.name) != norm_name(other.name):
+        return False
+    a, b = words(one.org), words(other.org)
+    shorter, longer = sorted((a, b), key=len)
+    return longer[: len(shorter)] == shorter
+
+
 def merge(into: FoundPerson, other: FoundPerson) -> None:
     urls = {s.url for s in into.sources}
     into.sources += [s for s in other.sources if s.url not in urls]
