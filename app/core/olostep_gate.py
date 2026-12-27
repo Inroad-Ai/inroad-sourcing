@@ -12,8 +12,9 @@ refused until tomorrow.
 
 Pacing: a cap on calls open at once, then a turn from the shared pacer
 (spacing plus a per-minute budget). Both are per provider, since each
-account has its own rate limit. A call that cannot get both within the
-max wait is refused as rate_limited.
+account has its own rate limit. After a 429 every call waits out the
+cooldown when it ends within the max wait. A call that cannot get both
+within the max wait is refused as rate_limited.
 
 Redis trouble never blocks research: with no answer from Redis the gate lets
 the call through (the per-run budget still applies) and logs once per call."""
@@ -104,7 +105,7 @@ class OlostepGate:
                 logger.warning("olostep.pace_unavailable")
         if self._pace is not None:
             try:
-                await self._pace.acquire(remaining_seconds=max(0.0, deadline - loop.time()))
+                await self._take_turn(deadline)
             except (RateGateDenied, RateGateDeadline):
                 # Deadline: the turn would start after the time left from
                 # waiting for a place; going now would skip the queue. The
@@ -117,6 +118,22 @@ class OlostepGate:
                 await self.release(lease)
                 raise
         return lease
+
+    async def _take_turn(self, deadline: float) -> None:
+        """A turn from the pacer. During a cooldown after a 429 the call waits
+        it out when it ends before the deadline, then asks again (still under
+        the minute budget); it is refused only when the wait would be longer."""
+        loop = asyncio.get_running_loop()
+        while True:
+            left = max(0.0, deadline - loop.time())
+            try:
+                await self._pace.acquire(remaining_seconds=left)
+                return
+            except RateGateDenied as denied:
+                cooling = denied.retry_after_ms / 1000
+                if denied.retry_after_ms <= 0 or cooling >= left:
+                    raise
+                await asyncio.sleep(cooling)
 
     async def release(self, lease: str | None) -> None:
         """The call before_call let through is answered: free its place."""

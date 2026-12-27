@@ -18,9 +18,11 @@ script mirrors (a test runs both against the same cases).
 
 Fail closed: Redis unreachable, slow, erroring, returning something
 unexpected, or holding corrupt state -> RateGateUnavailable, and the caller
-does not send. A reserved slot is never released: a cancelled or failed
-caller wastes it, which only slows the next caller; releasing could let two
-through together. The gate paces requests; it does not schedule them.
+does not send. A reserved slot's spacing is never released: releasing it
+could let two through together. Its place in the minute budget is given back
+when the caller is cancelled before its turn, since that call never went out
+and would otherwise count for a minute. The gate paces requests; it does not
+schedule them.
 
 RedisInFlightLimit is the other half: at most N requests open at once,
 across every worker, each held under a lease that ends on its own if a
@@ -45,7 +47,8 @@ logger = logging.getLogger(__name__)
 # ARGV[1] min_interval_ms, ARGV[2] max_wait_ms, ARGV[3] idle_ttl_ms,
 # ARGV[4] max_per_window (0 = none), ARGV[5] window_ms,
 # ARGV[6] the caller's deadline as ms from now (-1 = none)
-# Returns {allowed (0 denied, 1 reserved, 2 past the deadline), wait_ms, retry_after_ms}.
+# Returns {allowed (0 denied, 1 reserved, 2 past the deadline), wait_ms, retry_after_ms,
+# the reserved slot (ms; 0 when nothing was reserved)}.
 RESERVE_SCRIPT = """
 local function read_ms(key)
   local raw = redis.call('GET', key)
@@ -59,7 +62,7 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local cooldown_until = read_ms(KEYS[2])
 if type(cooldown_until) == 'table' then return cooldown_until end
 if now < cooldown_until then
-  return {0, 0, cooldown_until - now}
+  return {0, 0, cooldown_until - now, 0}
 end
 local next_free = read_ms(KEYS[1])
 if type(next_free) == 'table' then return next_free end
@@ -73,11 +76,11 @@ if budget > 0 and redis.call('LLEN', KEYS[3]) >= budget then
 end
 local wait = slot - now
 if wait > tonumber(ARGV[2]) then
-  return {0, wait, 0}
+  return {0, wait, 0, 0}
 end
 local deadline = tonumber(ARGV[6] or '-1') or -1
 if deadline >= 0 and wait > deadline then
-  return {2, wait, 0}
+  return {2, wait, 0, 0}
 end
 local reserved_until = slot + tonumber(ARGV[1])
 redis.call('SET', KEYS[1], reserved_until, 'PX', (reserved_until - now) + tonumber(ARGV[3]))
@@ -86,7 +89,7 @@ if budget > 0 then
   redis.call('LTRIM', KEYS[3], -budget, -1)
   redis.call('PEXPIRE', KEYS[3], (slot - now) + window + tonumber(ARGV[3]))
 end
-return {1, wait, 0}
+return {1, wait, 0, slot}
 """
 
 # KEYS[1] cooldown_until (ms); ARGV[1] cooldown_ms. Only ever extends.
@@ -151,6 +154,8 @@ class RateGateDeadline(RateGateError):
 @dataclass(frozen=True)
 class GateReservation:
     wait_ms: int
+    # The slot booked in the minute budget's recent list (Redis ms).
+    slot_ms: int = 0
 
 
 class RateGate(Protocol):
@@ -200,12 +205,12 @@ class RedisRateGate:
             ],
         )
         try:
-            allowed, wait_ms, retry_after_ms = (int(value) for value in reply)
+            allowed, wait_ms, retry_after_ms, slot_ms = (int(value) for value in reply)
         except (TypeError, ValueError) as exc:
             logger.warning("signals.rate_gate.bad_reply")
             raise RateGateUnavailable("unexpected rate gate reply") from exc
         if allowed == 1 and wait_ms >= 0:
-            return GateReservation(wait_ms=wait_ms)
+            return GateReservation(wait_ms=wait_ms, slot_ms=slot_ms)
         if allowed == 0:
             raise RateGateDenied(wait_ms=wait_ms, retry_after_ms=retry_after_ms)
         if allowed == 2:
@@ -220,8 +225,29 @@ class RedisRateGate:
         wait = reservation.wait_ms / 1000
         if wait > remaining_seconds:  # rounding to whole ms only
             raise RateGateDeadline("the reserved slot starts after the deadline")
-        if wait > 0:
-            await asyncio.sleep(wait)  # cancellation propagates; the slot stays spent
+        if wait <= 0:
+            return
+        try:
+            await asyncio.sleep(wait)
+        except BaseException:
+            # Cancelled before its turn: the call never goes out, so it must
+            # not hold a place in the minute budget. The spacing stays spent.
+            await self._unbook(reservation)
+            raise
+
+    async def _unbook(self, reservation: GateReservation) -> None:
+        """Best effort; shielded so a cancel does not stop it half way."""
+        if self._policy.max_per_minute <= 0 or reservation.slot_ms <= 0:
+            return
+        try:
+            await asyncio.shield(
+                asyncio.wait_for(
+                    self._redis.lrem(self.recent_key, -1, reservation.slot_ms),
+                    timeout=self._timeout,
+                )
+            )
+        except Exception:  # the slot then counts until it is a minute old
+            logger.warning("signals.rate_gate.release_failed")
 
     async def cooldown(self, duration: timedelta | None = None) -> None:
         length = duration if duration is not None else self._policy.cooldown_after_rate_limited

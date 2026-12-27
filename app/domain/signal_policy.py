@@ -365,10 +365,11 @@ def decide_rate_gate(
     recent_slots_ms: Sequence[int] = (),
 ) -> RateGateDecision:
     """Reserve the next request slot, or deny. All times are the gate's own
-    clock (Redis TIME in Stage 4, so every worker shares one clock). A slot
-    once reserved is never released - a cancelled caller wastes it, which
-    only slows the next one, whereas releasing could let two through
-    together.
+    clock (Redis TIME in Stage 4, so every worker shares one clock). A slot's
+    spacing once reserved is never released - a cancelled caller wastes it,
+    which only slows the next one, whereas releasing could let two through
+    together. (The Redis gate does give back a cancelled caller's place in
+    the minute budget, since that call never went out.)
 
     `recent_slots_ms` are the slots already reserved, oldest first. Slots are
     handed out in time order, so a minute budget of N is met by starting no
