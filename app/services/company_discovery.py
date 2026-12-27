@@ -1,11 +1,12 @@
 """Public company discovery: a structured request in, verified candidate
 companies out, each with its official domain.
 
-Three searches run together, always: a wide look in this service's own job
+Four searches run together: a wide look in this service's own job
 index (postings from boards already proven), ATS searches through
 OlostepClient under the run's own call budget (search results are public, so
 they are cached in Redis and shared across runs and callers; a cache hit
-costs nothing), and leads from public registers. Open-web search, read by a
+costs nothing), leads from public registers, and free live job searches
+(live_job_search.py), whose jobs come with the employer's own site. Open-web search, read by a
 model, runs only when those found few. Candidates with a board are proven by
 CandidateProof (verified_via "ats_proof": a posting still listed on the
 company's own board); a register lead with no board only has its site
@@ -26,9 +27,12 @@ from app.core.logging import exception_fields
 from app.discovery.company_candidates import (
     build_open_web_queries,
     build_queries,
+    build_wide_queries,
     candidate_from_hit,
     name_domains_from_hits,
+    place_fit,
     resolution_query,
+    role_closeness,
 )
 from app.discovery.visa_statement import relocation_support, visa_sponsorship
 from app.domain.company_discovery import (
@@ -59,6 +63,7 @@ from app.services.candidate_proof import (
     RecordScan,
     UkSponsorLookup,
 )
+from app.services.live_job_search import LiveSearch
 from app.services.open_web_discovery import OpenWebReader
 from app.services.runtime_search import RuntimeSearchService
 from app.utils.timing import StageTimings
@@ -100,6 +105,7 @@ class CompanyDiscoveryService:
         uk_sponsor: UkSponsorLookup | None = None,
         open_web: OpenWebReader | None = None,
         runtime_search: RuntimeSearchService | None = None,
+        live_jobs: LiveSearch | None = None,
         cache: DiscoveryCache | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
@@ -117,6 +123,7 @@ class CompanyDiscoveryService:
         self._names_searched: dict[bool, int] = {False: 0, True: 0}
         self._open_web = open_web
         self._runtime_search = runtime_search
+        self._live_jobs = live_jobs
         self._proof = CandidateProof(
             scanner=scanner,
             pages=pages,
@@ -142,18 +149,23 @@ class CompanyDiscoveryService:
             if self._runtime_search is not None
             else None
         )
+        live_task = (
+            asyncio.ensure_future(self._live_jobs(request)) if self._live_jobs is not None else None
+        )
         await self._merge_index(request, found, excluded)
 
         try:
             queries, hits_seen = await self._ats_search(request, found)
         except BaseException:
-            if runtime_task is not None:
-                runtime_task.cancel()
+            for task in (runtime_task, live_task):
+                if task is not None:
+                    task.cancel()
             raise
         if runtime_task is not None:
             await self._merge_runtime(runtime_task, found, excluded)
+        live = await self._live_candidates(live_task, found, excluded)
 
-        if queries and self._query_failures == len(queries) and not found:
+        if queries and self._query_failures == len(queries) and not found and not live:
             raise DiscoveryProviderUnavailable
         if self._query_failures:
             self._warnings.append(f"{self._query_failures} of {len(queries)} searches failed")
@@ -161,7 +173,7 @@ class CompanyDiscoveryService:
         # A model read is the slowest and dearest source: only when the
         # cheaper searches found little.
         open_web_queries: list[str] = []
-        if self._open_web and len(found) < self._policy.open_web_min_found:
+        if self._open_web and len(found) + len(live) < self._policy.open_web_min_found:
             open_web_queries = build_open_web_queries(
                 request, limit=self._policy.max_open_web_queries
             )
@@ -173,14 +185,24 @@ class CompanyDiscoveryService:
             found.values(),
             key=lambda c: (c.source is not CandidateSource.INDEX, -len(c.evidence)),
         )[: self._policy.max_candidates_to_prove]
-        outcomes = await self._proof.prove(ordered, request.roles, relocation=request.relocation)
-
-        proven: dict[str, Candidate] = {}
+        # Live jobs come proven, so they take no proof slots.
+        outcomes = await self._proof.prove(
+            [*ordered, *live],
+            request.roles,
+            relocation=request.relocation,
+            place=lambda job: place_fit(job, request),
+        )
+        confirmed: list[Candidate] = []
         for outcome in outcomes:
             if isinstance(outcome, RejectReason):
                 self._reject(outcome)
-                continue
-            candidate = outcome
+            else:
+                confirmed.append(outcome)
+        # More can be proven than are asked for: the closest ones are returned.
+        confirmed.sort(key=lambda c: _closeness(c, request), reverse=True)
+
+        proven: dict[str, Candidate] = {}
+        for candidate in confirmed:
             if candidate.domain in excluded:
                 self._reject(RejectReason.EXCLUDED)
             elif candidate.domain in proven:
@@ -220,6 +242,7 @@ class CompanyDiscoveryService:
         self, request: DiscoveryRequest, found: dict[str, Candidate]
     ) -> tuple[list[str], int]:
         queries = build_queries(request, limit=self._policy.max_query_searches)
+        queries += build_wide_queries(request, limit=self._policy.max_wide_searches)
         hits_seen = 0
         with self.timings.stage("queries", count=len(queries)):
             results = await asyncio.gather(
@@ -259,6 +282,22 @@ class CompanyDiscoveryService:
             self._warnings.append(
                 "runtime search tracks failed: " + ", ".join(outcome.failed_tracks)
             )
+
+    async def _live_candidates(
+        self,
+        task: asyncio.Future[list[Candidate]] | None,
+        found: dict[str, Candidate],
+        excluded: set[str],
+    ) -> list[Candidate]:
+        if task is None:
+            return []
+        with self.timings.stage("live_jobs") as timing:
+            candidates = await task
+            timing["count"] = len(candidates)
+        # A company the index already answered with keeps that answer.
+        return [
+            c for c in candidates if c.domain not in excluded and f"domain:{c.domain}" not in found
+        ]
 
     async def _open_web_candidates(
         self, queries: list[str], request: DiscoveryRequest
@@ -390,6 +429,16 @@ class CompanyDiscoveryService:
         self._rejected[reason.value] = self._rejected.get(reason.value, 0) + 1
 
 
+def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, float]:
+    """(has an open posting, how well its best one fits the role and place)."""
+    if candidate.posting is None:
+        return False, 0.0
+    return True, max(
+        role_closeness(job.title, request.roles) + place_fit(job, request)
+        for job in (candidate.posting, *candidate.alternatives)
+    )
+
+
 def _key(candidate: Candidate) -> str:
     if candidate.domain:
         return f"domain:{candidate.domain}"
@@ -410,10 +459,21 @@ def _absorb(into: Candidate, other: Candidate) -> None:
         if title not in into.role_titles:
             into.role_titles.append(title)
     into.evidence.extend(other.evidence[: max(0, 5 - len(into.evidence))])
-    into.company_name = into.company_name or other.company_name
+    into.company_name = _fuller_name(into.company_name, other.company_name)
     into.origin = into.origin or other.origin
     if into.ats_provider is None and other.ats_provider is not None:
         into.ats_provider, into.ats_token = other.ats_provider, other.ats_token
+        into.ats_region = other.ats_region
+
+
+def _fuller_name(name: str | None, other: str | None) -> str | None:
+    """A board's own name is often run together ("Internationalschools"); a
+    search result may spell the same one out ("International Schools
+    Partnership")."""
+    if not name or not other:
+        return name or other
+    short, long = (re.sub(r"[^a-z0-9]", "", n.lower()) for n in (name, other))
+    return other if " " in other and " " not in name and long.startswith(short) else name
 
 
 def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:

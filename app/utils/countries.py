@@ -117,7 +117,8 @@ def country_code(value: object) -> str | None:
         return None
     text = value.strip()
     if len(text) == 2 and text.isalpha():
-        return text.upper() if text.upper() in _NAMES else None
+        code = text.upper()
+        return _CODES.get(code, code if code in _NAMES else None)  # "UK" is GB
     whole = _BY_NAME.get(text.lower())
     if whole:
         return whole

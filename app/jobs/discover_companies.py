@@ -53,6 +53,7 @@ from app.services.company_discovery import (
 )
 from app.services.job_index import index_candidates
 from app.services.job_ingestion import JobIngestionService
+from app.services.live_job_search import LiveJobSearch, LiveSearch
 from app.services.open_web_discovery import OpenWebReader
 from app.services.runtime_search import RuntimeSearchService
 
@@ -74,6 +75,9 @@ PROOF_POLICY: JobBoardPolicy = replace(
     max_concurrent_boards=6,
     overall_timeout_seconds=35.0,
 )
+
+# Company pages are read across the whole proof stage, not per board.
+PAGES_POLICY: JobBoardPolicy = replace(PROOF_POLICY, overall_timeout_seconds=75.0)
 
 
 def _sessions():
@@ -164,6 +168,12 @@ def _open_web_reader(budget: LLMCallBudget) -> OpenWebReader | None:
     )
 
 
+def _live_jobs(fetcher: SafeFetcher) -> LiveSearch | None:
+    if not settings.live_job_search_enabled:
+        return None
+    return LiveJobSearch(fetcher, PROOF_POLICY).search
+
+
 def _scanner() -> JobIngestionService:
     """Looked up at call time, like _client, so the local worker can swap in
     a fixture."""
@@ -214,13 +224,14 @@ def build_service(
         budget=budget,
         known_board=_known_board,
         scanner=_scanner(),
-        pages=PageReader(page_fetcher, PROOF_POLICY),
+        pages=PageReader(page_fetcher, PAGES_POLICY),
         record=record,
         index=_index,
         hn_headers=_hn_headers,
         uk_sponsor=_uk_sponsor,
         open_web=open_web,
         runtime_search=_runtime_search(),
+        live_jobs=_live_jobs(page_fetcher),
         cache=RedisOlostepCache(redis) if redis is not None else None,
     )
 

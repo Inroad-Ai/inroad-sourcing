@@ -20,7 +20,9 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from app.ats.detector import detect_board
 from app.discovery.scope_policy import registrable_domain
+from app.discovery.visa_statement import Statement, visa_sponsorship
 from app.domain.company_discovery import (
     Candidate,
     CandidateSource,
@@ -28,7 +30,9 @@ from app.domain.company_discovery import (
     HitEvidence,
     RejectReason,
 )
+from app.domain.job_board import BoardRef, JobProvider, NormalizedJob, WorkplaceType
 from app.domain.olostep import SearchHit
+from app.utils.countries import country_code
 from app.utils.domain import research_target
 
 _ATS_HOSTS = {
@@ -44,6 +48,25 @@ _ATS_QUERY = (
     "(site:boards.greenhouse.io OR site:job-boards.greenhouse.io"
     " OR site:jobs.lever.co OR site:jobs.ashbyhq.com)"
 )
+
+# Boards most employers outside tech use: hospitals, schools, hotels, shops.
+_WIDE_QUERY = (
+    "(site:myworkdayjobs.com OR site:jobs.smartrecruiters.com"
+    " OR site:icims.com OR site:recruitee.com)"
+)
+_WIDE_PROVIDERS = frozenset(
+    {
+        JobProvider.WORKDAY,
+        JobProvider.SMARTRECRUITERS,
+        JobProvider.ICIMS,
+        JobProvider.RECRUITEE,
+        JobProvider.WORKABLE,
+    }
+)
+# SmartRecruiters' own application form, not a company.
+_NOT_A_COMPANY = frozenset({"oneclick-ui", "sr-jobs", "my-applications"})
+_LEADING_ID = re.compile(r"^(\d{6,})")
+_ICIMS_JOB = re.compile(r"/jobs/(\d+)/")
 
 # Registrable domains that are never a hiring company's own site in this
 # context: job boards, social networks, aggregators, ATS and search hosts.
@@ -221,6 +244,22 @@ def build_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     return queries
 
 
+def build_wide_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
+    """One search per role of the boards employers outside tech use, where the
+    person most wants to work: at home, else where they would move, else
+    remote. No skills: they found nothing extra there."""
+    city = request.locations[0] if request.locations else None
+    country = request.locations[1] if len(request.locations) > 1 else None
+    modes = _modes(request)
+    if "onsite" in modes:
+        place = _place("onsite", city, country, ())[0]
+    elif "relocation" in modes and request.relocation_places:
+        place = f"({' OR '.join(request.relocation_places)})"
+    else:
+        place = _place(modes[0], city, country, request.relocation_places)[0]
+    return [f'"{role}" {place} {_WIDE_QUERY}'.replace("  ", " ") for role in request.roles[:limit]]
+
+
 def build_open_web_queries(request: DiscoveryRequest, *, limit: int) -> list[str]:
     """Searches with no ATS site filter, for employers not on those boards:
     onsite requests only, where the city or country is what matters."""
@@ -315,6 +354,10 @@ def candidate_from_hit(
             evidence=[evidence],
         )
 
+    ref = detect_board(hit.url)
+    if ref is not None and ref.provider in _WIDE_PROVIDERS:
+        return _wide_board_candidate(ref, hit.url, title, evidence, roles)
+
     if _is_search_redirect(host, parts.path):
         role, company = _search_title(title, roles)
         if company is None or role is None:
@@ -354,6 +397,52 @@ def candidate_from_hit(
         role_titles=[],
         evidence=[evidence],
     )
+
+
+def _wide_board_candidate(
+    ref: BoardRef,
+    url: str,
+    title: str | None,
+    evidence: HitEvidence,
+    roles: tuple[str, ...],
+) -> Candidate | RejectReason:
+    if ref.token.lower() in _NOT_A_COMPANY:
+        return RejectReason.UNIDENTIFIED_EMPLOYER
+    if _is_aggregator(ref.token):
+        return RejectReason.AGGREGATOR
+    posting = posting_id(ref.provider.value, url)
+    if posting is not None and title and not relevant_title(title, roles):
+        return RejectReason.IRRELEVANT
+    return Candidate(
+        source=CandidateSource.ATS_BOARD,
+        company_name=_board_title_name(title, ref) if posting is None else _board_company(ref),
+        ats_provider=ref.provider.value,
+        ats_token=ref.token,
+        ats_region=ref.region,
+        posting_id=posting,
+        role_titles=[title.split("|")[0].strip()] if title and posting else [],
+        evidence=[evidence],
+    )
+
+
+def _board_title_name(title: str | None, ref: BoardRef) -> str:
+    """A board's home page is titled with its company ("International Schools
+    Partnership - Search for Jobs"), when it is titled at all."""
+    name = _board_company(ref)
+    head = re.split(r"\s+[-–|]\s+", title or "")[0].strip()
+    same = re.sub(r"[^a-z0-9]", "", head.lower()).startswith(name.replace(" ", "").lower())
+    return head[:_MAX_FIELD] if head and same else name
+
+
+def _board_company(ref: BoardRef) -> str:
+    """The company a board is named after: "OliverBonacini" -> "Oliver
+    Bonacini", "careers-ovgcan" -> "Ovgcan", "bupa/EXT_CAREER" -> "Bupa"."""
+    name = ref.token.split("/")[0]
+    if ref.provider is JobProvider.ICIMS:
+        name = re.sub(r"^(?:[a-z]+-)?(?:careers|jobs)-|-(?:careers|jobs)$", "", name)
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+    words = re.split(r"[-_\s]+", re.sub(r"\d+$", "", name) or name)
+    return " ".join(word[:1].upper() + word[1:] for word in words if word)[:_MAX_FIELD]
 
 
 def name_domains_from_hits(name: str, hits: list[SearchHit]) -> list[str]:
@@ -401,6 +490,14 @@ def posting_id(provider: str, url: str) -> str | None:
             return query_id[0]
         match = _GREENHOUSE_JOB.search(parts.path)
         return match.group(1) if match else None
+    if provider == "smartrecruiters":
+        match = _LEADING_ID.match(segments[1]) if len(segments) > 1 else None
+        return match.group(1) if match else None
+    if provider == "icims":
+        match = _ICIMS_JOB.search(parts.path + "/")
+        return match.group(1) if match else None
+    if provider == "workday" and "job" in segments and "_" in segments[-1]:
+        return segments[-1].rsplit("_", 1)[1]
     return None
 
 
@@ -498,13 +595,97 @@ def _job_board_title(title: str | None) -> tuple[str | None, str | None]:
     return None, None
 
 
-def relevant_title(role_title: str, roles: tuple[str, ...]) -> bool:
-    title_words = set(re.findall(r"[a-z0-9+#]+", role_title.lower()))
+# Words many different jobs share: a "General Manager" is no match for a
+# "Finance Manager", nor a "Sales Engineer" for a "Mechanical Engineer".
+_GENERIC_ROLE_WORDS = frozenset(
+    {
+        "administrator", "advisor", "adviser", "analyst", "and", "assistant", "associate",
+        "certified", "chief", "consultant", "coordinator", "developer", "director", "engineer",
+        "executive", "experienced", "for", "graduate", "head", "intern", "junior", "lead",
+        "leader", "manager", "mid", "officer", "owner", "principal", "qualified", "registered",
+        "representative", "senior", "specialist", "staff", "supervisor", "technician", "the",
+        "time", "trainee", "with",
+    }
+)  # fmt: skip
+_SOFTWARE_WORDS = frozenset(
+    {
+        "android", "backend", "frontend", "fullstack", "ios", "java", "javascript", "mobile",
+        "node", "php", "python", "react", "software", "web",
+    }
+)  # fmt: skip
+_SOFTWARE_JOBS = frozenset({"developer", "engineer", "programmer"})
+_SHORT_ROLE_WORDS = frozenset({"ai", "ml", "qa", "hr", "ui", "ux", "it"})
+_JOINED = (
+    (re.compile(r"\b(back|front)[\s-]end\b"), r"\1end"),
+    (re.compile(r"\bfull[\s-]stack\b"), "fullstack"),
+    # French for a team or department head, not a cook.
+    (re.compile(r"\bchef(?:\(fe\)|fe)? d(?:e l)?['’]\S+"), ""),
+)
+
+
+def _title_words(title: str) -> set[str]:
+    text = title.lower()
+    for pattern, joined in _JOINED:
+        text = pattern.sub(joined, text)
+    words = set(re.findall(r"[a-z0-9+#]+", text))
+    return words | {w[:-1] for w in words if len(w) > 4 and w.endswith("s")}
+
+
+def role_closeness(title: str, roles: tuple[str, ...]) -> float:
+    """How close a job title is to the closest searched role: 0 for another
+    kind of job, up to 1 when it has every word of the role. What counts is
+    the words that name the role ("nurse", "finance", "backend"), not the ones
+    every field shares ("manager", "engineer"). A plain software title is a
+    loose match for any software role: "Software Engineer" for "Backend"."""
+    have = _title_words(title)
+    best = 0.0
     for role in roles:
-        words = [w for w in re.findall(r"[a-z0-9+#]+", role.lower()) if len(w) > 2]
-        if words and any(w in title_words for w in words):
-            return True
-    return False
+        words = {w for w in _title_words(role) if len(w) > 2 or w in _SHORT_ROLE_WORDS}
+        named = words - _GENERIC_ROLE_WORDS
+        if not words:
+            continue
+        if not named:  # "Engineer", "Manager": all there is to go by
+            best = max(best, len(words & have) / len(words) / 2)
+        elif named & have:
+            best = max(best, 0.5 + len(words & have) / len(words) / 2)
+        elif named & _SOFTWARE_WORDS and "software" in have and have & _SOFTWARE_JOBS:
+            best = max(best, 0.4)
+    return best
+
+
+_VISA_FIT = {Statement.OFFERED: 1.0, Statement.NOT_STATED: 0.25, Statement.NOT_OFFERED: 0.0}
+
+
+def place_fit(job: NormalizedJob, request: DiscoveryRequest) -> float:
+    """Is the job where the person asked to work: 0.5 in the city or region
+    they named, 0.25 elsewhere in its country, 0 outside it. Moving abroad
+    needs a visa: 1.0 where they would move when the posting offers one, 0
+    when it refuses."""
+    if request.remote and job.workplace_type is WorkplaceType.REMOTE:
+        # Remote inside the person's own country is surely open to them.
+        home = country_code(request.locations[-1]) if request.locations else None
+        return 0.5 if home and job.country == home else 0.25
+    where = " ".join(job.locations)
+    if request.relocation and any(
+        _names(where, place) or (country_code(place) or "-") == job.country
+        for place in request.relocation_places
+    ):
+        return _VISA_FIT[visa_sponsorship(job.description_text)]
+    if request.locations and (request.onsite or not (request.remote or request.relocation)):
+        if _names(where, request.locations[0]):
+            return 0.5
+        if (country_code(request.locations[-1]) or "-") == job.country:
+            return 0.25
+    return 0.0
+
+
+def _names(text: str, place: str) -> bool:
+    """Whole words: "UK" is not in "Milwaukee"."""
+    return re.search(rf"(?<!\w){re.escape(place)}(?!\w)", text, re.I) is not None
+
+
+def relevant_title(role_title: str, roles: tuple[str, ...]) -> bool:
+    return role_closeness(role_title, roles) > 0
 
 
 def _from_token(token: str) -> str:
