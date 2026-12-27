@@ -27,6 +27,8 @@ class TypePlan(BaseModel):
     place_categories: list[str] = Field(default_factory=list)
     # company, community or person: full web search sentences.
     web_queries: list[str] = Field(default_factory=list)
+    # Job titles of who buys at this kind of customer, read by the research step.
+    buyer_titles: list[str] = Field(default_factory=list)
 
 
 class SearchChoice(BaseModel):

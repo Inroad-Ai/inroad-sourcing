@@ -24,6 +24,7 @@ from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
 from app.pipelines.founder_customers.shared.model_calls import ask, data_room
 from app.pipelines.founder_customers.shared.ranking import in_turns
 from app.pipelines.founder_customers.shared.text import domain_of, name_key
+from app.pipelines.founder_customers.steps.plan.rules import buyers_by_type
 from app.pipelines.founder_customers.steps.research import prompt
 from app.pipelines.founder_customers.steps.research.facts import best_lines, head, stems
 from app.pipelines.founder_customers.steps.research.page_text import PageText
@@ -37,6 +38,7 @@ from app.pipelines.founder_customers.steps.research.rules import (
     decide,
     ordered_staff,
     with_people,
+    with_real_proof,
 )
 from app.pipelines.founder_customers.steps.research.site_reader import Sites
 
@@ -65,10 +67,6 @@ def wanted_words(brief: CustomerSearchBrief, plan: SearchPlan | None) -> dict[st
             phrases += [*entry.need_phrases, *entry.company_words, *entry.tech_terms]
         words[t.id] = stems(phrases)
     return words
-
-
-def buyer_titles(brief: CustomerSearchBrief) -> dict[str, list[str]]:
-    return {t.id: list(t.buyer_titles) for t in brief.customer_types}
 
 
 def with_site_name(customer: FoundCustomer, pages: list[PageText]) -> FoundCustomer:
@@ -171,7 +169,7 @@ class ResearchStage:
         pages, staff = await asyncio.gather(self._read(wave), self._read_people(wave))
         state.pages |= {wave[n].url or "": read for n, read in pages.items()}
         words = wanted_words(state.brief, state.plan)
-        buyers = buyer_titles(state.brief)
+        buyers = buyers_by_type(state.brief, state.plan)
         facts = []
         for number, customer in wave.items():
             read = pages.get(number, [])
@@ -226,6 +224,7 @@ class ResearchStage:
             max_quote_chars=self._policy.max_quote_chars,
             max_proofs=self._policy.max_proofs,
             giant_staff=self._policy.giant_staff,
+            product=state.brief.product,
             customer_types=state.brief.customer_types,
         )
 
@@ -250,6 +249,7 @@ class ResearchStage:
             state.competitors,
             batch,
             max_bytes=data_room(system, Verdicts, max_input=self._policy.decide_max_input),
+            buyers=buyers_by_type(state.brief, state.plan),
         )
         try:
             answer = await ask(
@@ -285,7 +285,10 @@ class ResearchStage:
         return await self._people.read_all(domains, seconds=self._policy.people_seconds)
 
     def _shown(self, customers: list[FoundCustomer]) -> list[FoundCustomer]:
-        return in_turns(customers, limit_per_kind=self._policy.max_customers_per_kind)
+        """What the founder sees, both mid-search and at the end: only real
+        proof, then in turns by kind."""
+        proved = [with_real_proof(c) for c in customers]
+        return in_turns(proved, limit_per_kind=self._policy.max_customers_per_kind)
 
     def _finish(self, state: SearchState, customers: list[FoundCustomer]) -> None:
         shown = self._shown(customers)
