@@ -59,6 +59,8 @@ class PersonLinks(BaseModel):
     website: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    # A public contact page of the organization that named them, or of their own site.
+    contact: str | None = None
 
 
 class FoundPerson(BaseModel):

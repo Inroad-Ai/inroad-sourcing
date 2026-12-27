@@ -90,6 +90,11 @@ def is_directory_host(host: str) -> bool:
     return _on(host, DIRECTORY_HOSTS)
 
 
+def is_platform_host(host: str) -> bool:
+    """A site many people share, so its own pages are never one person's."""
+    return _on(host, EVENT_HOSTS | DIRECTORY_HOSTS | JOB_HOSTS | STOP_HOSTS)
+
+
 def _segments(url: str) -> list[str]:
     return [s.lower() for s in urlsplit(url).path.split("/") if s]
 

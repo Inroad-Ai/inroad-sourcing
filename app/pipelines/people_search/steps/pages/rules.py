@@ -18,7 +18,12 @@ from app.pipelines.people_search.schemas.search import (
     PersonSource,
 )
 from app.pipelines.people_search.steps.pages.prompt import NamedPerson
-from app.pipelines.people_search.steps.search.rules import company_of, host_of, is_stop_host
+from app.pipelines.people_search.steps.search.rules import (
+    company_of,
+    host_of,
+    is_platform_host,
+    is_stop_host,
+)
 
 # [![alt](img)](target), then ![alt](img), then [words](target "title").
 _LINKED_IMAGE = re.compile(r"\[\s*!\[[^\]]*\]\([^)]*\)\s*\]\([^)]*\)")
@@ -142,6 +147,43 @@ def person_links(name: str, text: str, base: str = "") -> PersonLinks:
     return links
 
 
+_CONTACT_WORDS = re.compile(
+    r"^\W*(contact( us| me)?|get in touch( with (us|me))?)\W*$", re.IGNORECASE
+)
+_CONTACT_PATHS = frozenset({"contact", "contact-us", "contactus", "contact-me", "get-in-touch"})
+
+
+def _own_site(website: str | None, page_host: str) -> str | None:
+    """The host of the person's own site: a home page linked under their name,
+    elsewhere than the page and not on a shared platform."""
+    if not website or urlsplit(website).path.strip("/"):
+        return None
+    host = host_of(website)
+    return None if host == page_host or is_platform_host(host) else host
+
+
+def contact_link(hit: Hit, text: str, website: str | None) -> str | None:
+    """A contact page already linked on the page: of the organization whose own
+    page this is, or of the person's own site. Never an address, a number or a
+    tracked link; no page is read for it."""
+    page_host = host_of(hit.url)
+    hosts = {_own_site(website, page_host)}
+    if hit.kind == "company_site":
+        hosts.add(page_host)
+    for words, url in links_in(text, hit.url):
+        parts = urlsplit(url)
+        last = parts.path.rstrip("/").rsplit("/", 1)[-1].lower()
+        if not (_CONTACT_WORDS.match(words) or last in _CONTACT_PATHS):
+            continue
+        host = host_of(url)
+        if host not in hosts or is_stop_host(host):
+            continue
+        if parts.query or "@" in url or "%40" in url:
+            continue
+        return url
+    return None
+
+
 def org_domain(org: str | None, text: str, base: str = "") -> str | None:
     if not org:
         return None
@@ -233,13 +275,15 @@ def to_person(
     else:
         org = checked_org(org, hit.title, page)
         domain = org_domain(org, text, hit.url)
+    links = person_links(name, text, hit.url)
+    links.contact = contact_link(hit, text, links.website)
     return FoundPerson(
         name=name,
         title=title,
         org=org,
         org_domain=domain,
         place=checked_place(named.place, page),
-        links=person_links(name, text, hit.url),
+        links=links,
         sources=[PersonSource(url=hit.url, kind=hit.kind, quote=quote, seen_at=seen_at)],
         found_by=[hit.kind],
     )
