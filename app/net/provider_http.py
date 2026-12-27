@@ -46,11 +46,17 @@ class _Retryable(Exception):
         self.after = after
 
 
-def _retry_after(value: str | None) -> float | None:
+def _seconds(value: str | None) -> float | None:
+    """Retry-After in seconds; None when absent or a date."""
     try:
-        return min(max(float(value or ""), 0.0), MAX_RATE_LIMIT_WAIT)
+        return max(float(value or ""), 0.0)
     except ValueError:
         return None
+
+
+def _retry_after(value: str | None) -> float | None:
+    seconds = _seconds(value)
+    return None if seconds is None else min(seconds, MAX_RATE_LIMIT_WAIT)
 
 
 class ProviderHttp:
@@ -121,12 +127,19 @@ class ProviderHttp:
 
     async def _post_once(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         operation = path.strip("/")
-        if self._gate is not None:
-            try:
-                await self._gate.before_call()
-            except OlostepGateClosed as closed:
-                self._log(operation, None, closed.reason)
-                raise WebUnavailable(closed.reason) from None
+        if self._gate is None:
+            return await self._send(operation, path, payload)
+        try:
+            lease = await self._gate.before_call()
+        except OlostepGateClosed as closed:
+            self._log(operation, None, closed.reason)
+            raise WebUnavailable(closed.reason) from None
+        try:
+            return await self._send(operation, path, payload)
+        finally:
+            await self._gate.release(lease)
+
+    async def _send(self, operation: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         self._budget.reserve()  # before sending: a refused call costs nothing
         try:
             async with self._http.stream(
@@ -161,7 +174,7 @@ class ProviderHttp:
         if status == 429:
             # Too many calls at once, not an outage: it never trips the breaker.
             if self._gate is not None:
-                await self._gate.rate_limited()
+                await self._gate.rate_limited(_seconds(retry_header))
             raise _Retryable("http_429", after=_retry_after(retry_header) or 1.0)
         if status in RETRYABLE_STATUSES:
             await self._failed()

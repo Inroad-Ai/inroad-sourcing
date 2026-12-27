@@ -54,6 +54,7 @@ class GroupStage:
         queries = round_robin(
             [(t.id, planned.get(t.id, [])) for t in types], self._policy.max_group_searches
         )
+        await state.web_turn()
         items = allowed_results(await search_items(self._search, queries))
         items = items[: self._policy.max_group_results]
         state.candidates_seen += len(items)

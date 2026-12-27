@@ -56,7 +56,8 @@ class InvestorStage:
         self._policy = policy
 
     async def run(self, state: SearchState) -> None:
-        competitors = state.competitors[: self._policy.max_investor_competitors]
+        found = await state.known_competitors()
+        competitors = found[: self._policy.max_investor_competitors]
         if not competitors:
             return
         listed, picked = await asyncio.gather(

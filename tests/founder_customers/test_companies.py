@@ -104,12 +104,23 @@ def state_with_plan() -> SearchState:
     return SearchState(brief=brief(website="https://labsprint.example"), plan=SearchPlan(**GOOD))
 
 
+def known(competitors: list[FoundCompetitor]):
+    async def found() -> list[FoundCompetitor]:
+        return competitors
+
+    return found
+
+
 def context(**overrides) -> LeadContext:
     state = state_with_plan()
+    competitors = overrides.pop(
+        "competitors",
+        [FoundCompetitor(name="KodeKloud", website="https://kodekloud.com", about="x")],
+    )
     values = dict(
         brief=state.brief,
         types=company_types(state),
-        competitors=[FoundCompetitor(name="KodeKloud", website="https://kodekloud.com", about="x")],
+        competitors=known(competitors),
         countries=[],
         policy=POLICY,
     )

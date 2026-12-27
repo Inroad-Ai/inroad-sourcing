@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.core.olostep_gate import OlostepGate
+from app.core.olostep_gate import OlostepGate, OlostepGateClosed
+from app.core.rate_gate import RateGateDenied
 from app.domain.llm import (
     LLMBlockedResponseError,
     LLMInputTooLargeError,
     LLMProviderError,
     LLMRateLimitError,
 )
-from app.domain.olostep import OlostepCallBudget, OlostepUnavailable
+from app.domain.olostep import OlostepCallBudget, OlostepRejected, OlostepUnavailable
 from app.llm.failover_provider import FailoverProvider
 from tests.fake_llm_provider import FakeStructuredLLMProvider
 from tests.test_olostep import Api, scrape_reply
@@ -180,12 +183,14 @@ class Pace:
     def __init__(self) -> None:
         self.acquired = 0
         self.cooled = 0
+        self.cooldowns: list = []
 
     async def acquire(self, *, remaining_seconds: float) -> None:
         self.acquired += 1
 
-    async def cooldown(self) -> None:
+    async def cooldown(self, duration=None) -> None:
         self.cooled += 1
+        self.cooldowns.append(duration)
 
 
 async def test_every_olostep_call_waits_its_turn_and_a_rate_limit_slows_everyone():
@@ -219,3 +224,82 @@ async def test_slow_pages_do_not_open_the_breaker_for_everyone():
 
     await gate.before_call()  # not refused
     assert "olostep:breaker:open" not in redis.data
+
+
+async def test_a_rate_limit_pauses_everyone_as_long_as_retry_after_asks():
+    pace = Pace()
+    gate = OlostepGate(MemoryRedis(), pace=pace)
+    api = Api(
+        httpx.Response(429, headers={"Retry-After": "7"}),
+        httpx.Response(429),
+        httpx.Response(429, headers={"Retry-After": "3600"}),
+        httpx.Response(429, headers={"Retry-After": "0"}),
+    )
+    client = api.client(OlostepCallBudget(10), gate=gate)
+    with pytest.raises(OlostepUnavailable):
+        await client.scrape("https://acme.com/")
+    with pytest.raises(OlostepUnavailable):
+        await client.scrape("https://acme.com/")
+    await client.aclose()
+    # 7 s as asked; no header means the gate's own cooldown; never over a minute.
+    assert pace.cooldowns == [
+        timedelta(seconds=7),
+        None,
+        timedelta(seconds=60),
+        timedelta(seconds=1),
+    ]
+
+
+class InFlight:
+    """Stands in for the shared cap on calls open at once."""
+
+    def __init__(self, refuse: bool = False) -> None:
+        self.refuse = refuse
+        self.open: set[str] = set()
+        self.taken = 0
+
+    async def acquire(self, *, remaining_seconds: float) -> str:
+        if self.refuse:
+            raise RateGateDenied(wait_ms=0, retry_after_ms=0)
+        self.taken += 1
+        lease = f"lease-{self.taken}"
+        self.open.add(lease)
+        return lease
+
+    async def release(self, lease: str) -> None:
+        self.open.discard(lease)
+
+
+async def test_every_call_frees_its_place_when_answered_even_on_failure():
+    in_flight = InFlight()
+    gate = OlostepGate(MemoryRedis(), pace=Pace(), in_flight=in_flight)
+    api = Api(scrape_reply("# Acme"), httpx.Response(500), httpx.Response(400))
+    client = api.client(OlostepCallBudget(10), gate=gate)
+    assert await client.scrape("https://acme.com/") == "# Acme"
+    with pytest.raises(OlostepRejected):
+        await client.scrape("https://acme.com/")
+    await client.aclose()
+    assert in_flight.taken == 3 and in_flight.open == set()
+
+
+async def test_no_free_place_in_time_refuses_the_call_before_it_is_sent():
+    pace = Pace()
+    gate = OlostepGate(MemoryRedis(), pace=pace, in_flight=InFlight(refuse=True))
+    api = Api(scrape_reply("# Acme"))
+    client = api.client(OlostepCallBudget(10), gate=gate)
+    with pytest.raises(OlostepUnavailable, match="rate_limited"):
+        await client.scrape("https://acme.com/")
+    await client.aclose()
+    assert api.requests == [] and pace.acquired == 0
+
+
+async def test_a_refused_turn_gives_the_place_back():
+    class Busy(Pace):
+        async def acquire(self, *, remaining_seconds: float) -> None:
+            raise RateGateDenied(wait_ms=50_000, retry_after_ms=0)
+
+    in_flight = InFlight()
+    gate = OlostepGate(MemoryRedis(), pace=Busy(), in_flight=in_flight)
+    with pytest.raises(OlostepGateClosed, match="rate_limited"):
+        await gate.before_call()
+    assert in_flight.taken == 1 and in_flight.open == set()

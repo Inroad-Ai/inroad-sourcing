@@ -28,5 +28,6 @@ class WebResults:
     async def results(self, context: LeadContext) -> list[ResultItem]:
         if self._search is None or not context.plan.is_on(WEB_SEARCH):
             return []
+        await context.web_turn()
         items = await search_items(self._search, web_queries(context))
         return items[: context.policy.max_lead_results]

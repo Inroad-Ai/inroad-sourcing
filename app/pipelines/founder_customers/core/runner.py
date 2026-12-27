@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -64,22 +65,15 @@ class CustomerSearchPipeline:
             except Exception:  # noqa: BLE001 - reporting progress never fails a search
                 logger.warning("customer_search.progress_failed")
 
-        for stage in self._stages:
-            label = progress.LABELS.get(stage.name, stage.name)
-            await report({"stage": stage.name, "state": "started", "label": label})
-            started = time.perf_counter()
-            await stage.run(state)
-            state.timings.append(
-                {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
-            )
-            await report(
-                {
-                    "stage": stage.name,
-                    "state": "done",
-                    "label": label,
-                    "detail": progress.summary(stage.name, state),
-                }
-            )
+        stages = self._stages
+        i = 0
+        while i < len(stages):
+            if getattr(stages[i], "finds_competitors", False) and i + 1 < len(stages):
+                await self._alongside(stages[i], stages[i + 1], state, report)
+                i += 2
+            else:
+                await self._stage(stages[i], state, report)
+                i += 1
         if self._llm_budget is not None:
             state.usage.update(
                 llm_calls=self._llm_budget.calls,
@@ -95,6 +89,56 @@ class CustomerSearchPipeline:
             # What Olostep bills for the whole search, every source together.
             state.usage["olostep_credits"] = credits
         return state
+
+    async def _stage(
+        self,
+        stage: Stage,
+        state: SearchState,
+        report: ProgressReport,
+        timing_at: int | None = None,
+    ) -> None:
+        label = progress.LABELS.get(stage.name, stage.name)
+        await report({"stage": stage.name, "state": "started", "label": label})
+        started = time.perf_counter()
+        await stage.run(state)
+        timing = {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
+        state.timings.insert(len(state.timings) if timing_at is None else timing_at, timing)
+        await report(
+            {
+                "stage": stage.name,
+                "state": "done",
+                "label": label,
+                "detail": progress.summary(stage.name, state),
+            }
+        )
+
+    async def _alongside(
+        self, finder: Stage, then: Stage, state: SearchState, report: ProgressReport
+    ) -> None:
+        """Runs the stage after the competitor stage at the same time as it.
+        That stage starts at once and waits for the competitors only where it
+        reads them, and for the competitor searches before its own web
+        searches. The competitor stage's timing and note keep their place first."""
+        state.competitors_known.clear()
+        state.competitors_searched.clear()
+        timing_at = len(state.timings)
+        state.competitor_notes_at = len(state.notes)
+
+        async def find() -> None:
+            try:
+                await self._stage(finder, state, report, timing_at)
+            finally:
+                state.competitors_searched.set()
+                state.competitors_known.set()
+
+        tasks = [asyncio.create_task(find()), asyncio.create_task(self._stage(then, state, report))]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
 
 def _preview(state: SearchState, on_customers: CustomersReport) -> Preview:
