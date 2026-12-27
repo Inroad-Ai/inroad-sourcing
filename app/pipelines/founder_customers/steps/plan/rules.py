@@ -5,7 +5,7 @@ network, no model, no database."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
@@ -128,7 +128,18 @@ def _company_plan(type_id: str, proposed: TypePlan, policy: CustomerSearchPolicy
 def _checked_type(
     customer_type: BriefCustomerType, proposed: TypePlan, policy: CustomerSearchPolicy
 ) -> TypePlan:
-    """Keeps only the field that this kind of customer is searched by."""
+    """Keeps only the field that this kind of customer is searched by, and
+    the buyers every kind has."""
+    searched = _searched_by(customer_type, proposed, policy)
+    buyers = clean_terms(
+        proposed.buyer_titles, limit=policy.max_buyer_titles, max_chars=policy.max_term_chars
+    )
+    return searched.model_copy(update={"buyer_titles": buyers})
+
+
+def _searched_by(
+    customer_type: BriefCustomerType, proposed: TypePlan, policy: CustomerSearchPolicy
+) -> TypePlan:
     if customer_type.kind == "company":
         return _company_plan(customer_type.id, proposed, policy)
     if customer_type.kind == "place":
@@ -147,6 +158,30 @@ def _checked_type(
             proposed.web_queries, limit=policy.max_web_queries, max_chars=policy.max_term_chars
         ),
     )
+
+
+def same_for_every_type(lists: Sequence[Sequence[str]]) -> bool:
+    """Two or more types with the same buyers, in any order: a list written for
+    the product, not for each kind of customer."""
+    keys = {frozenset(title.casefold() for title in titles) for titles in lists}
+    return len(lists) >= 2 and len(keys) == 1 and bool(next(iter(keys)))
+
+
+def _without_shared_buyers(types: list[TypePlan]) -> list[TypePlan]:
+    if not same_for_every_type([t.buyer_titles for t in types]):
+        return types
+    return [t.model_copy(update={"buyer_titles": []}) for t in types]
+
+
+def buyers_by_type(brief: CustomerSearchBrief, plan: SearchPlan | None) -> dict[str, list[str]]:
+    """Who to look for at each customer type. The founder's titles stand,
+    unless every type got the same list: then each type takes the plan's own
+    titles for it, and keeps the founder's where the plan has none."""
+    given = {t.id: list(t.buyer_titles) for t in brief.customer_types}
+    if plan is None or not same_for_every_type(list(given.values())):
+        return given
+    planned = {entry.id: entry.buyer_titles for entry in plan.customer_types}
+    return {type_id: planned.get(type_id) or titles for type_id, titles in given.items()}
 
 
 def _is_empty(plan: TypePlan) -> bool:
@@ -245,8 +280,11 @@ def check_plan(
         entry = by_id.get(customer_type.id)
         checked = _checked_type(customer_type, entry, policy) if entry is not None else None
         if checked is None or _is_empty(checked):
-            checked = _fallback_type(customer_type, brief, policy)
+            buyers = checked.buyer_titles if checked is not None else []
+            fallback = _fallback_type(customer_type, brief, policy)
+            checked = fallback.model_copy(update={"buyer_titles": buyers})
         planned.append(checked)
+    planned = _without_shared_buyers(planned)
     competitor_queries = clean_terms(
         proposed.competitor_queries,
         limit=policy.max_competitor_queries,

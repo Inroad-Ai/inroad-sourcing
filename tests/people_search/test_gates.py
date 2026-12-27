@@ -8,6 +8,12 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.schemas.plan import SearchPlan
 from app.pipelines.people_search.schemas.search import FoundPerson, PersonSource
+from app.pipelines.people_search.steps.gates.rules import (
+    profession_fits,
+    real_name,
+    role_fits,
+    same_person,
+)
 from app.pipelines.people_search.steps.gates.stage import NONE_KEPT_NOTE, GatesStage
 from tests.people_search.fakes import brief
 
@@ -41,6 +47,10 @@ async def gate(*people, kinds=(), roles=("Product Manager",), **brief_values):
     [
         (person(name="Ayesha"), "not_a_name"),
         (person(name="Sales Team"), "not_a_name"),
+        (
+            person(name="Senior Director of Product", title="Senior director of product"),
+            "not_a_name",
+        ),
         (person(name="Info 2026"), "not_a_name"),
         (person(quote="She speaks."), "name_not_in_quote"),
         (person(title=None, org=None), "no_title_or_org"),
@@ -180,3 +190,62 @@ async def test_preview_keeps_the_same_people_without_touching_the_state():
     assert not state.removed
     await stage.run(state)
     assert [p.name for p in state.people] == [p.name for p in shown]
+
+
+def test_a_job_title_given_as_a_name_is_not_a_person():
+    def named(name: str, title: str | None) -> str | None:
+        return real_name(FoundPerson(name=name, title=title, sources=[], found_by=["article"]))
+
+    assert named("Principal Product Manager", "Principal Product Manager (Data Platform)")
+    assert named("Senior Director of Product", "Senior Director of Product")
+    assert named("Claire Kemp", "Product Manager") is None
+    assert named("Page Head", None) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "role", "fits"),
+    [
+        ("Executive Headteacher", "Head Teacher", True),
+        ("Head Teacher", "Headteacher", True),
+        ("Co-founder and CEO", "Cofounder", True),
+        ("Head of Teacher Training Sales", "Headteacher", False),
+        ("Teacher", "Head Teacher", False),
+    ],
+)
+def test_a_title_written_as_one_word_or_two_is_the_same_job(title, role, fits):
+    assert role_fits(title, [role]) is fits
+
+
+@pytest.mark.parametrize(
+    ("title", "role", "page", "fits"),
+    [
+        ("Nurse Practice Educator", "Intensive Care Nurse", "Our intensive care team", True),
+        ("Nurse", "Intensive Care Nurse", "Children's outpatients", False),
+        ("Class Teacher", "Primary School Teacher", "/primary-school/staff", True),
+        # The leader of the field is not everyone in it.
+        ("Teacher", "Head Teacher", "Meet our head teacher and staff", False),
+        # "Manager" and "engineer" are no profession by themselves.
+        ("Office Manager", "Product Manager", "Our product team", False),
+        ("Founder & CEO", "Restaurant Owner", "Sikomoro Restaurants: our story", True),
+        ("Co-Founder", "Restaurant Owner", "A software company", False),
+        ("Chef", "Restaurant Owner", "Sikomoro Restaurants: our story", False),
+        ("Sales Engineer", "Software Engineer", "Our software team", False),
+        ("Consultant", "Intensive Care Nurse", "Our intensive care team", False),
+    ],
+)
+def test_a_profession_fits_when_the_page_names_its_field(title, role, page, fits):
+    assert profession_fits(title, [role], page) is fits
+
+
+@pytest.mark.parametrize(
+    ("org", "other", "same"),
+    [
+        ("Kate Spade", "Kate Spade New York", True),
+        ("TransitionZero", None, True),
+        ("Coach", "Saks", False),
+        ("Bank of Punjab", "Bank Alfalah", False),
+    ],
+)
+def test_one_person_on_two_pages_is_kept_once(org, other, same):
+    assert same_person(person(org=org), person(org=other)) is same
+    assert not same_person(person(org=org), person(name="Someone Else", org=other))

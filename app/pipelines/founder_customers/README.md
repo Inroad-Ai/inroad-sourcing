@@ -7,24 +7,69 @@ result; its half is `inroad-api/app/pipelines/founder_customers/`.
 
 ## The steps
 
-They run in the order listed in `core/steps.py`.
+They run in the order listed in `core/steps.py`, with one overlap: step 4 starts
+together with step 3 (`core/runner.py`), because most of its searches need only the
+plan. Each part waits for the competitors only where it reads them
+(`state.known_competitors()`, or `context.competitors()` in a company source):
+
+| Waits for the competitors | Starts right after the plan |
+|---|---|
+| Competitors' customer pages (4.1); then the one call that reads them with the web results | Web search results for company types (4.2), once step 3's searches are answered |
+| Job boards (company discovery leaves out the competitors' websites) | GitHub |
+| Saved data (job and HN posts that name a competitor) | Reading places from Overture Maps (the competitor names only filter the result) |
+| Investors (4d) | Groups and people (4c), once step 3's searches are answered |
+
+Step 4's own web searches (4.2 and 4c) also wait until step 3's competitor
+searches are answered (`state.web_turn()`, or `context.web_turn()` in a company
+source), so at the shared Olostep limit the competitor searches always get their
+turns first and are never refused for a customer search. Everything else in step 4
+(saved data, GitHub, Overture Maps) starts right away, and the competitor step's
+model call still runs while step 4 searches. Step 3 lets them go however it ends:
+reused, without web search, or failing.
+
+Results do not depend on which part ends first: sources keep their listed order, and
+the competitor step's note and timing keep their place before step 4's.
 
 | Step | What it does | Folder | Model calls |
 |---|---|---|---|
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
 | 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
-| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
-| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time | `steps/gather/` | |
+| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 (0 on a repeat search) |
+| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
 | 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
-| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
+| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities) or that the founder's own site names (a customer story there), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
 | 6. Research and decide | Reads every site and its people at the same time, then one call decides about all of them (two when over 60) | `steps/research/` | 1 or 2 |
 | 7. Ways to reach them | Contact page, join link, profile or phone, from pages step 6 read | `steps/contacts/` | 0 |
 
 Naming a person is the second half of step 7 and lives in `inroad-api`
 (`services/buyers.py` there). Step 8, their email address, is there too (`services/emails.py`).
+
+## A repeat search
+
+When a founder searches again for the same product, step 3 reads the
+competitors back from the latest earlier search instead of searching the web
+for them again (`core/reuse.py`, read by `steps/plan/earlier.py`). It still
+reports started and done, and takes about 0 ms. Step 2 always makes a new
+plan: a repeat search is often a founder asking for more, and the same
+customer queries would bring back the companies already found. Reuse happens
+only when all of these hold:
+
+- the earlier search belongs to the same caller (`caller_service`);
+- its brief has exactly the same `product`, `customer_types` and `where`.
+  `already_found` and `exclude` may differ: step 3 never reads them;
+- it completed less than `reuse_competitors_days` ago (1, `core/policy.py`),
+  so a bad competitor list is searched again the next day;
+- its plan was made by the model, not the fallback, and it found at least one
+  competitor;
+- it did not reuse an earlier search itself, so the day counts from when the
+  competitors were really searched.
+
+The result's `usage` says `reused_from` (the earlier search's id) and
+`reused_competitors`. Anything in doubt, a database error included, means
+step 3 runs as usual.
 
 ## What is in each folder
 
@@ -57,9 +102,26 @@ place to start reading.
 4. `rules.py` decides. A quote counts only if those exact words were read. A
    kind the founder did not exclude is never removed for its kind. A customer
    the model forgot stays, at the end of the list.
+5. The model also says which customer type each one IS, or "none". A "none"
+   is removed as `not_a_fit`, even when the model would keep it (an event
+   caterer is not a software house). A different type of the same kind moves
+   the customer to that type. A size the type states in plain words ("50+
+   staff", "fewer than 50 people", `sizes.py`) removes a company only when the
+   model gives a staff count outside it; an unknown count never removes it.
+   A reason that only repeats one of the type's signs, with nothing read
+   that says it, is not shown.
 
 If the model is unavailable, the list is kept and the result says it was not
 checked.
+
+The best 8 (`first_wave`) are read and decided first, while the rest are
+still being read. The ones kept are shown at once, with their ways to reach
+them (`core/live.py`, in Redis per search and attempt). While the search is
+`running`, the status read returns them as `customers`; when it completes,
+the final list over every customer replaces them. A list that fits one call
+with room for the first wave makes two calls instead of one; a list that
+already needs two calls has no first wave. Saving the early list never fails
+a search.
 
 ## Rules that decide what a customer is shown
 

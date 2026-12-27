@@ -8,8 +8,8 @@ Domain proof, cheapest and strongest first, no Olostep call until the last:
 1. the board is already associated with a domain (sourcing.domain_job_boards);
 2. the board's public page names the company's site;
 3. a posting on the board links a site whose name matches the company;
-4. a name search finds the company's site, and that site's home or careers
-   page links or embeds the board.
+4. the site the board is named after, or one a name search finds, links or
+   embeds the board on its home or careers page.
 
 A candidate found by name only (a job-board listing, a search title) or by
 its own careers page has no board yet: its site is read first, and the board
@@ -22,17 +22,18 @@ touches Postgres itself."""
 from __future__ import annotations
 
 import asyncio
+import html as html_lib
 import logging
-import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import Protocol, TypeVar
 from urllib.parse import urljoin, urlsplit
 
+from app.ats.detector import detect_board
 from app.ats.normalize import html_to_text
 from app.discovery import board_identity
 from app.discovery import uk_sponsor_register as uk_register
-from app.discovery.company_candidates import relevant_title
+from app.discovery.company_candidates import relevant_title, role_closeness
 from app.discovery.robots_policy import RobotsPolicy
 from app.discovery.visa_statement import (
     Statement,
@@ -51,6 +52,7 @@ from app.domain.job_board import (
     JobProvider,
     NormalizedJob,
     ScanOutcome,
+    ScanReason,
 )
 from app.net.fetcher import SafeFetcher
 from app.utils.timing import StageTimings
@@ -67,10 +69,12 @@ UkSponsorLookup = Callable[[list[str]], Awaitable[bool]]
 CareersReader = Callable[[str, str, tuple[str, ...]], Awaitable[list[NormalizedJob]]]
 # A candidate's name -> domains to check (a capped, paid name search)
 NameDomains = Callable[[Candidate], Awaitable[list[str]]]
+PlaceFit = Callable[[NormalizedJob], float]
 RecordScan = Callable[[str, DiscoveredBoard, BoardScan], Awaitable[None]]
 
 _HTML = ("text/html", "application/xhtml+xml")
 _CAREERS_WORDS = ("career", "jobs", "join", "work-with-us", "hiring", "openings")
+_CAREERS_HOSTS = frozenset({"careers", "career", "jobs", "join", "work"})
 _MAX_DOMAINS_PER_NAME = 2
 _DOMAIN_CHECK_TIMEOUT = 5.0
 _PARKED_PHRASES = (
@@ -92,7 +96,11 @@ _PROVEN_SOURCE = {
 
 class BoardScanner(Protocol):
     async def scan_boards(
-        self, refs: Sequence[BoardRef], *, prefer: Callable[[str], bool] | None = None
+        self,
+        refs: Sequence[BoardRef],
+        *,
+        prefer: Callable[[str], bool] | None = None,
+        search: str | None = None,
     ) -> dict[BoardRef, BoardScan]: ...
 
 
@@ -106,11 +114,21 @@ class Pages(Protocol):
 
 class PageReader:
     """Board pages (their ATS hosts only) and a company's home and careers
-    pages (robots.txt first, the domain and its www host only)."""
+    pages (robots.txt first; the domain, its www host and the subdomain its
+    home page links as its careers site)."""
 
     def __init__(self, fetcher: SafeFetcher, policy: JobBoardPolicy) -> None:
         self._fetcher = fetcher
-        self._budget = JobBoardBudget(policy)
+        self._policy = policy
+        self._started: JobBoardBudget | None = None
+
+    @property
+    def _budget(self) -> JobBoardBudget:
+        """Its clock starts at the first read. Started with the run, slow
+        searches spent it and every page then read as missing."""
+        if self._started is None:
+            self._started = JobBoardBudget(self._policy)
+        return self._started
 
     async def board_page(self, url: str) -> str | None:
         return await self._html(url, frozenset(board_identity.BOARD_PAGE_HOSTS))
@@ -126,9 +144,13 @@ class PageReader:
         careers_url = f"https://{domain}/careers"
         if home is not None:
             pages.append((home_url, home, False))
-            careers_url = _careers_link(home, home_url, hosts) or careers_url
+            careers_url = _careers_link(home, home_url, domain) or careers_url
+        careers_host = (urlsplit(careers_url).hostname or domain).lower()
+        if careers_host not in hosts:  # its own subdomain: its own robots.txt
+            hosts = frozenset({careers_host})
+            robots = await self._robots(careers_host, hosts)
         if robots.is_allowed(urlsplit(careers_url).path or "/"):
-            careers = await self._html(careers_url, hosts)
+            careers = await self._careers_html(careers_url, hosts)
             if careers is not None:
                 pages.append((careers_url, careers, True))
         return pages
@@ -162,10 +184,36 @@ class PageReader:
             return RobotsPolicy.parse(response.body.decode("utf-8", errors="replace"))
         return RobotsPolicy.allow_all()
 
-    async def _html(self, url: str, hosts: frozenset[str]) -> str | None:
+    async def _careers_html(self, url: str, hosts: frozenset[str]) -> str | None:
+        """A careers address that forwards to a job board ("careers.acme.com" ->
+        Workday) names the company's board as plainly as a link would. The
+        board is not opened: the forward is returned as that link."""
+        board: list[str] = []
+
+        def on_site(target: str) -> bool:
+            if detect_board(target) is not None:
+                board.append(target)
+            return not board
+
+        page = await self._html(url, hosts, allow_redirect=on_site)
+        if board:
+            return f'<a href="{html_lib.escape(board[0], quote=True)}"></a>'
+        return page
+
+    async def _html(
+        self,
+        url: str,
+        hosts: frozenset[str],
+        *,
+        allow_redirect: Callable[[str], bool] | None = None,
+    ) -> str | None:
         try:
             response = await self._fetcher.fetch(
-                url, budget=self._budget, accept_content_types=_HTML, allowed_hosts=hosts
+                url,
+                budget=self._budget,
+                accept_content_types=_HTML,
+                allowed_hosts=hosts,
+                allow_redirect=allow_redirect,
             )
         except Exception:  # noqa: BLE001 - an unreadable page is no evidence
             return None
@@ -206,15 +254,24 @@ class CandidateProof:
         self._hn_headers = hn_headers
         self._uk_sponsor = uk_sponsor
         self._careers = careers
+        self._place: PlaceFit = lambda _job: 0.0
         self._scans: dict[BoardRef, asyncio.Task[BoardScan | None]] = {}
         self._writes: list[asyncio.Task[None]] = []
 
     async def prove(
-        self, candidates: Sequence[Candidate], roles: tuple[str, ...], *, relocation: bool = False
+        self,
+        candidates: Sequence[Candidate],
+        roles: tuple[str, ...],
+        *,
+        relocation: bool = False,
+        place: PlaceFit | None = None,
     ) -> list[Candidate | RejectReason]:
         """Same order as `candidates`. Index candidates that already carry a
         posting and a proof pass through untouched. Index writes run alongside
-        and are awaited before returning, so the caller's claim still holds."""
+        and are awaited before returning, so the caller's claim still holds.
+        `place` says how well a posting's place suits the person: between two
+        postings for the role, the one where they want to work is chosen."""
+        self._place = place or (lambda _job: 0.0)
         with self._timings.stage("proof", candidates=len(candidates)) as timing:
             outcomes = await self._gather(self._timed(c, roles, relocation) for c in candidates)
             if self._writes:
@@ -250,13 +307,18 @@ class CandidateProof:
         ref = _ref(located)
         # The board's page is only needed when nothing proves the domain yet:
         # fetched while the listing is read, not after.
-        page_url = board_identity.board_page_url(ref) if located.resolution is None else None
+        page_url = (
+            board_identity.board_page_url(ref, located.posting_id)
+            if located.resolution is None
+            else None
+        )
         page_task = asyncio.ensure_future(self._pages.board_page(page_url)) if page_url else None
-        scan = await self._scan(ref, roles)
+        scan = await self._scan(ref, _closest_role(located, roles), roles)
         if scan is None or scan.outcome is ScanOutcome.FAILED:
             _cancel(page_task)
-            return RejectReason.BOARD_UNREADABLE
-        posting = _choose_posting(located, scan, roles)
+            gone = scan is not None and scan.reason is ScanReason.BOARD_NOT_FOUND
+            return RejectReason.CLOSED if gone else RejectReason.BOARD_UNREADABLE
+        posting = _choose_posting(located, scan, roles, self._place)
         if isinstance(posting, RejectReason):
             _cancel(page_task)
             return posting
@@ -270,7 +332,7 @@ class CandidateProof:
         proven = replace(
             proven,
             posting=posting,
-            alternatives=_alternatives(scan, roles, posting),
+            alternatives=_alternatives(scan, roles, posting, self._place),
             role_titles=_titles(proven, posting),
         )
         self._writes.append(asyncio.ensure_future(self._persist(proven, ref, scan)))
@@ -328,20 +390,27 @@ class CandidateProof:
             keys += [k for k in uk_register.name_keys(name or "") if k not in keys]
         return await self._uk_sponsor(keys)
 
-    async def _scan(self, ref: BoardRef, roles: tuple[str, ...]) -> BoardScan | None:
+    async def _scan(
+        self, ref: BoardRef, search: str | None, roles: tuple[str, ...]
+    ) -> BoardScan | None:
         """One scan per board per run, shared by every candidate on it (a
         run searches one set of roles, so the first caller's roles hold)."""
         if ref not in self._scans:
-            self._scans[ref] = asyncio.ensure_future(self._scan_one(ref, roles))
+            self._scans[ref] = asyncio.ensure_future(self._scan_one(ref, search, roles))
         return await asyncio.shield(self._scans[ref])
 
-    async def _scan_one(self, ref: BoardRef, roles: tuple[str, ...]) -> BoardScan | None:
+    async def _scan_one(
+        self, ref: BoardRef, search: str | None, roles: tuple[str, ...]
+    ) -> BoardScan | None:
         # Detail reads (Workday, iCIMS) go to postings for the searched roles
         # only: those are the ones proof reads visa/relocation text from.
         def prefer(title: str) -> bool:
             return relevant_title(title, roles)
 
-        return (await self._scanner.scan_boards([ref], prefer=prefer if roles else None)).get(ref)
+        scans = await self._scanner.scan_boards(
+            [ref], prefer=prefer if roles else None, search=search
+        )
+        return scans.get(ref)
 
     async def _locate_board(
         self, candidate: Candidate, roles: tuple[str, ...]
@@ -414,7 +483,7 @@ class CandidateProof:
             _cancel(page_task)
             return replace(candidate, domain=known, resolution=Resolution.KNOWN_BOARD)
 
-        page_url = board_identity.board_page_url(ref)
+        page_url = board_identity.board_page_url(ref, candidate.posting_id)
         page = await page_task if page_task else None
         declared = board_identity.declared_site(ref.provider, page) if page else None
         if declared:
@@ -435,8 +504,21 @@ class CandidateProof:
                 proof_url=posting.source_url,
             )
 
-        for domain in (await self._name_domains(candidate))[:_MAX_DOMAINS_PER_NAME]:
-            for url, html, is_careers in await self._pages.site_pages(domain):
+        # The site the board is named after is free to try before a paid name
+        # search: either way the site has to link this very board.
+        guesses = board_identity.likely_sites(ref)
+        owned = await self._site_linking(candidate, ref, guesses)
+        if owned is None:
+            found = [d for d in await self._name_domains(candidate) if d not in guesses]
+            owned = await self._site_linking(candidate, ref, found[:_MAX_DOMAINS_PER_NAME])
+        return owned or RejectReason.UNPROVEN
+
+    async def _site_linking(
+        self, candidate: Candidate, ref: BoardRef, domains: Sequence[str]
+    ) -> Candidate | None:
+        sites = await asyncio.gather(*(self._pages.site_pages(domain) for domain in domains))
+        for domain, pages in zip(domains, sites, strict=True):
+            for url, html, is_careers in pages:
                 if ref in board_identity.own_board_refs(html, url):
                     return replace(
                         candidate,
@@ -446,7 +528,7 @@ class CandidateProof:
                         ),
                         proof_url=url,
                     )
-        return RejectReason.UNPROVEN
+        return None
 
     async def _persist(self, candidate: Candidate, ref: BoardRef, scan: BoardScan) -> None:
         if self._record is None or candidate.domain is None or candidate.resolution is None:
@@ -473,7 +555,7 @@ class CandidateProof:
 
 
 def _choose_posting(
-    candidate: Candidate, scan: BoardScan, roles: tuple[str, ...]
+    candidate: Candidate, scan: BoardScan, roles: tuple[str, ...], place: PlaceFit
 ) -> NormalizedJob | RejectReason:
     if candidate.posting_id is not None:
         for job in scan.jobs:
@@ -486,39 +568,42 @@ def _choose_posting(
     if not matching:
         if candidate.posting_id is None:
             return RejectReason.NO_MATCHING_POSTING
-        # Only a complete listing proves absence; a partial one may have
-        # missed the posting.
-        return (
-            RejectReason.CLOSED
-            if scan.outcome is ScanOutcome.COMPLETE
-            else RejectReason.BOARD_UNREADABLE
-        )
+        # A listing cut short may have missed the posting.
+        return RejectReason.CLOSED if _read_to_the_end(scan) else RejectReason.BOARD_UNREADABLE
     return max(
         matching,
         key=lambda job: (
-            _role_words_in(job.title, roles),
+            role_closeness(job.title, roles) + place(job),
             job.posted_at.timestamp() if job.posted_at else 0.0,
         ),
     )
 
 
-def _role_words_in(title: str, roles: tuple[str, ...]) -> int:
-    """Most words of any one searched role that the title contains: relevant_title
-    accepts a single shared word, so "Analytics Engineer" is relevant to "Backend
-    Engineer" but "Backend Engineer, Payments" is the closer posting."""
-    title_words = set(re.findall(r"[a-z0-9+#]+", title.lower()))
-    best = 0
-    for role in roles:
-        words = {w for w in re.findall(r"[a-z0-9+#]+", role.lower()) if len(w) > 2}
-        best = max(best, len(words & title_words))
-    return best
+def _closest_role(candidate: Candidate, roles: tuple[str, ...]) -> str | None:
+    """The searched role this candidate was found for: what to search its board for."""
+    if not roles:
+        return None
+    return max(roles, key=lambda role: role_closeness(" ".join(candidate.role_titles), (role,)))
+
+
+def _read_to_the_end(scan: BoardScan) -> bool:
+    """The whole listing was read. No provider promises its listing is
+    everything, so a full read is still INCOMPLETE for the job index, which
+    must never close a job by mistake; here it only words the reason."""
+    return (
+        scan.outcome is ScanOutcome.COMPLETE
+        or scan.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
+        or scan.reason is ScanReason.EMPTY_LISTING_UNVERIFIED
+        # A search of the board that ran out of matches before its limit.
+        or (scan.reason is ScanReason.PAGE_LIMIT_REACHED and scan.stats.entries_seen < 60)
+    )
 
 
 _MAX_ALTERNATIVES = 8
 
 
 def _alternatives(
-    scan: BoardScan, roles: tuple[str, ...], chosen: NormalizedJob
+    scan: BoardScan, roles: tuple[str, ...], chosen: NormalizedJob, place: PlaceFit
 ) -> list[NormalizedJob]:
     """A board that lists the searched posting often lists the same role in
     other places too (Canonical: "Home based - Worldwide")."""
@@ -527,7 +612,13 @@ def _alternatives(
         for job in scan.jobs
         if job.external_id != chosen.external_id and relevant_title(job.title, roles)
     ]
-    others.sort(key=lambda job: job.posted_at.timestamp() if job.posted_at else 0.0, reverse=True)
+    others.sort(
+        key=lambda job: (
+            role_closeness(job.title, roles) + place(job),
+            job.posted_at.timestamp() if job.posted_at else 0.0,
+        ),
+        reverse=True,
+    )
     return others[:_MAX_ALTERNATIVES]
 
 
@@ -543,15 +634,28 @@ def _ref(candidate: Candidate) -> BoardRef:
     )
 
 
-def _careers_link(page: str, base_url: str, hosts: frozenset[str]) -> str | None:
+def _careers_link(page: str, base_url: str, domain: str) -> str | None:
+    """The company's careers page as its home page links it: on the site
+    itself or a subdomain of it ("careers.acme.com"). A page about careers
+    ("/news/career-tips") is only taken when nothing better is linked."""
+    found: list[tuple[int, str]] = []
     for raw in board_identity.page_urls(page):
-        url = urljoin(base_url, raw)
-        parts = urlsplit(url)
-        if (parts.hostname or "").lower() in hosts and any(
-            word in parts.path.lower() for word in _CAREERS_WORDS
-        ):
-            return url.split("#")[0]
-    return None
+        try:
+            url = urljoin(base_url, raw).split("#")[0]
+            parts = urlsplit(url)
+            host = (parts.hostname or "").lower()
+        except ValueError:
+            continue
+        if host != domain and not host.endswith(f".{domain}"):
+            continue
+        segments = [s for s in parts.path.lower().split("/") if s]
+        if host.split(".")[0] in _CAREERS_HOSTS:
+            found.append((0, url))
+        elif segments and any(segments[-1].startswith(word) for word in _CAREERS_WORDS):
+            found.append((1, url))
+        elif any(word in parts.path.lower() for word in _CAREERS_WORDS):
+            found.append((2, url))
+    return min(found, key=lambda item: item[0])[1] if found else None
 
 
 def _cancel(task: asyncio.Future[str | None] | None) -> None:

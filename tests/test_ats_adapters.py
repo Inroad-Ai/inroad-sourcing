@@ -71,8 +71,8 @@ class Run:
         self.policy = policy
         self.fetcher = SafeFetcher(policy, transport=transport_for(recording))
 
-    async def scan(self, adapter, ref: BoardRef):
-        ctx = ScanContext(self.fetcher, JobBoardBudget(self.policy), self.policy)
+    async def scan(self, adapter, ref: BoardRef, *, search: str | None = None):
+        ctx = ScanContext(self.fetcher, JobBoardBudget(self.policy), self.policy, search=search)
         try:
             return await adapter.scan(ref, ctx, T0)
         finally:
@@ -107,6 +107,33 @@ async def test_greenhouse_defaults_are_incomplete_so_nothing_can_close():
     assert result.outcome is ScanOutcome.INCOMPLETE
     assert result.reason is ScanReason.UNVERIFIED_PROVIDER_BEHAVIOR
     assert [j.external_id for j in result.jobs] == ["1"]  # still ingested
+
+
+async def test_a_greenhouse_board_too_large_with_its_texts_is_listed_without_them():
+    listed = [
+        {k: v for k, v in greenhouse_job(i, title).items() if k != "content"}
+        for i, title in ((1, "Nurse"), (2, "Driver"))
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("content"):
+            return json_response(greenhouse_payload([greenhouse_job(1, "x" * 5000)]))
+        if request.url.path.endswith("/jobs/1"):
+            return json_response(
+                greenhouse_job(1, "Nurse", content="&lt;p&gt;On the ward&lt;/p&gt;")
+            )
+        if request.url.path.endswith("/jobs"):
+            return json_response(greenhouse_payload(listed))
+        return streaming_response(404)
+
+    policy = JobBoardPolicy(max_response_bytes=3000, max_decompressed_bytes=3000)
+    result = await Run(handler, policy).scan(GreenhouseAdapter(VERIFIED), ACME_GREENHOUSE)
+
+    by_id = {j.external_id: j for j in result.jobs}
+    assert by_id["1"].description_text == "On the ward"
+    # Its text was not read: whatever an earlier scan stored is kept.
+    assert by_id["2"].detail_skipped is True
+    assert by_id["1"].detail_skipped is False
 
 
 async def test_greenhouse_total_mismatch_is_incomplete():
@@ -623,11 +650,15 @@ async def test_greenhouse_escaped_description_does_not_leak_markup_through_the_d
 # --- SmartRecruiters ------------------------------------------------------
 
 
-def smartrecruiters_pages(postings, total=None):
-    """Serves postings by offset/limit, reporting a fixed totalFound."""
+def smartrecruiters_pages(postings, total=None, details=None):
+    """Serves postings by offset/limit, reporting a fixed totalFound, and the
+    details given by posting id."""
     total = len(postings) if total is None else total
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/postings"):
+            detail = (details or {}).get(request.url.path.rsplit("/", 1)[1])
+            return json_response(detail) if detail else streaming_response(404)
         offset = int(request.url.params["offset"])
         limit = int(request.url.params["limit"])
         page = postings[offset : offset + limit]
@@ -649,7 +680,7 @@ async def test_smartrecruiters_normalizes_a_complete_listing():
     assert first.employment_type is EmploymentType.FULL_TIME
     assert first.locations == ("Berlin, Germany",)
     assert first.source_url == "https://jobs.smartrecruiters.com/acme/100"
-    assert first.description_text is None  # listing-only v1: no description fetched
+    assert first.description_text is None and first.detail_skipped  # its detail was a 404
     request = run.requests[0]
     assert request.url.host == "api.smartrecruiters.com"
     assert request.url.path == "/v1/companies/acme/postings"
@@ -664,7 +695,8 @@ async def test_smartrecruiters_pages_until_totalfound_is_reached():
 
     assert result.outcome is ScanOutcome.COMPLETE
     assert len(result.jobs) == 5
-    assert [int(r.url.params["offset"]) for r in run.requests] == [0, 2, 4]
+    listings = [r for r in run.requests if r.url.path.endswith("/postings")]
+    assert [int(r.url.params["offset"]) for r in listings] == [0, 2, 4]
 
 
 async def test_smartrecruiters_remote_and_hybrid_flags_set_the_workplace():
@@ -694,6 +726,24 @@ async def test_smartrecruiters_entry_without_a_company_is_dropped():
     )
     assert [j.external_id for j in result.jobs] == ["1"]  # no URL buildable for the orphan
     assert result.seen_external_ids == {"1", "2"}  # counted present, never read as absent
+
+
+async def test_smartrecruiters_reads_the_text_of_a_posting_from_its_detail():
+    detail = {"jobAd": {"sections": {"jobDescription": {"text": "<p>Run the line.</p>"}}}}
+    run = Run(smartrecruiters_pages([smartrecruiters_posting("1")], details={"1": detail}))
+    result = await run.scan(SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS)
+    [found] = result.jobs
+    assert (found.description_text, found.detail_skipped) == ("Run the line.", False)
+
+
+async def test_a_searched_board_is_never_a_complete_listing():
+    run = Run(smartrecruiters_pages([smartrecruiters_posting("1", "Sous Chef")]))
+    result = await run.scan(
+        SmartRecruitersAdapter(VERIFIED), ACME_SMARTRECRUITERS, search="Sous Chef"
+    )
+    assert run.requests[0].url.params["q"] == "Sous Chef"
+    assert result.outcome is ScanOutcome.INCOMPLETE  # or the other jobs would be closed
+    assert [j.title for j in result.jobs] == ["Sous Chef"]
 
 
 # --- Workable -------------------------------------------------------------

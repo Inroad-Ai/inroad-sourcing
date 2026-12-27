@@ -63,20 +63,24 @@ nobody is shown. Email and profile-link suppressions are not checked here.
 
 ## Cut-off searches
 
-At the 180 second limit, or when a step fails, the people already found go
-through the gates and the search ends `completed` with a note. With nobody to
-show it ends `failed`, as before.
+At the 180 second limit the running step is cut off, and what was found goes
+through the gates: the search ends `completed` with a note, or `failed` when
+there is no person and no company. A failed step, or a run still going 20
+seconds past the limit, keeps the people already found the same way, and ends
+`failed` when there are none.
 
 ## Limits
 
-`core/policy.py`. Round 0: 6 searches (15 credits each) and 10 page reads
-(1 each), so at most 100 credits. Rounds 1 and 2: 3 and 3, at most 48. The
+`core/policy.py`. Round 0: 6 searches (15 credits each) and 18 page reads
+(1 each), so at most 108 credits. Rounds 1 and 2: 3 and 3, at most 48. The
 budgets count every request, retries included, and a refused call is never
 sent. At most 4 model calls to read pages, plus 2 for the plan; no page is
 read when no call is left to look at it. Team page reads come out of the
 same read budget: at most 3 in round 0 and 1 in a wider round. GitHub: at
 most 24 requests a round (2 searches, 10 profiles, 10 repository reads).
-180 seconds for the whole search, then up to 20 to check what was found.
+180 seconds for the whole search, then up to 20 to check what was found. At the
+limit, the people found so far are checked and kept. The searches run together,
+pages are read a few at a time, and a page that takes over 25 seconds is skipped.
 
 ## What a result never holds
 

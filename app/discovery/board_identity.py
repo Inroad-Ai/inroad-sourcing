@@ -33,6 +33,7 @@ _BOARD_PAGES = {
 }
 BOARD_PAGE_HOSTS = frozenset(
     {"jobs.ashbyhq.com", "job-boards.greenhouse.io", "jobs.lever.co", "jobs.eu.lever.co"}
+    | {"jobs.smartrecruiters.com"}
 )
 _ASHBY_SITE = re.compile(r'"publicWebsite"\s*:\s*"([^"]+)"')
 _GREENHOUSE_SITE = re.compile(r'"logo"\s*:\s*\{[^{}]*?"href"\s*:\s*"([^"]+)"')
@@ -40,6 +41,8 @@ _LEVER_SITE = (
     re.compile(r'<a[^>]+class="[^"]*main-header-logo[^"]*"[^>]+href="([^"]+)"', re.I),
     re.compile(r'<a[^>]+href="([^"]+)"[^>]+class="[^"]*main-header-logo', re.I),
 )
+# The company's own link in the header of a SmartRecruiters advert.
+_SMARTRECRUITERS_SITE = re.compile(r'<a[^>]+href="(https?://[^"]+)"[^>]*class="nav-link"', re.I)
 _URL_ATTR = re.compile(r"""(?:href|src|data-src)\s*=\s*["']([^"'<>\s]+)""", re.I)
 _LEVER_EMBED = re.compile(r"""leverJobsOptions[^;]*?accountName\s*:\s*["']([\w.-]+)["']""", re.S)
 # Careers pages that render a board themselves call the ATS's public API.
@@ -58,7 +61,10 @@ _BOARD_URL_IN_TEXT = re.compile(
 _MAX_HTML = 3_000_000
 
 
-def board_page_url(ref: BoardRef) -> str | None:
+def board_page_url(ref: BoardRef, posting_id: str | None = None) -> str | None:
+    if ref.provider is JobProvider.SMARTRECRUITERS and posting_id:
+        # Its adverts name the company's site; its board page does not.
+        return f"https://jobs.smartrecruiters.com/{ref.token}/{posting_id}"
     template = _BOARD_PAGES.get(ref.provider)
     if template is None:
         return None
@@ -76,6 +82,7 @@ def declared_site(provider: JobProvider, page_html: str) -> str | None:
         JobProvider.ASHBY: (_ASHBY_SITE,),
         JobProvider.GREENHOUSE: (_GREENHOUSE_SITE,),
         JobProvider.LEVER: _LEVER_SITE,
+        JobProvider.SMARTRECRUITERS: (_SMARTRECRUITERS_SITE,),
     }.get(provider, ())
     for pattern in patterns:
         match = pattern.search(text)
@@ -134,6 +141,21 @@ def own_board_refs(page_html: str, base_url: str) -> set[BoardRef]:
     more than MAX_OWN_BOARDS_PER_PAGE."""
     refs = site_board_refs(page_html, base_url)
     return refs if len(refs) <= MAX_OWN_BOARDS_PER_PAGE else set()
+
+
+# Endings companies write into a board name: "smartlyio" is smartly.io.
+_SITE_ENDINGS = ("io", "ai", "app", "tech", "co")
+
+
+def likely_sites(ref: BoardRef) -> list[str]:
+    """Domains a board's name suggests ("newtonx" -> newtonx.com). Guesses to
+    check, never proof: the site has to link the board."""
+    name = re.sub(r"[^a-z0-9]", "", ref.token.split("/")[0].lower())
+    sites = [f"{name}.com"]
+    for ending in _SITE_ENDINGS:
+        if name.endswith(ending) and len(name) - len(ending) >= 4:
+            sites.append(f"{name.removesuffix(ending)}.{ending}")
+    return [site for site in sites if len(name) >= 3 and research_target(site)][:2]
 
 
 def posting_link_domains(links: tuple[str, ...], company_name: str | None) -> list[str]:

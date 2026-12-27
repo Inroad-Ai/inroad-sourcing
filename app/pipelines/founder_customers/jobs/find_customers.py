@@ -25,7 +25,7 @@ from app.llm.factory import structured_provider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
 from app.net.web_access import WebAccess
-from app.pipelines.founder_customers.core import progress
+from app.pipelines.founder_customers.core import live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     CUSTOMER_SEARCH_MAX_ATTEMPTS,
@@ -41,7 +41,10 @@ from app.pipelines.founder_customers.core.runner import (
 )
 from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
-from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+)
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -62,6 +65,7 @@ from app.pipelines.founder_customers.steps.companies.sources.web_results import 
 from app.pipelines.founder_customers.steps.investors.portfolios import PortfolioInvestors
 from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
+from app.pipelines.founder_customers.steps.plan.earlier import EarlierSearches
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.services import web_pool
@@ -106,8 +110,14 @@ class _SiteGate(OlostepGate):
     def __init__(self, gate: OlostepGate) -> None:
         self._gate = gate
 
-    async def before_call(self) -> None:
-        await self._gate.before_call()
+    async def before_call(self) -> str | None:
+        return await self._gate.before_call()
+
+    async def release(self, lease: str | None) -> None:
+        await self._gate.release(lease)
+
+    async def rate_limited(self, retry_after_seconds: float | None = None) -> None:
+        await self._gate.rate_limited(retry_after_seconds)
 
     async def record_success(self) -> None:
         await self._gate.record_success()
@@ -190,6 +200,10 @@ def _pipeline(
     cache = RedisOlostepCache(redis) if redis is not None else None
     llm_budget = LLMCallBudget(policy.max_llm_calls)
     llm = _llm(BudgetShare(llm_budget, keep=policy.reserved_decide_calls))
+    plan_llm = _llm(
+        BudgetShare(llm_budget, keep=policy.reserved_decide_calls),
+        max_input_tokens=policy.plan_max_input,
+    )
     deciding_llm = _llm(
         llm_budget,
         max_input_tokens=policy.decide_max_input,
@@ -264,6 +278,7 @@ def _pipeline(
     meters.append(people)
     stages = default_stages(
         llm=llm,
+        plan_llm=plan_llm,
         search=search,
         policy=policy,
         lead_sources=sources,
@@ -278,6 +293,7 @@ def _pipeline(
         people=people,
         investor_search=investor_search,
         portfolios=PortfolioInvestors(_sessions),
+        reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 
@@ -311,9 +327,13 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await progress.append(redis, search_id, event)
 
+    async def show(customers: list[FoundCustomer]) -> None:
+        if redis is not None:
+            await live.save(redis, search_id, claim.attempt, customers)
+
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report)
+            state = await pipeline.run(brief, on_progress=report, on_customers=show)
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)
         return

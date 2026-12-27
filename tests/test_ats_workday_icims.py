@@ -31,7 +31,7 @@ from app.domain.job_board import (
 )
 from app.net.fetcher import SafeFetcher
 from tests.ats_helpers import T0, VERIFIED, json_response, transport_for
-from tests.mock_transport import streaming_response
+from tests.mock_transport import StreamingMockTransport, streaming_response
 
 WD = BoardRef(JobProvider.WORKDAY, "acme/AcmeCareers", "wd5")
 WD_HOST = "acme.wd5.myworkdayjobs.com"
@@ -810,3 +810,37 @@ def test_a_myworkdaysite_board_is_read_from_the_tenants_own_host():
     assert adapter.listing_url(ref) == (
         "https://sysco.wd5.myworkdayjobs.com/wday/cxs/sysco/syscocareers/jobs"
     )
+
+
+async def test_workday_searches_the_board_for_a_role_and_stays_incomplete():
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if "searchText" not in body:
+            return streaming_response(404)
+        asked.append((body["searchText"], body["offset"]))
+        return json_response(
+            {
+                "total": 500,
+                "jobPostings": [
+                    {
+                        "title": "Sous Chef",
+                        "externalPath": f"/job/Toronto/Sous-Chef_R{body['offset'] + i}",
+                    }
+                    for i in range(20)
+                ],
+            }
+        )
+
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=StreamingMockTransport(handler))
+    ctx = ScanContext(
+        fetcher, JobBoardBudget(DEFAULT_JOB_BOARD_POLICY), DEFAULT_JOB_BOARD_POLICY, search="Chef"
+    )
+    ref = BoardRef(JobProvider.WORKDAY, "acme/Jobs1", "wd3")
+    result = await WorkdayAdapter(VERIFIED).scan(ref, ctx, T0)
+    await fetcher.aclose()
+
+    assert asked == [("Chef", 0), ("Chef", 20), ("Chef", 40)]  # closest first: three pages do
+    assert result.outcome is ScanOutcome.INCOMPLETE
+    assert len(result.jobs) == 60

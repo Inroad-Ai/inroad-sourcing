@@ -1,6 +1,8 @@
 """Stage 2: competitors, by name only. Runs the plan's competitor searches,
 keeps one result per product website, and one model call picks the results
-that sell the same kind of product. No competitor page is read."""
+that sell the same kind of product. No competitor page is read. A repeat
+search for an unchanged product reads the competitors back from the earlier
+search instead (core/reuse.py)."""
 
 from __future__ import annotations
 
@@ -8,7 +10,13 @@ import asyncio
 import logging
 
 from app.domain.llm import LLMError, StructuredLLMProvider
+from app.domain.olostep import SearchHit
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.reuse import (
+    REUSED_COMPETITORS,
+    REUSED_FROM,
+    Reuse,
+)
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.competitors import CompetitorPicks
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -27,23 +35,33 @@ NONE_FOUND_NOTE = "No competitor was found in the web search results."
 
 class CompetitorStage:
     name = "competitors"
+    # The stage after this one starts at the same time (core/runner.py).
+    finds_competitors = True
 
     def __init__(
         self,
         search: WebSearch | None,
         llm: StructuredLLMProvider | None,
         policy: CustomerSearchPolicy,
+        reuse: Reuse | None = None,
     ) -> None:
         self._search = search
         self._llm = llm
         self._policy = policy
+        self._reuse = reuse
 
     async def run(self, state: SearchState) -> None:
-        queries = state.plan.competitor_queries if state.plan is not None else []
-        if self._search is None:
-            state.notes.append(NO_WEB_SEARCH_NOTE)
+        # Stages alongside may add notes meanwhile; this one's stays before theirs.
+        at = state.competitor_notes_at
+        if at is None:
+            at = len(state.notes)
+        try:
+            hit_lists = await self._searches(state, at)
+        finally:
+            # The web searches alongside may go now: these had their turns first.
+            state.competitors_searched.set()
+        if hit_lists is None or self._search is None:
             return
-        hit_lists = await asyncio.gather(*(self._search.search(q) for q in queries))
         website = state.brief.product.website
         sites = rank_sites(
             hit_lists,
@@ -51,17 +69,32 @@ class CompetitorStage:
             limit=self._policy.max_competitor_sites,
         )
         if not sites:
-            state.notes.append(SEARCH_DOWN_NOTE if self._search.is_down else NO_RESULTS_NOTE)
+            state.notes.insert(at, SEARCH_DOWN_NOTE if self._search.is_down else NO_RESULTS_NOTE)
             return
         picks = await self._picks(state, sites)
         if picks is None:
-            state.notes.append(MODEL_FAILED_NOTE)
+            state.notes.insert(at, MODEL_FAILED_NOTE)
             return
         state.competitors = competitors_from_picks(
             picks.competitors, sites, own_name=state.brief.product.name, policy=self._policy
         )
         if not state.competitors:
-            state.notes.append(NONE_FOUND_NOTE)
+            state.notes.insert(at, NONE_FOUND_NOTE)
+
+    async def _searches(self, state: SearchState, at: int) -> list[list[SearchHit]] | None:
+        """The plan's competitor searches, or None when the competitors were
+        reused or web search is not set up."""
+        earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
+        if earlier is not None:
+            state.usage[REUSED_FROM] = earlier.search_id
+            state.competitors = list(earlier.competitors)
+            state.usage[REUSED_COMPETITORS] = True
+            return None
+        if self._search is None:
+            state.notes.insert(at, NO_WEB_SEARCH_NOTE)
+            return None
+        queries = state.plan.competitor_queries if state.plan is not None else []
+        return await asyncio.gather(*(self._search.search(q) for q in queries))
 
     async def _picks(self, state: SearchState, sites) -> CompetitorPicks | None:
         if self._llm is None:

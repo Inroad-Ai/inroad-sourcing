@@ -4,6 +4,8 @@ and articles go to the page stage."""
 
 from __future__ import annotations
 
+import asyncio
+
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import Hit, SearchState
 from app.pipelines.people_search.shared.founder_helpers import WebSearch
@@ -14,9 +16,12 @@ from app.pipelines.people_search.steps.search.rules import (
     host_of,
     is_directory_host,
     not_a_company,
+    page_key,
 )
 
 NO_WEB_SEARCH_NOTE = "The web was not searched, because web search is not set up."
+# Never read for people, and without this it fills most of the results.
+NOT_LINKEDIN = " -site:linkedin.com"
 SEARCH_DOWN_NOTE = "Web search did not answer this time."
 
 
@@ -35,13 +40,15 @@ class SearchStage:
             return
         queries = round_queries(state.plan, state.brief.round, state.place, self._policy)
         seen: set[str] = set()
-        for query in queries:
-            if await state.should_stop():
-                break
-            for result in await self._search.search(query):
-                if result.url in seen:
+        if await state.should_stop():
+            return
+        # Together, since one after another they take most of a minute.
+        found = await asyncio.gather(*(self._search.search(q + NOT_LINKEDIN) for q in queries))
+        for results in found:
+            for result in results:
+                if page_key(result.url) in seen:
                     continue
-                seen.add(result.url)
+                seen.add(page_key(result.url))
                 title, snippet = result.title or "", result.description or ""
                 host = host_of(result.url)
                 if not_a_company(result.url, title, snippet):

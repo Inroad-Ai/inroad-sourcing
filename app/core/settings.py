@@ -118,11 +118,25 @@ class Settings(BaseSettings):
     # long it then refuses calls before letting one probe through.
     olostep_breaker_threshold: int = Field(default=3, ge=1)
     olostep_breaker_cooldown_seconds: int = Field(default=300, ge=1)
-    # One Olostep call per this many ms across every worker (0 = no pacing); a call
-    # queues for a slot up to the wait below, then is refused. Measured 22 Dec: the
-    # account answered 429 after about 30 searches in a minute; a larger plan can lower it.
-    olostep_min_interval_ms: int = Field(default=2000, ge=0)
+    # Olostep pacing, shared by every worker (Redis). A call queues for its
+    # turn up to the wait below, then is refused and the next provider is
+    # tried. Measured 22 Dec: the account answered 429 after about 30 searches
+    # in one minute; Olostep publishes no per-minute number, and the Starter
+    # plan allows 20 requests open at once. So: at most 30 calls in any
+    # rolling minute (0 = no minute limit), the same 30 a minute one call
+    # every 2 s gave before, at least 300 ms apart so a burst is not one
+    # spike (0 = no spacing), and at most 6 open at once, as a call can take
+    # up to about 25 s (0 = no limit). A 429 only pauses calls for the
+    # cooldown below; they wait it out. A larger plan can raise all three.
+    # Before 27 Dec it was one call every 2 s, which made the 20 searches of
+    # one customer search take about a minute.
+    olostep_max_calls_per_minute: int = Field(default=30, ge=0)
+    olostep_min_interval_ms: int = Field(default=300, ge=0)
+    olostep_max_in_flight: int = Field(default=6, ge=0)
     olostep_pace_max_wait_seconds: float = Field(default=40.0, gt=0, le=120)
+    # After a 429 every worker pauses Olostep this long, or as long as its
+    # Retry-After asks (up to a minute).
+    olostep_rate_limited_cooldown_seconds: float = Field(default=10.0, gt=0, le=60)
 
     # Public company discovery (app/services/company_discovery.py): open-web
     # searches through Olostep for companies matching a structured request.
@@ -130,7 +144,7 @@ class Settings(BaseSettings):
     # the Olostep key above, never one of inroad-api's. The research caller
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
-    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
+    company_discovery_max_calls_per_run: int = Field(default=10, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Customer search for the founder journey (app/pipelines/founder_customers/):
@@ -264,6 +278,9 @@ class Settings(BaseSettings):
     # every discovery run also searches the job index widely (7 days, any
     # role or skill term) and the register leads. Off: ATS queries only.
     runtime_search_enabled: bool = True
+    # Free live job searches (app/services/live_job_search.py): Workable's public
+    # job search and NHS Jobs. No key. Off: neither is asked.
+    live_job_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     # People evidence. All off, and
@@ -366,6 +383,10 @@ class Settings(BaseSettings):
 class WebProviderLimits:
     min_interval_ms: int
     max_calls_per_day: int
+    # 0 = no such limit. Only Olostep has settings for these so far.
+    max_calls_per_minute: int = 0
+    max_in_flight: int = 0
+    rate_limited_cooldown_seconds: float = 2.0
 
 
 def web_provider_keys(provider: str, source: Settings | None = None) -> list[str]:
@@ -393,7 +414,13 @@ def web_provider_limits(provider: str, source: Settings | None = None) -> WebPro
         )
     if provider == "tavily":
         return WebProviderLimits(current.tavily_min_interval_ms, current.tavily_max_calls_per_day)
-    return WebProviderLimits(current.olostep_min_interval_ms, current.olostep_max_calls_per_day)
+    return WebProviderLimits(
+        current.olostep_min_interval_ms,
+        current.olostep_max_calls_per_day,
+        max_calls_per_minute=current.olostep_max_calls_per_minute,
+        max_in_flight=current.olostep_max_in_flight,
+        rate_limited_cooldown_seconds=current.olostep_rate_limited_cooldown_seconds,
+    )
 
 
 settings = Settings()

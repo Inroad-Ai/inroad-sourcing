@@ -39,6 +39,9 @@ class CandidateSource(StrEnum):
     # An employer a model read off open-web search results (any job site
     # or careers page), quoted from the result itself.
     OPEN_WEB = "open_web"
+    # An open posting from a free live job search that names the employer's
+    # own website (app/discovery/live_jobs.py).
+    LIVE_JOBS = "live_jobs"
 
 
 class Resolution(StrEnum):
@@ -110,9 +113,12 @@ class DiscoveryRequest:
 @dataclass(frozen=True)
 class DiscoveryPolicy:
     # Billable Olostep requests per run, retries included.
-    max_calls: int = 8
+    max_calls: int = 10
     # Searches spent on queries; the rest of the budget resolves names.
     max_query_searches: int = 4
+    # Extra searches of the boards employers outside tech use (Workday,
+    # SmartRecruiters, iCIMS, Recruitee), one per role up to this many.
+    max_wide_searches: int = 2
     max_hits_per_query: int = 10
     # Olostep requests in flight at once for one run (queries, then names).
     max_concurrent_searches: int = 4
@@ -129,7 +135,7 @@ class DiscoveryPolicy:
     # Name searches are the dearest proof and the least productive (6 of 8
     # calls per profile, most still unproven, 2026-10-31): the free proofs
     # run first, and only this many names are searched per run.
-    max_name_searches: int = 3
+    max_name_searches: int = 4
     max_open_web_name_searches: int = 4
     # Per candidate, from finding its board to proving its domain: past it
     # the candidate is dropped rather than holding the match back. A name
@@ -188,7 +194,8 @@ class Candidate:
     # On the UK register of licensed sponsors, checked only for postings in
     # the UK. A label: the register names organisations, not domains.
     uk_licensed_sponsor: bool | None = None
-    # Which search found it: index | ats_search | register (None: open web).
+    # Which search found it: index | ats_search | register | live_jobs (None:
+    # open web).
     origin: str | None = None
     # How it was verified: ats_proof | domain_check.
     verified_via: str | None = None

@@ -29,6 +29,7 @@ from app.pipelines.people_search.core.policy import (
     people_search_job_id,
 )
 from app.pipelines.people_search.core.runner import (
+    OUT_OF_TIME_NOTE,
     PeopleSearchPipeline,
     UsageMeter,
     plan_to_dict,
@@ -47,9 +48,10 @@ logger = logging.getLogger(__name__)
 JOB_NAME = PEOPLE_SEARCH_JOB_NAME
 # Checking what a cut-off search found, within the job's own timeout.
 SALVAGE_SECONDS = 20
-OUT_OF_TIME_NOTE = "The search ran out of time, so these are the people found so far."
 STEP_FAILED_NOTE = "A step of the search failed, so these are the people found so far."
 JOB_TIMEOUT_SECONDS = int(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds) + 60
+# The pipeline ends itself at the deadline; this only catches one that does not.
+BACKSTOP_SECONDS = 20
 CLAIM_TTL = timedelta(seconds=JOB_TIMEOUT_SECONDS + 60)
 SWEEP_INTERVAL_MINUTES = 5
 PENDING_ABANDONED_AFTER = timedelta(minutes=30)
@@ -193,12 +195,14 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
 
     state: SearchState | None
     try:
-        async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
+        deadline = DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds
+        async with asyncio.timeout(deadline + BACKSTOP_SECONDS):
             state = await pipeline.run(
                 brief,
                 on_progress=report,
                 on_partial=keep_partial,
                 stop_requested=stop_requested,
+                deadline_seconds=deadline,
             )
     except TimeoutError:
         state = await _salvage(pipeline, OUT_OF_TIME_NOTE)
@@ -217,6 +221,10 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
                 await closable.aclose()
             except Exception:  # noqa: BLE001 - closing never fails the search
                 logger.warning("people_search.close_failed")
+
+    if state.out_of_time and not state.people and not state.companies:
+        await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
+        return
 
     async with _sessions() as db:
         result = result_to_dict(state)

@@ -44,6 +44,7 @@ class CustomerSearchPolicy:
     max_company_words: int = 4
     max_hiring_roles: int = 4  # company discovery takes at most 4 roles
     max_tech_terms: int = 4
+    max_buyer_titles: int = 4
     max_place_categories: int = 4
     max_web_queries: int = 4
     max_term_chars: int = 80
@@ -118,12 +119,24 @@ class CustomerSearchPolicy:
     # One model call decides this many customers; more are split evenly
     # into two calls that run at the same time.
     decide_batch: int = 60
+    # The best this many customers are read and decided first, and shown while
+    # the rest are read, so the founder sees checked customers sooner. As many
+    # as people_at_once, so their people are read in one round. Used only when
+    # the rest still fit one call: never more than two calls, as above. 0 is off.
+    first_wave: int = 8
     max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
     max_chars_per_customer: int = 900
     decide_max_input: int = 90_000  # bytes, about 25,000 tokens
+    # The plan prompt and schema with 6 customer types pass the shared
+    # LLM_MAX_INPUT_TOKENS (8192, counted as bytes), so the planner has its own.
+    plan_max_input: int = 24_000  # bytes, about 6,500 tokens
     decide_max_output: int = 16_384
     giant_staff: int = 2_000  # from here on a company is a giant
     max_customers_per_kind: int = 20  # what the founder sees
+    # A repeat search for an unchanged product reuses the competitors of one
+    # finished at most this long ago (core/reuse.py). Short, so a bad list
+    # does not stick: the next day's search looks again.
+    reuse_competitors_days: int = 1
 
 
 DEFAULT_CUSTOMER_SEARCH_POLICY = CustomerSearchPolicy()

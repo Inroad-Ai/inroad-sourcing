@@ -11,8 +11,8 @@ from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select, type_coerce, update
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,14 @@ from app.pipelines.founder_customers.core.policy import (
     CustomerSearchErrorCode,
 )
 from app.pipelines.founder_customers.models.customer_search import CustomerSearch as Search
+
+
+@dataclass(frozen=True)
+class EarlierRun:
+    """What a repeat search may reuse from an earlier completed one."""
+
+    search_id: UUID
+    competitors: list[Any]
 
 
 @dataclass(frozen=True)
@@ -98,6 +106,42 @@ async def claim_search(
     if row is None:
         return None
     return SearchClaim(search_id=search_id, attempt=row.attempt, brief=row.brief)
+
+
+async def latest_same_product(
+    db: AsyncSession,
+    *,
+    search_id: UUID,
+    same: dict[str, Any],
+    max_age: timedelta,
+    reused_flag: str,
+) -> EarlierRun | None:
+    """The latest completed search of the same caller whose brief has these
+    exact top-level parts, finished within max_age, with a model-made plan
+    and at least one competitor. A search that itself reused an earlier one
+    is skipped, so max_age counts from when the competitors were really searched."""
+    owner = select(Search.caller_service).where(Search.id == search_id).scalar_subquery()
+    row = (
+        await db.execute(
+            select(Search.id, Search.result["competitors"].label("competitors"))
+            .where(
+                Search.caller_service == owner,
+                Search.id != search_id,
+                Search.status == "completed",
+                Search.completed_at > func.clock_timestamp() - positive_interval(max_age),
+                Search.plan["source"].astext == "model",
+                func.jsonb_typeof(Search.result["competitors"]) == "array",
+                Search.result["competitors"] != type_coerce([], JSONB),
+                Search.result[("usage", reused_flag)].is_(None),
+                *(Search.brief[part] == type_coerce(value, JSONB) for part, value in same.items()),
+            )
+            .order_by(Search.completed_at.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return EarlierRun(search_id=row.id, competitors=row.competitors)
 
 
 def _held(claim: SearchClaim) -> tuple[Any, ...]:

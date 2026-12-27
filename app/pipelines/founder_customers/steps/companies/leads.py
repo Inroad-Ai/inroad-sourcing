@@ -181,6 +181,19 @@ def merge_same_site(candidates: Iterable[Candidate], *, max_proofs: int) -> list
     return list(found.values())
 
 
+def _already_found(
+    candidate: Candidate,
+    key: str,
+    known_sites: set[str],
+    known_keys: set[str],
+    own_domain: str | None,
+) -> bool:
+    """Found by an earlier search, or named on the founder's own site."""
+    if candidate.domain in known_sites or (key and key in known_keys):
+        return True
+    return bool(own_domain) and any(domain_of(p.url) == own_domain for p in candidate.proofs)
+
+
 def remove_not_customers(
     candidates: Iterable[Candidate],
     *,
@@ -193,8 +206,9 @@ def remove_not_customers(
     known_names: Iterable[str] = (),
 ) -> tuple[list[Candidate], Counter[str]]:
     """Drops the founder's own product, competitors, companies the founder
-    excluded, companies an earlier search already found, and sites that are
-    never a company (social, news, job boards)."""
+    excluded, companies an earlier search already found or the founder's own
+    site names (a customer story there: already a customer), and sites that
+    are never a company (social, news, job boards)."""
     known_sites = {d for d in (domain_of(x) for x in known_domains) if d}
     known_keys = {name_key(n) for n in known_names} - {""}
     competitor_domains = {d for d in (domain_of(x) for x in competitor_domains) if d}
@@ -211,7 +225,7 @@ def remove_not_customers(
             removed[REMOVED_COMPETITOR] += 1
         elif key and key in excluded_keys:
             removed[REMOVED_EXCLUDED] += 1
-        elif candidate.domain in known_sites or (key and key in known_keys):
+        elif _already_found(candidate, key, known_sites, known_keys, own_domain):
             removed[REMOVED_ALREADY_FOUND] += 1
         elif candidate.domain in NOT_COMPETITOR_DOMAINS:
             removed[REMOVED_NOT_COMPANY] += 1

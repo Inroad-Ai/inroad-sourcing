@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 from collections import Counter
+from urllib.parse import urlsplit
 
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import SearchState
@@ -57,6 +58,11 @@ class GatesStage:
         skip_names = {rules.norm_name(n) for n in brief.skip_names}
         skip_domains = {d.lower() for d in brief.skip_domains}
         checked: dict[str, FoundPerson] = {}
+        pages = {h.url: f"{h.title} {h.snippet} {urlsplit(h.url).path}" for h in state.hits}
+
+        def _about(person: FoundPerson) -> str:
+            return " ".join(f"{pages.get(s.url, '')} {s.quote}" for s in person.sources)
+
         for person in people:
             # A GitHub profile has no job title; the search found them by
             # language and place, so the title checks do not apply.
@@ -66,7 +72,7 @@ class GatesStage:
                 or rules.name_in_quote(person)
                 or (None if github_only else rules.has_title_or_org(person))
                 or rules.current_role(person)
-                or (None if github_only else rules.role_fit(person, state.roles))
+                or (None if github_only else rules.role_fit(person, state.roles, _about(person)))
                 or rules.not_skipped(person, skip_names, skip_domains)
                 or rules.wanted_kind(person, kinds)
                 or rules.not_left_out(person, brief.leave_out)
@@ -75,6 +81,8 @@ class GatesStage:
                 removed[reason] += 1
                 continue
             key = rules.dedup_key(person)
+            if key not in checked:
+                key = next((k for k, p in checked.items() if rules.same_person(p, person)), key)
             if key in checked:
                 rules.merge(checked[key], person)
                 removed["duplicate"] += 1
