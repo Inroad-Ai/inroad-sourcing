@@ -116,10 +116,29 @@ def round_roles(plan: SearchPlan, round_: int) -> list[str]:
     return plan.roles + plan.role_synonyms
 
 
+def _widest_round(plan: SearchPlan, limit: int) -> list[str]:
+    """The synonyms, each with the subject, so a title search never forgets it,
+    and one of the plan's own searches about the subject within the limit."""
+    topic = plan.topics[0] if plan.topics else ""
+    synonyms = [
+        synonym if not topic or topic.lower() in synonym.lower() else f"{synonym} {topic}"
+        for synonym in plan.role_synonyms
+    ]
+    if not plan.queries:
+        return synonyms
+    own = next(
+        (q for q in plan.queries if any(t.lower() in q.lower() for t in plan.topics)),
+        plan.queries[0],
+    )
+    rest = [q for q in plan.queries if q != own]
+    return synonyms[: limit - 1] + [own] + synonyms[limit - 1 :] + rest
+
+
 def round_queries(
     plan: SearchPlan, round_: int, place: str | None, policy: PeopleSearchPolicy
 ) -> list[str]:
-    base = (plan.role_synonyms + plan.queries) if round_ >= 2 else list(plan.queries)
+    limit = policy.searches_for(round_)
+    base = _widest_round(plan, limit) if round_ >= 2 else list(plan.queries)
     queries: list[str] = []
     for query in base:
         text = query
@@ -130,4 +149,4 @@ def round_queries(
             text = f"{text} {place}"
         if text and text.lower() not in (q.lower() for q in queries):
             queries.append(text)
-    return queries[: policy.searches_for(round_)]
+    return queries[:limit]
