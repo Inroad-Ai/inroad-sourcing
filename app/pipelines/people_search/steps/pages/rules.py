@@ -14,15 +14,18 @@ from app.pipelines.people_search.core.state import Hit
 from app.pipelines.people_search.schemas.search import (
     FoundCompany,
     FoundPerson,
+    OpenToTalk,
     PersonLinks,
     PersonSource,
 )
+from app.pipelines.people_search.shared.openness import phrase_start, sentences
 from app.pipelines.people_search.steps.pages.prompt import NamedPerson
 from app.pipelines.people_search.steps.search.rules import (
     company_of,
     host_of,
     is_platform_host,
     is_stop_host,
+    main_label,
 )
 
 # [![alt](img)](target), then ![alt](img), then [words](target "title").
@@ -91,6 +94,10 @@ def links_in(text: str, base: str = "") -> list[tuple[str, str]]:
         if urlsplit(url).scheme in ("http", "https"):
             found.append((" ".join(words.split()), url))
     return found
+
+
+def _squash(text: str) -> str:
+    return "".join(_WORD.findall(text.lower()))
 
 
 def _snap_start(text: str, start: int) -> int:
@@ -181,6 +188,66 @@ def contact_link(hit: Hit, text: str, website: str | None) -> str | None:
         if parts.query or "@" in url or "%40" in url:
             continue
         return url
+    return None
+
+
+_HEADING_LINE = re.compile(r"^[ \t]{0,3}#{1,6}\s")
+# What may follow a name in the heading of that person's own section.
+_AFTER_NAME = re.compile(r"^\s*(?:$|[,|(\u2013\u2014-])")
+
+
+def _is_own_page(name: str, hit: Hit) -> bool:
+    """Their own site, or a profile or speaker page whose address is their name."""
+    wanted = _squash(name)
+    # ayeshakhan.com, or ayeshakhan.github.io.
+    if wanted in (_squash(main_label(hit.host)), _squash(hit.host.split(".")[0])):
+        return True
+    last = urlsplit(hit.url).path.rstrip("/").rsplit("/", 1)[-1]
+    return hit.kind in ("company_site", "event") and _squash(last) == wanted
+
+
+def _sectioned_sentences(text: str) -> list[tuple[str, str]]:
+    """(sentence, the heading it sits under) for the whole page."""
+    heading, found = "", []
+    for line in repair(text).splitlines():
+        plain = readable(line)
+        if _HEADING_LINE.match(line):
+            heading = plain
+        found += [(sentence, heading) for sentence in sentences(plain)]
+    return found
+
+
+def open_to_talk(
+    name: str,
+    said: str | None,
+    hit: Hit,
+    text: str,
+    *,
+    max_chars: int,
+    others: Sequence[str] = (),
+) -> OpenToTalk | None:
+    """The page's whole sentence around what the model pointed at, kept only
+    when it is this person's and says they are open. Else None."""
+    wanted = " ".join(repair(said or "").split()).strip(" .!\"'\u201c\u201d")
+    if not wanted:
+        return None
+    own_page = _is_own_page(name, hit)
+    for sentence, heading in _sectioned_sentences(text):
+        if wanted not in sentence:
+            continue
+        start = phrase_start(sentence, max_chars)
+        if start is None or any(other != name and other in sentence for other in others):
+            continue
+        at = sentence.find(name)
+        if at != -1:
+            # "Ayesha introduced someone who is happy to" is about someone else.
+            between = sentence[at + len(name) : start].strip(" ,")
+            theirs = at < start and not re.search(r"\S.*\bwho\b", between)
+        else:
+            in_section = heading.startswith(name) and _AFTER_NAME.match(heading[len(name) :])
+            theirs = own_page or bool(in_section)
+        if theirs:
+            return OpenToTalk(quote=sentence, url=hit.url)
     return None
 
 
@@ -283,6 +350,9 @@ def to_person(
         org=org,
         org_domain=domain,
         place=checked_place(named.place, page),
+        open_to_talk=open_to_talk(
+            name, named.open_quote, hit, text, max_chars=max_quote_chars, others=others
+        ),
         links=links,
         sources=[PersonSource(url=hit.url, kind=hit.kind, quote=quote, seen_at=seen_at)],
         found_by=[hit.kind],
