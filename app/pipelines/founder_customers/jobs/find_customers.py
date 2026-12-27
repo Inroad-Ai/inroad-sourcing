@@ -193,6 +193,10 @@ def _pipeline(
     cache = RedisOlostepCache(redis) if redis is not None else None
     llm_budget = LLMCallBudget(policy.max_llm_calls)
     llm = _llm(BudgetShare(llm_budget, keep=policy.reserved_decide_calls))
+    plan_llm = _llm(
+        BudgetShare(llm_budget, keep=policy.reserved_decide_calls),
+        max_input_tokens=policy.plan_max_input,
+    )
     deciding_llm = _llm(
         llm_budget,
         max_input_tokens=policy.decide_max_input,
@@ -267,6 +271,7 @@ def _pipeline(
     meters.append(people)
     stages = default_stages(
         llm=llm,
+        plan_llm=plan_llm,
         search=search,
         policy=policy,
         lead_sources=sources,

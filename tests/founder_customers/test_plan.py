@@ -420,3 +420,40 @@ def test_buyers_the_founder_wrote_per_type_are_kept():
 
 def test_the_plan_asks_for_buyers_that_fit_each_type():
     assert '"buyer_titles"' in system_prompt(POLICY)
+
+
+def _six_type_brief() -> CustomerSearchBrief:
+    base = BRIEF["customer_types"]
+    types = [
+        {
+            **base[i % 3],
+            "id": f"type-{i}",
+            "name": f"Customer type number {i} with a longer name",
+            "description": "Teams that run many services and want their engineers to learn "
+            "containers quickly, with labs they can open in the browser.",
+            "signals": [f"Signal {i}.{n} about hiring and tooling changes" for n in range(4)],
+            "buyer_titles": ["Head of Platform", "Engineering Manager", "Director of IT"],
+        }
+        for i in range(6)
+    ]
+    return brief(customer_types=types)
+
+
+def _request_bytes(system: str, data: str) -> int:
+    # Counted the way the providers count before sending (bytes as tokens).
+    schema = SearchPlan.model_json_schema()
+    instruction = f"{system}\n\nRespond with ONLY a single JSON object matching this "
+    instruction += f"JSON Schema, no other text:\n{schema}"
+    return len(instruction.encode()) + len(f"DOCUMENT CONTENT:\n{data}".encode()) + 64
+
+
+def test_plan_request_with_six_customer_types_fits_the_planner_limit():
+    size = _request_bytes(system_prompt(POLICY), source_data(_six_type_brief()))
+    assert size < POLICY.plan_max_input
+
+
+def test_planner_gets_its_own_provider():
+    shared, planner = FakeModel(GOOD), FakeModel(GOOD)
+    stages = default_stages(llm=shared, plan_llm=planner, search=None, policy=POLICY)
+    plan_stage = next(s for s in stages if isinstance(s, PlanStage))
+    assert plan_stage._llm is planner

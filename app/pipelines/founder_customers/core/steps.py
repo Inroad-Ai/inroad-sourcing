@@ -34,6 +34,7 @@ def default_stages(
     *,
     llm: StructuredLLMProvider | None,
     search: WebSearch | None,
+    plan_llm: StructuredLLMProvider | None = None,
     policy: CustomerSearchPolicy,
     lead_sources: Sequence[LeadSource] = (),
     boosts: OwnDataBoosts | None = None,
@@ -49,7 +50,7 @@ def default_stages(
     portfolios: PortfolioLists | None = None,
 ) -> list[Stage]:
     return [
-        PlanStage(llm, policy),
+        PlanStage(plan_llm or llm, policy),
         CompetitorStage(search, llm, policy),
         GatherStage(
             [

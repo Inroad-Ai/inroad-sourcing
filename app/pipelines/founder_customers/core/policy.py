@@ -127,6 +127,9 @@ class CustomerSearchPolicy:
     max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
     max_chars_per_customer: int = 900
     decide_max_input: int = 90_000  # bytes, about 25,000 tokens
+    # The plan prompt and schema with 6 customer types pass the shared
+    # LLM_MAX_INPUT_TOKENS (8192, counted as bytes), so the planner has its own.
+    plan_max_input: int = 24_000  # bytes, about 6,500 tokens
     decide_max_output: int = 16_384
     giant_staff: int = 2_000  # from here on a company is a giant
     max_customers_per_kind: int = 20  # what the founder sees
