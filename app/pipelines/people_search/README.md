@@ -57,8 +57,10 @@ means not known, never "no".
 Before anyone is shown, early or final, GitHub people included,
 `steps/gates/removed.py` asks the suppression ledger
 (`people_api.unsuppressed_names`) about each name under their organization's
-domain, their own site and the pages that named them. Those removed are counted
-as `removed`. It fails closed: without a usable `PEOPLE_SUPPRESSION_KEYS`
+domain, their own site and the pages that named them. When one record is
+refused, the other records of that name with the company missing or written
+shorter go too, in every later check of the search; a namesake at a different
+company stays. Those removed are counted as `removed`. It fails closed: without a usable `PEOPLE_SUPPRESSION_KEYS`
 nobody is shown. Email and profile-link suppressions are not checked here.
 
 ## Cut-off searches
