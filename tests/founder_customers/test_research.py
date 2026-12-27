@@ -33,7 +33,11 @@ from app.pipelines.founder_customers.steps.research.prompt import (
     source_data,
     system_prompt,
 )
-from app.pipelines.founder_customers.steps.research.rules import about_the_customer, decide
+from app.pipelines.founder_customers.steps.research.rules import (
+    about_the_customer,
+    copies_product,
+    decide,
+)
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
 from app.services.own_pages import READ_POLICY, OwnPages
@@ -524,8 +528,37 @@ async def test_a_why_that_repeats_the_founders_product_text_is_not_shown():
     state = await run([found], FakeModel([copied]), sites)
 
     [kept] = state.customers
-    assert kept.why == 'Mentions "migrate to Kubernetes".'
+    assert kept.why == f'Their site says: "{DOCKER}"'
     assert kept.proof[0].quote == DOCKER
+
+
+async def test_a_bare_list_of_matched_words_gives_way_to_the_sites_own_description():
+    found = customer(
+        "Acme", why='Listed as a customer of Rival. Mentions "shopify woocommerce". Raised funding.'
+    )
+    home = PageText(
+        url="https://acme.example",
+        title="Acme",
+        description="Acme sells handmade furniture through its own online store.",
+        text=DOCKER,
+    )
+    copied = Verdict(number=1, keep=True, why=OWN_WORDS, quote=DOCKER)
+
+    state = await run([found], FakeModel([copied]), FakeSites({home.url: home}))
+
+    assert state.customers[0].why == (
+        "Listed as a customer of Rival. Their site says:"
+        ' "Acme sells handmade furniture through its own online store." Raised funding.'
+    )
+
+
+async def test_matched_words_stay_when_the_site_says_nothing_more():
+    found = customer("Acme", why='Mentions "shopify woocommerce".')
+    copied = Verdict(number=1, keep=True, why=OWN_WORDS, quote="")
+
+    state = await run([found], FakeModel([copied]), FakeSites({}))
+
+    assert state.customers[0].why == 'Mentions "shopify woocommerce".'
 
 
 async def test_the_same_why_on_two_customers_is_not_shown_on_either():
@@ -541,12 +574,21 @@ async def test_the_same_why_on_two_customers_is_not_shown_on_either():
     assert [c.why for c in state.customers] == ["Found by job posts.", "Found by job posts."]
 
 
-async def test_a_copied_why_with_nothing_known_leaves_the_reason_empty():
+async def test_a_copied_why_with_nothing_known_uses_what_the_site_says():
     found = customer("Acme", why=NOTHING_KNOWN)
     sites = FakeSites({"https://acme.example": page(DOCKER)})
     copied = Verdict(number=1, keep=True, why=OWN_WORDS, quote=DOCKER)
 
     state = await run([found], FakeModel([copied]), sites)
+
+    assert state.customers[0].why == f'Their site says: "{DOCKER}"'
+
+
+async def test_a_copied_why_with_nothing_known_or_read_leaves_the_reason_empty():
+    found = customer("Acme", why=NOTHING_KNOWN, proof=[Proof(quote=DOCKER, url="https://j.ex/1")])
+    copied = Verdict(number=1, keep=True, why=OWN_WORDS, quote=DOCKER)
+
+    state = await run([found], FakeModel([copied]), FakeSites({}))
 
     assert state.customers[0].why == ""
 
@@ -580,34 +622,19 @@ OLOSTEP = BriefProduct(
 )
 
 
-def test_a_why_that_helps_the_customer_becomes_about_the_customer():
-    seon = (
-        "Olostep provides web data infrastructure API to help Seon combine fraud checks,"
-        " identity verification and AML screening into one automated journey."
-    )
-    wayve = (
-        "Olostep provides web data infrastructure API to help Wayve build a general-purpose"
-        " driving intelligence."
-    )
-    assert about_the_customer(seon, "Seon", OLOSTEP) == (
-        "Seon combines fraud checks, identity verification and AML screening into one"
-        " automated journey."
-    )
-    assert about_the_customer(wayve, "Wayve", OLOSTEP) == (
-        "Wayve builds a general-purpose driving intelligence."
-    )
-
-
 @pytest.mark.parametrize(
     "why",
     [
+        # Never turned into "Seon reduces chargebacks": nothing read says so.
+        "Olostep provides a web data API to help Seon reduce chargebacks and avoid bans.",
+        "Olostep provides web data infrastructure API to help Wayve be a driving leader.",
         "Olostep gives Seon fresh web data for its fraud checks.",
         "olostep would help Seon with fraud checks.",
-        "Olostep helps teams to help Seon fix fraud checks.",
-        "Olostep provides data to help Seon build checks on Olostep.",
+        "A web data API would help Seon have fresher fraud checks.",
+        "It helps them keep fraud lists fresh.",
     ],
 )
-def test_a_why_about_the_product_that_cannot_be_rewritten_is_dropped(why):
+def test_a_why_about_what_the_product_would_do_is_dropped_not_rewritten(why):
     assert about_the_customer(why, "Seon", OLOSTEP) is None
 
 
@@ -617,9 +644,29 @@ def test_a_why_that_never_names_the_product_is_left_alone():
     assert about_the_customer("Olostepper runs scrapers.", "Olostepper", OLOSTEP) == (
         "Olostepper runs scrapers."
     )
+    helps_others = "Seon helps online businesses fight fraud."
+    assert about_the_customer(helps_others, "Seon", OLOSTEP) == helps_others
 
 
-async def test_a_why_about_the_product_is_rewritten_or_falls_back():
+def test_a_customer_in_the_products_own_field_keeps_its_reason():
+    assert not copies_product("They scrape websites for AI agents.", OLOSTEP)
+    assert not copies_product("Apify runs a marketplace of web scrapers.", OLOSTEP)
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "Web data API for AI agents.",
+        "They need a web data API for AI agents.",
+        "Scrape, crawl and search the web through one API.",
+        "Olostep fits them well.",
+    ],
+)
+def test_a_why_that_describes_the_product_is_a_copy(why):
+    assert copies_product(why, OLOSTEP)
+
+
+async def test_a_why_about_the_product_falls_back_to_what_was_found():
     customers = [customer("Acme", 1), customer("Globex", 2, why=NOTHING_KNOWN)]
     sites = FakeSites({c.url: page(DOCKER, c.url) for c in customers})
     model = FakeModel(
@@ -637,8 +684,8 @@ async def test_a_why_about_the_product_is_rewritten_or_falls_back():
     state = await run(customers, model, sites)
 
     assert [c.why for c in state.customers] == [
-        "Acme trains each new engineer on Docker. Found by job posts.",
-        "",
+        "Found by job posts.",
+        f'Their site says: "{DOCKER}"',
     ]
 
 
@@ -646,6 +693,7 @@ def test_the_model_is_told_the_why_is_about_the_customer_not_the_product():
     instructions = system_prompt(POLICY)
     assert "The customer is its subject" in instructions
     assert "Never name the PRODUCT" in instructions
+    assert "never write what it would help them do" in instructions
 
 
 def test_the_model_is_told_the_why_is_never_the_products_own_description():

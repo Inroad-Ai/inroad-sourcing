@@ -29,7 +29,6 @@ from app.pipelines.founder_customers.schemas.customer_search import (
 from app.pipelines.founder_customers.schemas.verdicts import Verdict
 from app.pipelines.founder_customers.shared.text import clean_terms, domain_of, quote_of
 from app.pipelines.founder_customers.steps.companies.leads import NOTHING_KNOWN
-from app.pipelines.founder_customers.steps.research.facts import stems
 from app.pipelines.founder_customers.steps.research.page_text import PageText
 from app.pipelines.founder_customers.steps.research.people import CompanyStaff, Staff
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
@@ -57,21 +56,21 @@ MAX_WHY_CHARS = 200
 MIN_QUOTE_CHARS = 12
 # Best first: shown by its own words, said but not shown, not checked.
 STRONG, POSSIBLE, UNCHECKED = 0, 1, 2
-# A why that shares this much of its wording with the founder's own product
-# text says what the product does, not why this customer needs it.
-MAX_PRODUCT_SHARE = 0.6
+# A why with this share of its three-word runs taken from the founder's own
+# product text copies the pitch. Sharing topic words alone is not copying: a
+# scraping product's customer may well scrape websites itself.
+COPY_RUN = 3
+MAX_COPIED_SHARE = 0.5
+# A reason built from the customer's own site is cut here, at a word.
+MAX_SITE_SAYS_CHARS = 160
 # A proof needs this many words besides the company's own name to say anything.
 MIN_PROOF_WORDS = 2
 _ALNUM = re.compile(r"[^\W_]+", re.UNICODE)
-# "<product> ... to help <customer> <verb> ...": the part after the customer
-# reads as a sentence about it once the verb takes an s.
-_HELPS = r"\bto\s+help\s+{customer}\s+(?:to\s+)?(?P<verb>(?-i:[a-z]{{2,}}))\b(?P<rest>.*)"
-# Verbs these end in need more than an s (watch, fix, try, go), and words that
-# are not verbs at all (with, in): such a why is dropped, not rewritten.
-_NOT_PLAIN_ENDS = ("s", "x", "z", "h", "y", "o")
-_NOT_VERBS = frozenset(
-    {"with", "in", "on", "at", "by", "for", "from", "and", "or", "the", "a", "an", "their", "its"}
-)
+# "... to help <customer> ...", "would help them ...": what the product would
+# do for the customer, not something the customer does.
+_HELPS = r"\bhelp(?:s|ing)?\s+(?:{customer}|them)\b"
+# The search's own list of matched words, such as: Mentions "a", "b".
+_MENTIONS = re.compile(r'Mentions (?:"[^"]*"(?:, )?)+\.\s*')
 _NAME_WORDS = frozenset(
     {"inc", "ltd", "llc", "plc", "gmbh", "corp", "co", "company", "logo", "the", "com", "www"}
 )
@@ -123,16 +122,23 @@ def _read_proof(
     return None
 
 
+def _runs(text: str) -> set[tuple[str, ...]]:
+    words = _ALNUM.findall(text.casefold())
+    return {tuple(words[i : i + COPY_RUN]) for i in range(len(words) - COPY_RUN + 1)}
+
+
 def copies_product(why: str, product: BriefProduct | None) -> bool:
-    """The why is the founder's own product text, or close to it, instead of
-    a reason about this customer."""
+    """The why describes the product or its maker instead of this customer:
+    it names the product, or copies the product's own pitch closely."""
     if product is None:
         return False
-    words = stems([why]) - stems([product.name])
-    if not words:
+    if _names(product.name.strip(), why):
         return True
-    own = stems([product.one_liner, product.description, product.category])
-    return len(words & own) / len(words) >= MAX_PRODUCT_SHARE
+    runs = _runs(why)
+    if not runs:
+        return False
+    own = set().union(*(_runs(t) for t in (product.one_liner, product.description)))
+    return len(runs & own) / len(runs) >= MAX_COPIED_SHARE
 
 
 def _names(name: str, text: str) -> bool:
@@ -140,19 +146,16 @@ def _names(name: str, text: str) -> bool:
 
 
 def about_the_customer(why: str, customer: str, product: BriefProduct | None) -> str | None:
-    """The why as a sentence about the customer, or None when it is about the
-    founder's product instead. "Olostep provides X to help Seon combine Y"
-    becomes "Seon combines Y"; anything else that names the product is None."""
+    """The why, or None when it is about the founder's product instead: it
+    names the product, or says what the product would help the customer do.
+    Never rewritten into a fact about the customer, since nothing read says
+    the customer does it; what the search found stands in for it."""
     name = product.name.strip() if product is not None else ""
-    if not _names(name, why):
-        return why
-    found = re.search(_HELPS.format(customer=re.escape(customer)), why, re.I | re.S)
-    if found is None:
+    if _names(name, why):
         return None
-    verb, rest = found["verb"], found["rest"]
-    if verb in _NOT_VERBS or verb.endswith(_NOT_PLAIN_ENDS) or _names(name, rest):
+    if re.search(_HELPS.format(customer=re.escape(customer)), why, re.I):
         return None
-    return f"{customer} {verb}s{rest}"
+    return why
 
 
 def _given_twice(verdicts: Iterable[Verdict]) -> set[str]:
@@ -183,6 +186,36 @@ def _known_why(customer: FoundCustomer) -> str:
     return "" if customer.why == NOTHING_KNOWN else customer.why
 
 
+def _cut(text: str, max_chars: int) -> str:
+    text = " ".join(text.split())
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+
+
+def _site_says(customer: FoundCustomer, pages: Sequence[PageText], proof: Proof | None) -> str:
+    """What the customer's own site says it is, else the line read there that
+    shows the need. Its own words, never a model's; empty when neither says
+    more than its name."""
+    for text in [*(p.description for p in pages), proof.quote if proof else ""]:
+        if text and says_something(text, customer):
+            return f'Their site says: "{_cut(text, MAX_SITE_SAYS_CHARS)}"'
+    return ""
+
+
+def _found_why(
+    known: str, customer: FoundCustomer, pages: Sequence[PageText], proof: Proof | None
+) -> str:
+    """The search's reason, with a bare list of matched words, or nothing at
+    all, replaced by what the customer's own site says when it was read."""
+    said = _site_says(customer, pages, proof)
+    if not said:
+        return known
+    if not known or known == NOTHING_KNOWN:
+        return said
+    return _MENTIONS.sub(f"{said} ", known, count=1).strip()
+
+
 def _was_found_with(quote: str, customer: FoundCustomer) -> bool:
     wanted = _plain(quote)
     return len(wanted) >= MIN_QUOTE_CHARS and any(wanted in _plain(p.quote) for p in customer.proof)
@@ -207,12 +240,16 @@ def _kept(
     shown = proof is not None or _was_found_with(verdict.quote, customer)
     if not shown:
         # Nothing read backs the model's sentence, so it isn't shown either.
-        return POSSIBLE, customer
+        return POSSIBLE, customer.model_copy(
+            update={"why": _found_why(customer.why, customer, pages, None)}
+        )
     [why] = clean_terms([verdict.why], limit=1, max_chars=MAX_WHY_CHARS) or [""]
     changes: dict[str, object] = {}
-    if why and not own_why:
-        changes["why"] = _known_why(customer)
-    elif why:
+    if not why:
+        changes["why"] = _found_why(customer.why, customer, pages, proof)
+    elif not own_why:
+        changes["why"] = _found_why(_known_why(customer), customer, pages, proof)
+    else:
         known = _known_why(customer)
         changes["why"] = f"{why.rstrip('.')}." + (f" {known}" if known else "")
     if proof is not None:

@@ -73,10 +73,11 @@ How to decide:
 For a customer you keep:
 - "fit" is "strong" when the words you were given show the need or exactly the right kind, else
   "possible".
-- "why" is one plain sentence of at most 20 words about THIS customer that shows why the
-  product would help them. The customer is its subject: start with the customer's name or
-  "they". Never name the PRODUCT or say what it does, and never write "you" or "your". The
-  founder who sells the product reads it. Use only what its lines say;
+- "why" is one plain sentence of at most 20 words about THIS customer: a fact from its own
+  lines that shows the need, such as what they build, sell, use or hire for.
+  The customer is its subject: start with the customer's name or "they". Never name the PRODUCT
+  or say what it does, never write what it would help them do ("to help them ..."), and never
+  write "you" or "your". The founder who sells the product reads it. Use only what its lines say;
   never invent a need, and never mention the CUSTOMER TYPE or its id. Name something from THIS
   customer's own lines, such as what they build, sell or hire for. Never repeat the PRODUCT's
   own description or what the product does in general, and never give two customers the same
