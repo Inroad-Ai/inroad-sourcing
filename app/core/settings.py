@@ -106,12 +106,32 @@ class Settings(BaseSettings):
     tavily_base_url: str = "https://api.tavily.com"
     tavily_min_interval_ms: int = Field(default=1000, ge=0)
     tavily_max_calls_per_day: int = Field(default=0, ge=0)
+    # TinyFish and Keenable search and read pages. TinyFish's free plan allows
+    # 30 searches a minute; Keenable allows 10 requests a second.
+    tinyfish_api_keys: SecretStr = SecretStr("")
+    tinyfish_search_url: str = "https://api.search.tinyfish.ai"
+    tinyfish_fetch_url: str = "https://api.fetch.tinyfish.ai"
+    tinyfish_min_interval_ms: int = Field(default=300, ge=0)
+    tinyfish_max_calls_per_minute: int = Field(default=30, ge=0)
+    tinyfish_max_calls_per_day: int = Field(default=0, ge=0)
+    # How long a call queues for TinyFish before the next provider is asked.
+    # Shorter than Olostep's: its pause after a 429 can be most of a minute.
+    tinyfish_pace_max_wait_seconds: float = Field(default=10.0, gt=0, le=120)
+    keenable_api_keys: SecretStr = SecretStr("")
+    keenable_base_url: str = "https://api.keenable.ai/v1"
+    keenable_min_interval_ms: int = Field(default=100, ge=0)
+    keenable_max_calls_per_day: int = Field(default=0, ge=0)
+    # On: a page a provider cannot read, or a search it finds nothing for, is
+    # put to one more provider. Each such second try is one more call.
+    web_fallback_on_no_result: bool = False
     # The order every journey's searches and page reads try the providers in.
     # The next one is used only when one is down, refused or out of keys.
     web_search_providers: list[str] = Field(
-        default_factory=lambda: ["olostep", "firecrawl", "tavily"]
+        default_factory=lambda: ["tinyfish", "keenable", "olostep", "firecrawl", "tavily"]
     )
-    web_read_providers: list[str] = Field(default_factory=lambda: ["olostep", "firecrawl"])
+    web_read_providers: list[str] = Field(
+        default_factory=lambda: ["olostep", "firecrawl", "keenable", "tinyfish"]
+    )
     # The agents' /v1/web-search: each provider answers at most this many of
     # its searches a day; 0 means no cap.
     web_search_daily_cap: int = Field(default=200, ge=0)
@@ -409,6 +429,8 @@ class WebProviderLimits:
     max_calls_per_minute: int = 0
     max_in_flight: int = 0
     rate_limited_cooldown_seconds: float = 2.0
+    # None = the shared wait, OLOSTEP_PACE_MAX_WAIT_SECONDS.
+    pace_max_wait_seconds: float | None = None
 
 
 def web_provider_keys(provider: str, source: Settings | None = None) -> list[str]:
@@ -419,6 +441,8 @@ def web_provider_keys(provider: str, source: Settings | None = None) -> list[str
         "olostep": [current.olostep_api_key, current.olostep_api_keys],
         "firecrawl": [current.firecrawl_api_keys],
         "tavily": [current.tavily_api_keys],
+        "tinyfish": [current.tinyfish_api_keys],
+        "keenable": [current.keenable_api_keys],
     }.get(provider, [])
     keys: list[str] = []
     for secret in raw:
@@ -436,6 +460,17 @@ def web_provider_limits(provider: str, source: Settings | None = None) -> WebPro
         )
     if provider == "tavily":
         return WebProviderLimits(current.tavily_min_interval_ms, current.tavily_max_calls_per_day)
+    if provider == "tinyfish":
+        return WebProviderLimits(
+            current.tinyfish_min_interval_ms,
+            current.tinyfish_max_calls_per_day,
+            max_calls_per_minute=current.tinyfish_max_calls_per_minute,
+            pace_max_wait_seconds=current.tinyfish_pace_max_wait_seconds,
+        )
+    if provider == "keenable":
+        return WebProviderLimits(
+            current.keenable_min_interval_ms, current.keenable_max_calls_per_day
+        )
     return WebProviderLimits(
         current.olostep_min_interval_ms,
         current.olostep_max_calls_per_day,
