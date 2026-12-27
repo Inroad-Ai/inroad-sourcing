@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 
 from app.pipelines.people_search.jobs import find_people as job
+from app.pipelines.people_search.steps.gates.stage import GatesStage
 from tests.people_search.fakes import PEOPLE, OlostepFake
 from tests.people_search.test_job import _pending, sessions, use  # noqa: F401
 
@@ -58,3 +59,30 @@ async def test_with_nobody_found_the_time_limit_still_fails_the_search(
 
     await sessions.refresh(search)
     assert (search.status, search.error_code) == ("failed", "deadline_exceeded")
+
+
+async def test_a_run_still_going_past_the_backstop_is_salvaged(sessions, monkeypatch):  # noqa: F811
+    use(monkeypatch, OlostepFake(), {"people": [p | {"page": 2} for p in PEOPLE]})
+    short = replace(job.DEFAULT_PEOPLE_SEARCH_POLICY, deadline_seconds=3.0)
+    monkeypatch.setattr(job, "DEFAULT_PEOPLE_SEARCH_POLICY", short)
+    monkeypatch.setattr(job, "BACKSTOP_SECONDS", 0.1)
+    checks = GatesStage.run
+    calls = 0
+
+    async def hang_once(self, state):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # The last step has no time limit of its own.
+            await asyncio.Event().wait()
+        await checks(self, state)
+
+    monkeypatch.setattr(GatesStage, "run", hang_once)
+    search = await _pending(sessions)
+
+    await job.find_people({}, str(search.id))
+
+    await sessions.refresh(search)
+    assert (search.status, search.error_code, calls) == ("completed", None, 2)
+    assert [p["name"] for p in search.result["people"]] == ["Ayesha Khan", "Bilal Ahmed"]
+    assert search.result["notes"].count(job.OUT_OF_TIME_NOTE) == 1
