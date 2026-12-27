@@ -1,8 +1,8 @@
 """Stage 2: competitors, by name only. Runs the plan's competitor searches,
 keeps one result per product website, and one model call picks the results
-that sell the same kind of product. No competitor page is read. When the
-plan was reused from an earlier search (core/reuse.py), so are its
-competitors."""
+that sell the same kind of product. No competitor page is read. A repeat
+search for an unchanged product reads the competitors back from the earlier
+search instead (core/reuse.py)."""
 
 from __future__ import annotations
 
@@ -85,8 +85,8 @@ class CompetitorStage:
         """The plan's competitor searches, or None when the competitors were
         reused or web search is not set up."""
         earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
-        # Only with the same earlier plan: these competitors came from its searches.
-        if earlier is not None and state.usage.get(REUSED_FROM) == earlier.search_id:
+        if earlier is not None:
+            state.usage[REUSED_FROM] = earlier.search_id
             state.competitors = list(earlier.competitors)
             state.usage[REUSED_COMPETITORS] = True
             return None

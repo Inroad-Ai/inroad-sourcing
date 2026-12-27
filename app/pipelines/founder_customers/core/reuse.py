@@ -1,10 +1,11 @@
-"""A repeat search for the same product: the plan and the competitors depend
-only on the product, the customer types and where, so when those are exactly
-what an earlier completed search of the same caller had, both are read back
-instead of asking the model and web search again. What the founder already
-found and excludes may change between searches; neither is read by the plan
-or the competitor stage, so neither is compared. Pure: the reader is
-steps/plan/earlier.py."""
+"""A repeat search for the same product: the competitors depend only on the
+product, the customer types and where, so when those are exactly what an
+earlier completed search of the same caller had, they are read back instead
+of searching the web for them again. The plan is not reused: a repeat search
+is often a founder asking for more, and the same customer queries would bring
+back the companies already found. What the founder already found and excludes
+may change between searches; the competitor stage reads neither, so neither
+is compared. Pure: the reader is steps/plan/earlier.py."""
 
 from __future__ import annotations
 
@@ -19,21 +20,18 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCompetitor,
 )
-from app.pipelines.founder_customers.schemas.plan import SearchPlan
 
-# In the run's usage: the id of the search the plan and competitors came from.
+# In the run's usage: the id of the search the competitors came from.
 REUSED_FROM = "reused_from"
-REUSED_PLAN = "reused_plan"
 REUSED_COMPETITORS = "reused_competitors"
 
-# The parts of the brief the plan and the competitor stage read.
+# The parts of the brief the competitor stage reads.
 _SAME_PARTS = ("product", "customer_types", "where")
 
 
 @dataclass(frozen=True)
 class EarlierSearch:
     search_id: str
-    plan: SearchPlan
     competitors: list[FoundCompetitor]
 
 
@@ -51,23 +49,18 @@ def same_product(brief: CustomerSearchBrief) -> dict[str, Any]:
 
 def earlier_search(
     search_id: str,
-    plan: Any,
     competitors: Sequence[Any],
     brief: CustomerSearchBrief,
     policy: CustomerSearchPolicy,
 ) -> EarlierSearch | None:
-    """What may be reused from a stored search, or None: only a plan the
-    model made (a fallback plan is worth asking the model again) and at
-    least one competitor."""
+    """What may be reused from a stored search, or None: at least one
+    competitor other than the founder's own product."""
     try:
-        parsed = SearchPlan.model_validate(plan)
         found = [FoundCompetitor.model_validate(c) for c in competitors]
     except ValidationError:
         return None
     own = brief.product.name.casefold()
     found = [c for c in found if c.name.casefold() != own]
-    if parsed.source != "model" or not found:
+    if not found:
         return None
-    return EarlierSearch(
-        search_id=search_id, plan=parsed, competitors=found[: policy.max_competitors]
-    )
+    return EarlierSearch(search_id=search_id, competitors=found[: policy.max_competitors])

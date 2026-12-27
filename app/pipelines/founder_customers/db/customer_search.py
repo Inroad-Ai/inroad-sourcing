@@ -29,7 +29,6 @@ class EarlierRun:
     """What a repeat search may reuse from an earlier completed one."""
 
     search_id: UUID
-    plan: dict[str, Any]
     competitors: list[Any]
 
 
@@ -120,11 +119,11 @@ async def latest_same_product(
     """The latest completed search of the same caller whose brief has these
     exact top-level parts, finished within max_age, with a model-made plan
     and at least one competitor. A search that itself reused an earlier one
-    is skipped, so max_age counts from when the plan was really made."""
+    is skipped, so max_age counts from when the competitors were really searched."""
     owner = select(Search.caller_service).where(Search.id == search_id).scalar_subquery()
     row = (
         await db.execute(
-            select(Search.id, Search.plan, Search.result["competitors"].label("competitors"))
+            select(Search.id, Search.result["competitors"].label("competitors"))
             .where(
                 Search.caller_service == owner,
                 Search.id != search_id,
@@ -142,7 +141,7 @@ async def latest_same_product(
     ).one_or_none()
     if row is None:
         return None
-    return EarlierRun(search_id=row.id, plan=row.plan, competitors=row.competitors)
+    return EarlierRun(search_id=row.id, competitors=row.competitors)
 
 
 def _held(claim: SearchClaim) -> tuple[Any, ...]:

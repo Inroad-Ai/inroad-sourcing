@@ -347,7 +347,7 @@ class Breaks:
 
 async def test_the_competitor_stage_lets_the_searches_alongside_go_on_every_path():
     plan = SearchPlan(**GOOD)
-    earlier = EarlierSearch("earlier", plan, [KODEKLOUD])
+    earlier = EarlierSearch("earlier", [KODEKLOUD])
 
     def waiting() -> SearchState:
         state = SearchState(brief=brief(), plan=plan)
@@ -355,7 +355,6 @@ async def test_the_competitor_stage_lets_the_searches_alongside_go_on_every_path
         return state
 
     reused, unset, no_plan, broken = waiting(), waiting(), waiting(), waiting()
-    reused.usage[REUSED_FROM] = "earlier"
     no_plan.plan = None
     await CompetitorStage(None, None, POLICY, Reused(earlier)).run(reused)
     await CompetitorStage(None, None, POLICY).run(unset)
@@ -363,7 +362,7 @@ async def test_the_competitor_stage_lets_the_searches_alongside_go_on_every_path
     with pytest.raises(RuntimeError, match="boom"):
         await CompetitorStage(web(Breaks()), None, POLICY).run(broken)
 
-    assert reused.competitors == [KODEKLOUD]
+    assert reused.competitors == [KODEKLOUD] and reused.usage[REUSED_FROM] == "earlier"
     for state in (reused, unset, no_plan, broken):
         assert state.competitors_searched.is_set()
 

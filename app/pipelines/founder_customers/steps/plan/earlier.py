@@ -46,7 +46,7 @@ class EarlierSearches:
                     db,
                     search_id=self._search_id,
                     same=same_product(brief),
-                    max_age=timedelta(days=self._policy.reuse_plan_days),
+                    max_age=timedelta(days=self._policy.reuse_competitors_days),
                     reused_flag=REUSED_FROM,
                 )
         except SQLAlchemyError as exc:
@@ -57,7 +57,7 @@ class EarlierSearches:
             return None
         if run is None:
             return None
-        found = earlier_search(str(run.search_id), run.plan, run.competitors, brief, self._policy)
+        found = earlier_search(str(run.search_id), run.competitors, brief, self._policy)
         if found is None:
             logger.info("customer_search.reuse_refused")
         return found

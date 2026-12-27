@@ -129,9 +129,10 @@ class CustomerSearchPolicy:
     decide_max_output: int = 16_384
     giant_staff: int = 2_000  # from here on a company is a giant
     max_customers_per_kind: int = 20  # what the founder sees
-    # A repeat search for an unchanged product reuses the plan and the
-    # competitors of one finished at most this long ago (core/reuse.py).
-    reuse_plan_days: int = 7
+    # A repeat search for an unchanged product reuses the competitors of one
+    # finished at most this long ago (core/reuse.py). Short, so a bad list
+    # does not stick: the next day's search looks again.
+    reuse_competitors_days: int = 1
 
 
 DEFAULT_CUSTOMER_SEARCH_POLICY = CustomerSearchPolicy()

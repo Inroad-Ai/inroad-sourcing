@@ -1,7 +1,9 @@
-"""Customer search: a repeat search for the same product reuses the plan and
-the competitors of the latest completed one, so neither stage calls the
-model or web search again. Only for the same caller, an unchanged product,
-a finished search with a model plan and competitors, within the window."""
+"""Customer search: a repeat search for the same product reuses the
+competitors of the latest completed one, so the competitor stage calls
+neither the model nor web search again. The plan is made again every time,
+so asking for more does not send the same customer queries. Only for the
+same caller, an unchanged product, a finished search with a model plan and
+competitors, within the window."""
 
 from __future__ import annotations
 
@@ -19,7 +21,6 @@ from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.reuse import (
     REUSED_COMPETITORS,
     REUSED_FROM,
-    REUSED_PLAN,
 )
 from app.pipelines.founder_customers.core.runner import CustomerSearchPipeline
 from app.pipelines.founder_customers.core.steps import default_stages
@@ -181,7 +182,9 @@ class JobWorld:
         return search
 
 
-async def test_a_repeat_search_does_not_plan_or_search_competitors_again(sessions, monkeypatch):
+async def test_a_repeat_search_plans_again_but_does_not_search_competitors_again(
+    sessions, monkeypatch
+):
     world = JobWorld(monkeypatch)
     first = await world.run(sessions, "repeat-1")
     assert SearchPlan in world.schemas and CompetitorPicks in world.schemas
@@ -190,13 +193,14 @@ async def test_a_repeat_search_does_not_plan_or_search_competitors_again(session
     second = await world.run(sessions, "repeat-2")
 
     assert second.status == "completed"
-    assert SearchPlan not in world.schemas and CompetitorPicks not in world.schemas
+    # A new plan, so asking for more can send new customer queries.
+    assert SearchPlan in world.schemas and CompetitorPicks not in world.schemas
     assert not set(GOOD["competitor_queries"]) & set(world.queries)
-    assert second.plan == first.plan
     assert second.result["competitors"] == first.result["competitors"]
     usage = second.result["usage"]
     assert usage[REUSED_FROM] == str(first.id)
-    assert usage[REUSED_PLAN] is True and usage[REUSED_COMPETITORS] is True
+    assert usage[REUSED_COMPETITORS] is True
+    assert "reused_plan" not in usage
     assert [t["stage"] for t in second.result["timings"]][:2] == ["plan", "competitors"]
 
 
@@ -240,7 +244,7 @@ async def test_an_edited_product_is_planned_and_searched_again(sessions, monkeyp
 # --- the stages, with an earlier search in the database ----------------------------------
 
 
-async def test_a_reused_plan_and_competitors_still_report_progress_and_timings(db_session):
+async def test_reused_competitors_still_report_progress_and_timings(db_session):
     earlier = await _finished(db_session, "before")
     current = await _current(db_session)
     schemas: list[type] = []
@@ -248,7 +252,7 @@ async def test_a_reused_plan_and_competitors_still_report_progress_and_timings(d
     reuse = EarlierSearches(factory_of(db_session), current.id, POLICY)
     model = CountingModel(schemas)
     stages = [
-        PlanStage(model, POLICY, reuse),
+        PlanStage(model, POLICY),
         CompetitorStage(web(olostep), model, POLICY, reuse),
     ]
     events: list[dict] = []
@@ -258,8 +262,8 @@ async def test_a_reused_plan_and_competitors_still_report_progress_and_timings(d
 
     state = await CustomerSearchPipeline(stages).run(brief(), on_progress=record)
 
-    assert schemas == [] and olostep.queries == []
-    assert state.plan is not None and state.plan.model_dump(mode="json") == earlier.plan
+    assert schemas == [SearchPlan] and olostep.queries == []
+    assert state.plan is not None
     assert [c.name for c in state.competitors] == ["Killercoda", "KodeKloud"]
     assert state.usage[REUSED_FROM] == str(earlier.id)
     assert [(e["stage"], e["state"]) for e in events] == [
@@ -314,7 +318,8 @@ async def test_a_search_older_than_the_window_is_not_reused(db_session):
         update(CustomerSearch)
         .where(CustomerSearch.id == earlier.id)
         .values(
-            completed_at=func.clock_timestamp() - timedelta(days=POLICY.reuse_plan_days, hours=1)
+            completed_at=func.clock_timestamp()
+            - timedelta(days=POLICY.reuse_competitors_days, hours=1)
         )
     )
     current = await _current(db_session)
@@ -372,22 +377,6 @@ async def test_an_empty_earlier_search_does_not_hide_an_older_good_one(db_sessio
     assert found is not None and found.search_id == str(good.id)
 
 
-async def test_a_reused_plan_passes_todays_rules_again(db_session):
-    # Written before the rule that drops jobs nearly every company has.
-    old = model_plan()
-    old["customer_types"][0]["hiring_roles"] = ["Software Engineer", "Platform Engineer"]
-    await _finished(db_session, "before", plan=old)
-    current = await _current(db_session)
-    reuse = EarlierSearches(factory_of(db_session), current.id, POLICY)
-    state_plan = PlanStage(None, POLICY, reuse)
-    pipeline = CustomerSearchPipeline([state_plan])
-
-    state = await pipeline.run(brief())
-
-    assert state.plan is not None
-    assert state.plan.customer_types[0].hiring_roles == ["Platform Engineer"]
-
-
 async def test_a_database_error_means_no_reuse_and_the_stages_run(db_session):
     @asynccontextmanager
     async def broken():
@@ -397,11 +386,13 @@ async def test_a_database_error_means_no_reuse_and_the_stages_run(db_session):
     current = await _current(db_session)
     schemas: list[type] = []
     reuse = EarlierSearches(broken, current.id, POLICY)
+    olostep = FakeOlostep({q: HITS[QUERIES[0]] for q in GOOD["competitor_queries"]})
     model = CountingModel(schemas)
+    stages = [PlanStage(model, POLICY), CompetitorStage(web(olostep), model, POLICY, reuse)]
 
-    state = await CustomerSearchPipeline([PlanStage(model, POLICY, reuse)]).run(brief())
+    state = await CustomerSearchPipeline(stages).run(brief())
 
-    assert schemas == [SearchPlan]
+    assert schemas == [SearchPlan, CompetitorPicks]
     assert REUSED_FROM not in state.usage
 
 
@@ -417,7 +408,7 @@ async def test_without_reuse_the_stages_are_unchanged():
     assert REUSED_FROM not in state.usage
 
 
-async def test_default_stages_hand_reuse_to_the_plan_and_competitor_stages(db_session):
+async def test_default_stages_hand_reuse_to_the_competitor_stage(db_session):
     earlier = await _finished(db_session, "before")
     current = await _current(db_session)
     reuse = EarlierSearches(factory_of(db_session), current.id, POLICY)

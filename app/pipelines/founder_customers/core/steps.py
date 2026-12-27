@@ -51,7 +51,7 @@ def default_stages(
     reuse: Reuse | None = None,
 ) -> list[Stage]:
     return [
-        PlanStage(llm, policy, reuse),
+        PlanStage(llm, policy),
         CompetitorStage(search, llm, policy, reuse),
         GatherStage(
             [
