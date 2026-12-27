@@ -241,7 +241,7 @@ async def test_an_extractor_version_change_is_not_comparable(people):
     await scan(people, domain, TWO, at=NOW - timedelta(hours=48))
     result = await collect(domain, TWO, at=NOW)
     # A v3 extractor's genuine scan (attested by the harness as v3).
-    pages = tuple(replace(p, extractor_version="v3") for p in result.batch.pages)
+    pages = tuple(replace(p, extractor_version="another") for p in result.batch.pages)
     applied = await people.apply(
         await people.lease(domain), replace(result.batch, pages=pages), report=result.report
     )

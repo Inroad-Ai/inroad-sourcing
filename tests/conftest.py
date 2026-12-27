@@ -46,6 +46,9 @@ def _llm_provider_is_anthropic(monkeypatch):
     monkeypatch.setattr(pg_settings, "olostep_api_keys", SecretStr(""))
     monkeypatch.setattr(pg_settings, "firecrawl_api_keys", SecretStr(""))
     monkeypatch.setattr(pg_settings, "tavily_api_keys", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "tinyfish_api_keys", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "keenable_api_keys", SecretStr(""))
+    monkeypatch.setattr(pg_settings, "web_fallback_on_no_result", False)
     # Every paid provider, whatever the developer's .env holds: a test that
     # needs one builds it with a fake client or sets a fake key itself.
     monkeypatch.setattr(pg_settings, "gemini_api_key", "")

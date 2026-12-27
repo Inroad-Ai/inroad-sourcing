@@ -1,5 +1,5 @@
-"""The one way a web provider client (Olostep, Firecrawl, Tavily) sends a
-request. It may contact exactly one host, the provider's configured API host,
+"""The one way a web provider client (Olostep, Firecrawl, Tavily, TinyFish,
+Keenable) sends a request. It may contact exactly one host, the provider's configured API host,
 over https: the transport is HostContainedTransport over SSRFSafeTransport, so
 the DNS/IP checks still apply and nothing else is reachable through it. No
 redirects, no environment proxies, a capped response size, and every attempt
@@ -33,7 +33,7 @@ usage_logger = logging.getLogger("app.web.usage")
 
 # 504 is not retried: Olostep answers it after its own ~30s upstream timeout
 # ("retry later"), so an immediate retry waits another 30s and spends budget.
-RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503})
+RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 529})
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 # The longest wait a rate limit may ask for before the one retry.
 MAX_RATE_LIMIT_WAIT = 10.0
@@ -59,6 +59,15 @@ def _retry_after(value: str | None) -> float | None:
     return None if seconds is None else min(seconds, MAX_RATE_LIMIT_WAIT)
 
 
+def _json_object(raw: bytes) -> dict[str, Any]:
+    """An error body, or nothing when it is not a JSON object."""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 class ProviderHttp:
     def __init__(
         self,
@@ -74,6 +83,8 @@ class ProviderHttp:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         out_of_credits: Collection[int] = (402,),
         auth_errors: Collection[int] = (401, 403),
+        key_header: str | None = None,
+        spent_rate_limit: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         if not api_key:
             raise WebAuthError(f"{provider} has no API key")
@@ -84,7 +95,10 @@ class ProviderHttp:
         self.host = parts.hostname
         self.key_id = key_id(api_key)
         self._base_url = base_url.rstrip("/")
-        self._api_key = api_key
+        # Most providers take a Bearer token; some name their own header.
+        self._auth = {key_header: api_key} if key_header else {"Authorization": f"Bearer {api_key}"}
+        # Says whether a 429 means this key's allowance is used up, not "slow down".
+        self._spent_rate_limit = spent_rate_limit
         self._budget = budget
         self._max_attempts = max_attempts
         self._sleep = sleep
@@ -101,7 +115,23 @@ class ProviderHttp:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def post(
+        self, path: str, payload: dict[str, Any], *, operation: str | None = None
+    ) -> dict[str, Any]:
+        return await self._request("POST", operation or path.strip("/"), path, payload=payload)
+
+    async def get(self, path: str, params: dict[str, str], *, operation: str) -> dict[str, Any]:
+        return await self._request("GET", operation, path, params=params)
+
+    async def _request(
+        self,
+        method: str,
+        operation: str,
+        path: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         backoff = wait_exponential(multiplier=1.0, max=8.0)
 
         def wait(state: Any) -> float:
@@ -120,33 +150,47 @@ class ProviderHttp:
         try:
             async for attempt in retrying:
                 with attempt:
-                    return await self._post_once(path, payload)
+                    return await self._once(method, operation, path, payload, params)
         except _Retryable as exc:
             raise WebUnavailable(exc.reason) from None
         raise AssertionError("unreachable")  # pragma: no cover
 
-    async def _post_once(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        operation = path.strip("/")
+    async def _once(
+        self,
+        method: str,
+        operation: str,
+        path: str,
+        payload: dict[str, Any] | None,
+        params: dict[str, str] | None,
+    ) -> dict[str, Any]:
         if self._gate is None:
-            return await self._send(operation, path, payload)
+            return await self._send(method, operation, path, payload, params)
         try:
             lease = await self._gate.before_call()
         except OlostepGateClosed as closed:
             self._log(operation, None, closed.reason)
             raise WebUnavailable(closed.reason) from None
         try:
-            return await self._send(operation, path, payload)
+            return await self._send(method, operation, path, payload, params)
         finally:
             await self._gate.release(lease)
 
-    async def _send(self, operation: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _send(
+        self,
+        method: str,
+        operation: str,
+        path: str,
+        payload: dict[str, Any] | None,
+        params: dict[str, str] | None,
+    ) -> dict[str, Any]:
         self._budget.reserve()  # before sending: a refused call costs nothing
         try:
             async with self._http.stream(
-                "POST",
+                method,
                 f"{self._base_url}{path}",
                 json=payload,
-                headers={"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"},
+                params=params,
+                headers={**self._auth, "Accept": "application/json"},
             ) as response:
                 status = response.status_code
                 retry_header = response.headers.get("Retry-After")
@@ -172,6 +216,9 @@ class ProviderHttp:
             # one. The provider itself is fine, so the breaker stays closed.
             raise WebOutOfCredits(f"http_{status}")
         if status == 429:
+            spent = self._spent_rate_limit
+            if spent is not None and spent(_json_object(b"".join(chunks))):
+                raise WebOutOfCredits("allowance_used")
             # Too many calls at once, not an outage: it never trips the breaker.
             if self._gate is not None:
                 await self._gate.rate_limited(_seconds(retry_header))

@@ -24,19 +24,31 @@ Write a JSON object with exactly these keys:
   - "job_boards": job boards, for companies hiring for the work the product does.
   - "saved_data": our saved job posts, Hacker News posts and startup lists.
   - "github": companies that use the same technology. Only for a technical product.
-  - "places": local shops and clinics. Only when a customer type is a "place".
+  - "places": a map of local businesses. For "place" types, and "company" types that are a trade.
   - "communities": groups and people where the buyers meet. Only for "community" or "person" types.
   Write queries (below) only for searches you set to true.
 - "competitor_queries": up to {policy.max_competitor_queries} web search phrases that would find
   OTHER businesses selling the same kind of product. Describe the product category and what it
   does, never the business's own name.
+- "cities": when "where" has countries but no cities and a type below has "place_categories", the
+  {policy.max_place_cities} cities of those countries with the most such customers. Else empty.
 - "customer_types": one entry for EVERY customer type in the data, with its "id" copied exactly,
   "buyer_titles": up to {policy.max_buyer_titles} job titles of the people at THIS kind of
   customer who would choose and pay for the product, such as "Head of Procurement" for supply
   chain teams or "Organizer" for a meetup. Each type has its own buyers: never the same list for
   every type, and never only "CEO" or "Founder" unless that type is very small businesses,
   and, by that type's "kind":
-  - "company": five lists, each read by a different source:
+  - "company": six lists, each read by a different source:
+    - "place_categories": first decide WHY such a company is a customer. When its TRADE alone
+      makes it one, and firms of that trade are found on a city map (accounting firms, law firms,
+      private schools, recruitment agencies, software houses), up to
+      {policy.max_place_categories} ids copied exactly from "place_categories_allowed", the
+      closest first, each one that trade itself. Then leave "need_phrases", "hiring_roles" and
+      "tech_terms" empty, and write "web_queries" that return such firms' OWN websites, each
+      with a city, such as "bookkeeping practice Bristol Xero".
+      Empty when a stage, a problem or a technology makes it a customer (startups that raised
+      money, teams moving to Kubernetes, online brands, B2B SaaS startups): the map does not
+      know that.
     - "need_phrases": up to {policy.max_need_phrases} phrases of 2 to 5 words that such a
       company writes in its job posts or news WHEN it has the problem the product solves, such as
       "migrate to Kubernetes" or "achieve SOC 2". Never a single word.
@@ -95,6 +107,6 @@ def source_data(brief: CustomerSearchBrief) -> str:
         ],
         "where": brief.where.model_dump(mode="json"),
     }
-    if any(customer_type.kind == "place" for customer_type in brief.customer_types):
+    if any(customer_type.kind in ("place", "company") for customer_type in brief.customer_types):
         data["place_categories_allowed"] = sorted(PLACE_CATEGORIES)
     return json.dumps(data, ensure_ascii=False)

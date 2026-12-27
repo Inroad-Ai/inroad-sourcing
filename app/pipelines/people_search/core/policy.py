@@ -22,7 +22,12 @@ class PeopleSearchPolicy:
     max_llm_calls: int = 8
     # Olostep per round. Round 0 searches widest; rounds 1 and 2 widen.
     max_searches_round0: int = 6
+    # Of those, how many go out in the user's own words while the plan is made.
+    max_early_searches: int = 2
     max_reads_round0: int = 18
+    # Pages taken before every search is back, so a better page found late
+    # still has a read left.
+    max_reads_while_searching: int = 9
     # Pages of the round being read at one moment.
     max_reads_at_once: int = 9
     max_searches_round_n: int = 3

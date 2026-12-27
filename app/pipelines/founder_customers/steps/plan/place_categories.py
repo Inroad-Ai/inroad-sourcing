@@ -82,15 +82,35 @@ PLACE_CATEGORIES: frozenset[str] = frozenset(
         "advertising_agency",
         "social_media_agency",
         "accountant",
+        "graphic_designer",
+        "printing_service",
+        "attorney_or_law_firm",
+        "real_estate_agent",
+        "real_estate_service",
+        "employment_agency",
+        "financial_service",
+        "insurance_agency",
+        "business_consulting",
+        "architect",
+        "interior_design",
+        "engineering_service",
+        "building_or_construction_service",
+        "electrician",
+        "plumbing",
+        "freight_and_cargo_service",
+        "manufacturer",
+        "wholesaler",
         # Shops
         "grocery_store",
         "convenience_store",
         "furniture_store",
+        "clothing_store",
         # Fitness and beauty
         "gym",
         "fitness_studio",
         "yoga_studio",
         "spa",
+        "medical_spa",
         "beauty_salon",
         "hair_salon",
         # Events and community
@@ -102,3 +122,6 @@ PLACE_CATEGORIES: frozenset[str] = frozenset(
         "chambers_of_commerce",
     }
 )
+
+# "Any office" says nothing about a company's trade.
+COMPANY_CATEGORIES: frozenset[str] = PLACE_CATEGORIES - {"corporate_or_business_office"}

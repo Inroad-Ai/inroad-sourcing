@@ -33,6 +33,7 @@ SEARCH_OF_SOURCE: dict[str, str] = {
     "yc": SAVED_DATA,
     "betalist": SAVED_DATA,
     "github": GITHUB,
+    "overture": PLACES,
 }
 
 

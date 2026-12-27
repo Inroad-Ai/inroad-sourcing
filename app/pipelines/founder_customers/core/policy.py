@@ -32,7 +32,7 @@ class CustomerSearchPolicy:
     # find, and for a company's missing website. Each has its own budget so it
     # can never spend what the main searches need.
     max_customer_page_searches: int = 5
-    max_website_searches: int = 6
+    max_website_searches: int = 12
     # Company discovery's own Olostep budget, kept apart so it can't spend
     # what the other searches need.
     max_discovery_calls: int = 6
@@ -94,6 +94,7 @@ class CustomerSearchPolicy:
     # Local places, copied from Overture Maps once per city.
     max_place_cities: int = 2
     max_places: int = 30
+    max_trade_companies: int = 40  # companies of a trade, before their sites are read
     place_copy_days: int = 60  # Overture publishes a release every month
     # The first search in a big city reads for a minute or two; later ones
     # read our own copy.

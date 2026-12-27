@@ -17,16 +17,26 @@ scores the people and looks up emails; its half is
 | 5. GitHub | Only when the plan wants developers: GitHub's users search by language and place (2 at most), then up to 10 public profiles and each one's 5 most recently pushed repositories. Drops no name, fewer than 20 followers, no push in 365 days. The quote and `context` show the bio and up to 3 repositories. Free, no Olostep credits. On 403 or 429 GitHub stops for this search with a note | `steps/github/` | 0 |
 | 6. Gates | Code only: first nobody who asked to be removed (below), then a real name, the name in the quote, a title or org, a current role (`former`, `ex-`, `previously`, `retired` are `not_current`), the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org. GitHub people skip the title checks: the search found them by language and place | `steps/gates/` | 0 |
 
-A "too vague" plan stops after step 2: nothing is searched, the result says
-`needs_detail`.
+A "too vague" plan stops after step 2: nothing more is searched, the result
+says `needs_detail`.
+
+## Showing people early
+
+Up to 2 of round 0's 6 searches go out in the user's own words while the plan
+is being made, unless the request has fewer than 2 meaningful words. Pages are
+read as soon as one search finds them, at most 9 before every search is back.
+The first page is named alone, the later ones up to three at a time. Each
+progress event carries `counts` (`searches`, `pages_read`). People shown early
+pass the same checks as the final list, removal requests included.
+
+A request the plan then calls too vague may have spent those 2 searches.
 
 ## Stopping
 
 `POST /v1/people-searches/{id}/cancel` asks a queued or running search to
 stop. The job checks before each search, page read, model call and GitHub
 call, then runs the gates on what it has and ends `completed` with a note.
-Pages are read and named three at a time, so people found before the stop are
-kept. It does not count against the create quota.
+Pages are named a few at a time, so people found before the stop are kept. It does not count against the create quota.
 
 ## Rounds
 

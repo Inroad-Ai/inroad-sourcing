@@ -40,6 +40,10 @@ def summary(stage: str, state: SearchState) -> str:
     return _count(len(state.people), "person", "people") + " kept"
 
 
+def counts(state: SearchState) -> dict[str, int]:
+    return {"searches": state.searches_done, "pages_read": state.pages_read}
+
+
 async def append(redis: Any, search_id: str, event: dict[str, Any]) -> None:
     key = _KEY.format(search_id)
     await redis.rpush(key, json.dumps({**event, "at": datetime.now(UTC).isoformat()}))

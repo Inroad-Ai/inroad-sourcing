@@ -80,6 +80,32 @@ class PeopleSearchPipeline:
                 logger.warning("people_search.partial_failed")
 
         state.share = share_partial
+        try:
+            for stage in self._stages:
+                # Work that need not wait for the stages before it.
+                begin = getattr(stage, "begin", None)
+                if begin is not None:
+                    await begin(state)
+            await self._run_stages(state, report, share_partial, ends_at)
+        finally:
+            for stage in self._stages:
+                close = getattr(stage, "close", None)
+                if close is not None:
+                    await close()
+        if state.cancelled:
+            state.notes.append(STOPPED_NOTE)
+        if state.out_of_time:
+            state.notes.append(OUT_OF_TIME_NOTE)
+        self._count_usage(state)
+        return state
+
+    async def _run_stages(
+        self,
+        state: SearchState,
+        report: ProgressReport,
+        share_partial: Callable[[], Awaitable[None]],
+        ends_at: float | None,
+    ) -> None:
         for stage in self._stages:
             if state.stopped:
                 break
@@ -88,7 +114,13 @@ class PeopleSearchPipeline:
             if not checks and (state.out_of_time or await state.should_stop()):
                 continue
             label = progress.LABELS.get(stage.name, stage.name)
-            await report({"stage": stage.name, "state": "started", "label": label})
+            running = {"stage": stage.name, "state": "started", "label": label}
+            await report(running)
+
+            async def tell(running: dict[str, Any] = running) -> None:
+                await report({**running, "counts": progress.counts(state)})
+
+            state.tell = tell
             started = time.perf_counter()
             limit = asyncio.timeout_at(None if checks else ends_at)
             try:
@@ -107,16 +139,11 @@ class PeopleSearchPipeline:
                     "state": "done",
                     "label": label,
                     "detail": progress.summary(stage.name, state),
+                    "counts": progress.counts(state),
                 }
             )
             if stage.name in PARTIAL_AFTER:
                 await share_partial()
-        if state.cancelled:
-            state.notes.append(STOPPED_NOTE)
-        if state.out_of_time:
-            state.notes.append(OUT_OF_TIME_NOTE)
-        self._count_usage(state)
-        return state
 
     async def salvage(self, note: str) -> SearchState | None:
         """After a run that was cut off: the people it had found, through the

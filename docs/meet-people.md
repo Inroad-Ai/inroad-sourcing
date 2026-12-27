@@ -102,7 +102,7 @@ Settings that existed before and that people search also needs:
 | Name | For | Needed | When missing |
 |---|---|---|---|
 | `PEOPLE_SEARCH_QUOTA_RUNS_PER_HOUR` | Searches per hour for each calling service (all users of `inroad-api` together; each wider round counts) | Optional, default 30 | Default applies |
-| `OLOSTEP_API_KEY`, `OLOSTEP_API_KEYS`, `FIRECRAWL_API_KEYS`, `TAVILY_API_KEYS` | Web search and page reading | At least one that can search and one that can read | Web is not searched; only GitHub can find people |
+| `OLOSTEP_API_KEY`, `OLOSTEP_API_KEYS`, `FIRECRAWL_API_KEYS`, `TAVILY_API_KEYS`, `TINYFISH_API_KEYS`, `KEENABLE_API_KEYS` | Web search and page reading | At least one that can search and one that can read | Web is not searched; only GitHub can find people |
 | `WEB_SEARCH_PROVIDERS`, `WEB_READ_PROVIDERS` | Order in which providers are tried | Optional | Defaults apply |
 | `OLOSTEP_MAX_CALLS_PER_MINUTE`, `OLOSTEP_MIN_INTERVAL_MS`, `OLOSTEP_MAX_IN_FLIGHT` (from a teammate) | Stay under the provider's rate limit | Optional | Defaults apply |
 | `LLM_PROVIDER` and that provider's key and model | The two AI calls | Needed for good results | Weak plan and no page is read for names |

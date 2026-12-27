@@ -151,7 +151,7 @@ async def test_each_kind_keeps_only_the_field_it_is_searched_by():
             {
                 "id": "moving-to-containers",
                 "need_phrases": ["adopt Docker now"],
-                "place_categories": ["school"],
+                "place_categories": ["corporate_or_business_office"],
             },
             {
                 "id": "devops-communities",
@@ -300,10 +300,59 @@ def test_the_model_gets_search_material_only():
     assert "vocational_and_technical_school" in sent["place_categories_allowed"]
 
 
-def test_place_categories_are_sent_only_when_a_type_is_a_place():
-    software_only = brief(customer_types=BRIEF["customer_types"][:2])
+def test_place_categories_are_sent_only_when_a_type_can_use_them():
+    groups_only = brief(customer_types=BRIEF["customer_types"][1:2])
 
-    assert "place_categories_allowed" not in json.loads(source_data(software_only))
+    assert "place_categories_allowed" not in json.loads(source_data(groups_only))
+
+
+# --- companies of a trade ---------------------------------------------------------------
+
+LAW_FIRMS = {
+    "id": "law-firms",
+    "kind": "company",
+    "name": "Law firms",
+    "description": "Small law firms.",
+    "signals": ["Handles many cases"],
+}
+TRADE = {
+    "searches": [{"name": "places", "use": False}, {"name": "job_boards", "use": True}],
+    "cities": ["London", "Manchester", "Leeds"],
+    "customer_types": [
+        {
+            "id": "law-firms",
+            "place_categories": ["attorney_or_law_firm", "corporate_or_business_office"],
+            "need_phrases": ["manage legal cases"],
+            "hiring_roles": ["Paralegal"],
+            "tech_terms": ["clio"],
+            "web_queries": ["family law firm Manchester"],
+        }
+    ],
+}
+IN_GB = {"scope": "countries", "countries": ["GB"]}
+
+
+async def test_a_company_of_a_trade_is_looked_for_on_the_map_not_on_job_boards():
+    state = await plan_for(TRADE, brief(customer_types=[LAW_FIRMS], where=IN_GB))
+
+    (firms,) = state.plan.customer_types
+    assert firms.place_categories == ["attorney_or_law_firm"]
+    assert firms.web_queries == ["family law firm Manchester"]
+    assert (firms.need_phrases, firms.hiring_roles, firms.tech_terms) == ([], [], [])
+    assert state.plan.is_on("places")  # even when the model turned it off
+    assert not state.plan.is_on("job_boards")
+
+
+async def test_the_plans_cities_are_used_only_when_the_founder_named_none():
+    async def cities(where: dict, answer: dict = TRADE) -> list[str]:
+        value = brief(customer_types=[LAW_FIRMS], where=where)
+        return (await plan_for(answer, value)).plan.cities
+
+    assert await cities(IN_GB) == ["London", "Manchester"]
+    assert await cities({**IN_GB, "scope": "cities", "cities": ["Bath"]}) == []
+    assert await cities({"scope": "worldwide"}) == []
+    no_trade = {**TRADE, "customer_types": [{"id": "law-firms", "need_phrases": ["win cases"]}]}
+    assert await cities(IN_GB, no_trade) == []
 
 
 def test_the_instructions_carry_no_founder_text():

@@ -219,14 +219,26 @@ def _same_story(one: set[str], other: set[str]) -> bool:
     return bool(one and other) and len(one & other) / len(one | other) >= SAME_STORY
 
 
-def best_pages(hits: list[Hit], roles: list[str], limit: int) -> list[Hit]:
+def _story(hit: Hit) -> set[str]:
+    return {w.lower() for w in _TITLE_WORD.findall(hit.title)}
+
+
+def best_pages(
+    hits: list[Hit], roles: list[str], limit: int, taken: list[Hit] | None = None
+) -> list[Hit]:
     """The most promising pages, the search's own order breaking ties. The
-    same news on several sites is read once, and one site never fills the list."""
+    same news on several sites is read once, and one site never fills the list.
+    `taken` are pages already being read: never given again, and counted in
+    both rules."""
     kept: list[Hit] = []
-    stories: list[set[str]] = []
-    hosts: Counter[str] = Counter()
+    taken = taken or []
+    urls = {hit.url for hit in taken}
+    stories = [_story(hit) for hit in taken]
+    hosts: Counter[str] = Counter(hit.host for hit in taken)
     for hit in sorted(hits, key=lambda h: -promise(h, roles)):
-        story = {w.lower() for w in _TITLE_WORD.findall(hit.title)}
+        if hit.url in urls:
+            continue
+        story = _story(hit)
         if len(kept) == limit:
             break
         if hosts[hit.host] >= MAX_PAGES_PER_HOST or any(_same_story(story, s) for s in stories):

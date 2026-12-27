@@ -749,3 +749,21 @@ async def test_each_type_is_shown_its_own_planned_buyers_when_the_founder_gave_o
     assert "buyers: Head of Platform" in model.asked[0]
     assert "buyers: Organizer" in model.asked[0]
     assert "buyers: CTO; CEO" not in model.asked[0]
+
+
+def test_a_company_whose_site_was_not_read_ranks_after_those_that_were():
+    def facts(number: int, name: str, lines: tuple[str, ...]) -> CustomerFacts:
+        found = customer(name).model_copy(update={"rank": number})
+        return CustomerFacts(number, found, lines)
+
+    kept, _, _ = decide(
+        [facts(1, "Unread", ()), facts(2, "Read", (DOCKER,))],
+        [Verdict(number=n, keep=True, fit="possible") for n in (1, 2)],
+        pages={2: [page(DOCKER)]},
+        excluded_kinds=(),
+        max_quote_chars=300,
+        max_proofs=3,
+        giant_staff=2_000,
+    )
+
+    assert [c.name for c in kept] == ["Read", "Unread"]

@@ -17,7 +17,7 @@ from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.jobs import find_people as job
 from app.pipelines.people_search.schemas.plan import SearchPlan
 from tests.people_helpers import TEST_KEY_V1, b64
-from tests.people_search.fakes import PEOPLE, PLAN, FakeModel, OlostepFake
+from tests.people_search.fakes import PLAN, FakeModel, OlostepFake
 from tests.test_research_ownership import API, as_, client, pool  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -61,8 +61,7 @@ async def _pending(db, brief=None, request_id="run-1:0"):
 async def test_end_to_end_brief_job_result(pool, sessions, monkeypatch):  # noqa: F811
     monkeypatch.setattr(people_api, "get_redis_pool", lambda: pool)
     fake = OlostepFake()
-    # The team page is read first, so the event page is page 2.
-    use(monkeypatch, fake, {"people": [p | {"page": 2} for p in PEOPLE]})
+    use(monkeypatch, fake, {"find_pages": True})
     async with client() as c:
         created = await c.post(
             "/v1/people-searches", json={"request_id": "run-1:0", **BRIEF}, headers=as_(API)
@@ -85,9 +84,11 @@ async def test_end_to_end_brief_job_result(pool, sessions, monkeypatch):  # noqa
     assert body["plan"]["roles"] == ["Product Manager"]
     usage = body["usage"]
     assert usage["olostep_credits"] <= PeopleSearchPolicy().max_credits_round0
-    assert usage["olostep_searches"] == fake.count("searches") == 2
+    # Two in the user's own words before the plan, then the plan's two.
+    assert usage["olostep_searches"] == fake.count("searches") == 4
     assert usage["olostep_reads"] == fake.count("scrapes")
-    assert usage["llm_calls"] == 2
+    # The plan, the first page alone, then the other page.
+    assert usage["llm_calls"] == 3
 
 
 async def test_the_plan_retries_on_its_own_budget(sessions, monkeypatch):

@@ -124,7 +124,7 @@ async def test_the_provider_status_shows_counts_and_never_a_key(client, monkeypa
     )
 
     assert reply.status_code == 200
-    olostep, firecrawl, tavily = reply.json()["providers"]
+    olostep, firecrawl, tavily = reply.json()["providers"][:3]
     assert (olostep["name"], olostep["keys"], olostep["answered_today"]) == ("olostep", 3, 1)
     assert (firecrawl["keys"], tavily["keys"], tavily["can_read"]) == (0, 0, False)
     assert "secret" not in reply.text and "fake" not in reply.text

@@ -10,6 +10,8 @@ credits is set aside until the next UTC day, a refused key for a day, and the
 next key is used at once. A provider that is down, refused by its gate or out
 of keys passes the call to the next provider. A spent run budget stops at
 once; a page no provider can read is that page's problem, not the pool's.
+With WEB_FALLBACK_ON_NO_RESULT on, a page one provider cannot read, or a search
+it finds nothing for, is put to one more provider before that answer stands.
 
 Each provider keeps its own breaker, pacing and daily cap (olostep_gate.py)
 and the run's one WebCallBudget counts calls on every provider."""
@@ -36,8 +38,10 @@ from app.domain.web_provider import (
     key_id,
 )
 from app.net.firecrawl import FirecrawlClient
+from app.net.keenable import KeenableClient
 from app.net.olostep import OlostepClient
 from app.net.tavily import TavilyClient
+from app.net.tinyfish import TinyFishClient
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +102,36 @@ def _tavily(*, api_key: str, budget: WebCallBudget, gate: Any, max_attempts: int
     )
 
 
+def _tinyfish(*, api_key: str, budget: WebCallBudget, gate: Any, max_attempts: int) -> WebClient:
+    return TinyFishClient(
+        api_key=api_key,
+        search_url=settings.tinyfish_search_url,
+        fetch_url=settings.tinyfish_fetch_url,
+        budget=budget,
+        timeout_seconds=settings.olostep_timeout_seconds,
+        gate=gate,
+        max_attempts=max_attempts,
+    )
+
+
+def _keenable(*, api_key: str, budget: WebCallBudget, gate: Any, max_attempts: int) -> WebClient:
+    return KeenableClient(
+        api_key=api_key,
+        base_url=settings.keenable_base_url,
+        budget=budget,
+        timeout_seconds=settings.olostep_timeout_seconds,
+        gate=gate,
+        max_attempts=max_attempts,
+    )
+
+
 # Every provider the pool knows. Adding one is a client in app/net/ and a line here.
 PROVIDERS: dict[str, ProviderSpec] = {
     "olostep": ProviderSpec("olostep", can_search=True, can_read=True, build=_olostep),
     "firecrawl": ProviderSpec("firecrawl", can_search=True, can_read=True, build=_firecrawl),
     "tavily": ProviderSpec("tavily", can_search=True, can_read=False, build=_tavily),
+    "tinyfish": ProviderSpec("tinyfish", can_search=True, can_read=True, build=_tinyfish),
+    "keenable": ProviderSpec("keenable", can_search=True, can_read=True, build=_keenable),
 }
 
 
@@ -207,14 +236,24 @@ class WebAccess:
     async def _call(self, action: Action, op: Callable[[WebClient], Awaitable[T]]) -> T:
         names = self.search_providers if action == "search" else self.read_providers
         last: WebError = WebUnavailable("no_usable_key")
+        # The first "nothing here" answer, kept while one more provider is asked.
+        refused: WebRejected | None = None
+        nothing: list[T] = []
+        no_results = 0
         for name in names:
+            if no_results == 2:
+                break
+
             provider = self._shared.providers[name]
             for kid, key in await self._shared.usable(provider):
                 client = self._shared.client(provider, kid, key)
                 try:
                     result = await op(client)
                 except WebBudgetExceeded:
-                    raise
+                    if not no_results:
+                        raise
+                    no_results = 2  # no call left for a second try
+                    break
                 except WebOutOfCredits as exc:
                     await self._shared.set_aside(provider, kid, "empty")
                     last = exc
@@ -225,15 +264,24 @@ class WebAccess:
                     continue
                 except WebRejected as exc:
                     if action == "read":
-                        raise
+                        if not settings.web_fallback_on_no_result:
+                            raise
+                        refused = refused or exc
+                        no_results += 1
                     last = exc
                     break
                 except WebUnavailable as exc:
                     last = exc
                     break
                 await self._shared.count(name)
+                if result == [] and settings.web_fallback_on_no_result:
+                    nothing.append(result)
+                    no_results += 1
+                    break
                 return result
-        raise last
+        if nothing:
+            return nothing[0]
+        raise refused or last
 
 
 def configured_providers() -> list[str]:

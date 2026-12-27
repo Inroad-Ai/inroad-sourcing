@@ -1,9 +1,10 @@
 """Deterministic people extraction from one first-party page.
 Pure: HTML in, typed candidates out - no network, no database, no LLM.
 
-Three methods, in order: JSON-LD Person data, schema.org/Person microdata,
-and repeated cards (two or more sibling elements of the same shape, each
-holding one acceptable name). A lone name block is never a person.
+Four methods, in order: JSON-LD Person data, schema.org/Person microdata,
+repeated cards (two or more sibling elements of the same shape, each
+holding one acceptable name), and repeated lines (two or more names in the
+same kind of element, each followed by a role title). A lone name block is never a person.
 
 Everything doubtful is dropped and counted, never repaired:
 - regions that are someone else's words or chrome (blockquotes, figures,
@@ -33,6 +34,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.element import PreformattedString
 
 from app.domain.people import (
     MAX_EXCERPT_CHARS,
@@ -54,7 +56,7 @@ from app.domain.people_acceptance import (
 )
 from app.domain.people_identity import ChannelCandidate, PersonCandidate
 from app.domain.people_keys import name_key, revision_hash, title_key
-from app.domain.people_titles import has_lexicon_term
+from app.domain.people_titles import has_lexicon_term, names_a_role
 
 
 @dataclass(frozen=True)
@@ -70,11 +72,17 @@ DEFAULT_EXTRACTION_LIMITS = ExtractionLimits()
 
 _REMOVED_TAGS = ("script", "style", "noscript", "template", "svg", "iframe", "form")
 _EXCLUDED_TAGS = ("blockquote", "figure", "nav", "header", "footer", "aside")
+# WordPress marks a whole page "wp-custom-logo", and the content of an ordinary
+# page "post-266 page type-page": neither says what the page is about.
+_PAGE_TAGS = ("html", "body", "main")
+_WORDPRESS_PAGE = "type-page"
 _EXCLUDED_CLASS = re.compile(
-    r"testimonial|quote|review|customer|client|logo|author|byline|speaker|event|"
+    r"testimonial|quote|(?<!p)review|customer|client|logo|author|byline|speaker|(?<!pr)event|"
     r"\bpost\b|post-card|article-card|blog|comment|cookie",
     re.IGNORECASE,
 )
+# A longer line is a sentence about someone, not their title.
+MAX_LINE_TITLE_WORDS = 8
 _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 _EXCLUDED_SECTION = re.compile(
     r"\b(investors?|backed|customers?|clients?|partners?|testimonials?|speakers?|"
@@ -101,6 +109,14 @@ _ARTICLE_TYPES = {"article", "blogposting", "newsarticle", "report", "scholarlya
 _ORGANIZATION_KEYS = ("founder", "founders", "employee", "employees")
 _ROBOTS_META_NAMES = {"robots", "inroadsourcingbot"}
 _SPACES = re.compile(r"\s+")
+# The words of a name that are written small: Chesley van der Veen.
+_NAME_PARTICLES = frozenset(
+    {
+        "af", "al", "am", "av", "bin", "binti", "da", "das", "de", "degli", "del", "della",
+        "den", "der", "di", "do", "dos", "du", "e", "el", "ibn", "la", "le", "los", "ten", "ter",
+        "van", "ver", "vom", "von", "y", "zu", "zum", "zur",
+    }
+)  # fmt: skip
 
 
 class PageCompleteness(StrEnum):
@@ -268,6 +284,8 @@ def _remove_excluded(soup: BeautifulSoup) -> None:
         tag.decompose()
     doomed = []
     for tag in soup.find_all(True):
+        if tag.name in _PAGE_TAGS or _WORDPRESS_PAGE in (tag.get("class") or []):
+            continue
         marker = " ".join(
             [*(tag.get("class") or []), str(tag.get("id") or ""), str(tag.get("role") or "")]
         )
@@ -450,6 +468,8 @@ def _from_microdata(
 
 def _lines(element: Tag) -> Iterator[tuple[str, Tag]]:
     for node in element.descendants:
+        if isinstance(node, PreformattedString):
+            continue  # a comment in the source is not on the page
         if isinstance(node, NavigableString) and not isinstance(node.parent, BeautifulSoup):
             text = _text(str(node))
             if text and isinstance(node.parent, Tag):
@@ -468,7 +488,16 @@ def _is_name_line(text: str, aliases: Collection[str]) -> str | None:
         and any(char.lower() != char.upper() for char in letters)
     ):
         return None  # a cased script written all in lowercase: prose, not a name
-    return accept_name(text, company_aliases=aliases).display_name
+    display = accept_name(text, company_aliases=aliases).display_name
+    if display is None or any(w.islower() and w not in _NAME_PARTICLES for w in display.split()):
+        return None  # "Each of our partners is" starts a sentence
+    return display
+
+
+def _is_about(name: str, title: str) -> bool:
+    """ "Louise is a forensic accountant" is a sentence about Louise Pennington."""
+    words = title.split()
+    return len(words) > 1 and words[0] in name.split() and words[1].islower()
 
 
 def _parse_card(
@@ -507,7 +536,11 @@ def _parse_card(
     if title is None:
         for text, _parent in lines[index + 1 : index + 3]:
             decision = accept_title(text)
-            if decision.title is not None and len(text.split()) < 12:
+            if (
+                decision.title is not None
+                and len(text.split()) < 12
+                and not _is_about(display, decision.title)
+            ):
                 title, title_line = decision.title, text
                 break
     excerpt = _text(f"{name_line} {title_line}")[:MAX_EXCERPT_CHARS]
@@ -566,7 +599,7 @@ def _from_cards(
             kind = _section_kind(members[0])
             if kind is None:
                 continue
-            titled = [found for _, found in accepted if found[1] and has_lexicon_term(found[1])]
+            titled = [found for _, found in accepted if found[1] and names_a_role(found[1])]
             if kind is AffiliationKind.STAFF and len(titled) < 2:
                 continue  # board/advisor sets are named by their heading instead
             counters.card_sets += 1
@@ -574,7 +607,41 @@ def _from_cards(
                 raw = _Raw(display, kind, title, ExtractionMethod.REPEATED_CARD, excerpt)
                 _card_channels(card, company_domain, counters, raw)
                 raws.append(raw)
+    known = {name_key(raw.name) for raw in raws}
+    listed = [r for r in _from_lines(soup, aliases) if name_key(r.name) not in known]
+    counters.card_sets += bool(listed)
+    raws += listed
     _unattributed(soup, raws, company_domain, counters)
+    return raws
+
+
+def _from_lines(soup: BeautifulSoup, aliases: Collection[str]) -> list[_Raw]:
+    """Names each followed at once by a role title, where every name is in the
+    same kind of element: a team page that is not built of cards. Two or more
+    are needed."""
+    lines = list(_lines(soup.body or soup))
+    found: dict[tuple[str, tuple[str, ...]], list[tuple[Tag, str, str, str]]] = {}
+    for (text, parent), (after, _) in zip(lines, lines[1:], strict=False):
+        display = _is_name_line(text, aliases)
+        if display is None or parent.name in ("a", "button", "option", "label"):
+            continue
+        title = accept_title(after).title
+        if title is None or len(title.split()) > MAX_LINE_TITLE_WORDS or not names_a_role(title):
+            continue
+        if _is_about(display, title):
+            continue
+        shape = (parent.name, tuple(sorted(parent.get("class") or [])))
+        found.setdefault(shape, []).append((parent, display, title, _text(f"{text} {after}")))
+    raws: list[_Raw] = []
+    for people in found.values():
+        if len({display for _, display, _, _ in people}) < 2:
+            continue
+        kept = [(_section_kind(tag), name, title, said) for tag, name, title, said in people]
+        raws += [
+            _Raw(name, kind, title, ExtractionMethod.REPEATED_CARD, said[:MAX_EXCERPT_CHARS])
+            for kind, name, title, said in kept
+            if kind is not None
+        ]
     return raws
 
 

@@ -116,6 +116,8 @@ def accept_title(raw: str) -> TitleDecision:
     title = " ".join(raw.split())
     if not 2 <= len(title) <= MAX_TITLE_CHARS:
         return TitleDecision(None, TitleRejection.LENGTH)
+    if not title[0].isalnum() and title[0] != "(":
+        return TitleDecision(None, TitleRejection.SENTENCE)  # ", and we act for ..."
     if len(title.split()) >= 12:
         return TitleDecision(None, TitleRejection.TOKEN_COUNT)
     if _SENTENCE_BREAK.search(title) or (title.endswith(".") and len(title.split()) > 6):
