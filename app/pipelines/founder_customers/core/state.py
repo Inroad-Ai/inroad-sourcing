@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -23,6 +24,12 @@ async def no_preview(customers: list[FoundCustomer]) -> None:
     return None
 
 
+def _known() -> asyncio.Event:
+    event = asyncio.Event()
+    event.set()
+    return event
+
+
 @dataclass
 class SearchState:
     """What the stages read and add to, in order. A stage only appends or
@@ -32,6 +39,16 @@ class SearchState:
     # Set by the plan stage; every later stage searches only what it says.
     plan: SearchPlan | None = None
     competitors: list[FoundCompetitor] = field(default_factory=list)
+    # Clear while the competitor stage runs alongside the stage after it
+    # (core/runner.py). That stage reads them through known_competitors().
+    competitors_known: asyncio.Event = field(default_factory=_known, repr=False, compare=False)
+    # Clear until the competitor stage's web searches are answered. The web
+    # searches alongside wait for it (web_turn()), so the competitor searches
+    # always get their turns at the shared rate limit first.
+    competitors_searched: asyncio.Event = field(default_factory=_known, repr=False, compare=False)
+    # Where the competitor stage's note goes when stages run alongside it:
+    # the notes' length as both started, so theirs never get in ahead.
+    competitor_notes_at: int | None = None
     # Who funded those competitors, read from news and portfolio pages.
     investors: list[FoundInvestor] = field(default_factory=list)
     # What the company searches found, before the one list merges them.
@@ -46,3 +63,11 @@ class SearchState:
     usage: dict[str, Any] = field(default_factory=dict)
     timings: list[dict[str, Any]] = field(default_factory=list)
     preview: Preview = no_preview
+
+    async def known_competitors(self) -> list[FoundCompetitor]:
+        await self.competitors_known.wait()
+        return self.competitors
+
+    async def web_turn(self) -> None:
+        """Waits until the competitor searches have had their turns."""
+        await self.competitors_searched.wait()

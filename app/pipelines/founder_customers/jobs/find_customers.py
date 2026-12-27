@@ -65,6 +65,7 @@ from app.pipelines.founder_customers.steps.companies.sources.web_results import 
 from app.pipelines.founder_customers.steps.investors.portfolios import PortfolioInvestors
 from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
+from app.pipelines.founder_customers.steps.plan.earlier import EarlierSearches
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.services import web_pool
@@ -109,8 +110,14 @@ class _SiteGate(OlostepGate):
     def __init__(self, gate: OlostepGate) -> None:
         self._gate = gate
 
-    async def before_call(self) -> None:
-        await self._gate.before_call()
+    async def before_call(self) -> str | None:
+        return await self._gate.before_call()
+
+    async def release(self, lease: str | None) -> None:
+        await self._gate.release(lease)
+
+    async def rate_limited(self, retry_after_seconds: float | None = None) -> None:
+        await self._gate.rate_limited(retry_after_seconds)
 
     async def record_success(self) -> None:
         await self._gate.record_success()
@@ -281,6 +288,7 @@ def _pipeline(
         people=people,
         investor_search=investor_search,
         portfolios=PortfolioInvestors(_sessions),
+        reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 

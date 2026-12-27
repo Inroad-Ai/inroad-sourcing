@@ -18,6 +18,7 @@ from app.core.rate_gate import (
     RateGateDeadline,
     RateGateDenied,
     RateGateUnavailable,
+    RedisInFlightLimit,
     RedisRateGate,
 )
 from app.core.settings import settings
@@ -207,12 +208,47 @@ async def test_a_cancelled_waiter_does_not_give_its_slot_back(redis, prefix):
     assert after.wait_ms >= 2 * INTERVAL_MS - SLACK_MS - 50  # behind the cancelled slot
 
 
-async def test_a_slot_after_the_deadline_is_refused_and_spent(redis, prefix):
+async def test_cancelled_waiters_give_their_minute_budget_places_back(redis, prefix):
+    """10 calls go out, 10 more are cancelled while they wait their turn: the
+    cancelled ones never went out, so the next call still gets a place."""
+    budget = RateGatePolicy(
+        min_interval=timedelta(milliseconds=50),
+        max_wait=timedelta(seconds=70),
+        cooldown_after_rate_limited=timedelta(milliseconds=400),
+        max_per_minute=20,
+    )
+    g = gate(redis, prefix, budget)
+    for _ in range(10):
+        await g.reserve()
+    waiters = [asyncio.create_task(g.acquire(remaining_seconds=30)) for _ in range(10)]
+    await asyncio.sleep(0.1)
+    for waiter in waiters:
+        waiter.cancel()
+    results = await asyncio.gather(*waiters, return_exceptions=True)
+    assert all(isinstance(r, asyncio.CancelledError) for r in results)
+    assert await redis.llen(g.recent_key) <= 11  # the one whose turn came may stay
+    # Only the spacing the cancelled callers booked is left, not a minute.
+    assert (await g.reserve(within_seconds=2)).wait_ms <= 2_000
+
+
+async def test_a_slot_after_the_deadline_is_refused_without_booking_it(redis, prefix):
     g = gate(redis, prefix)
     await g.reserve()
+    next_free = await redis.get(g.next_free_key)
     with pytest.raises(RateGateDeadline):
         await g.acquire(remaining_seconds=0.05)
-    assert (await g.reserve()).wait_ms >= 2 * INTERVAL_MS - SLACK_MS - 50
+    assert await redis.get(g.next_free_key) == next_free  # nothing booked
+    assert (await g.reserve()).wait_ms <= INTERVAL_MS  # the next caller is not pushed back
+
+
+async def test_a_refusal_past_the_deadline_leaves_the_minute_budget_alone(redis, prefix):
+    g = gate(redis, prefix, BURST)
+    for _ in range(5):
+        await g.reserve()
+    recent = await redis.lrange(g.recent_key, 0, -1)
+    with pytest.raises(RateGateDeadline):  # the sixth waits about a minute, 1 s is left
+        await g.acquire(remaining_seconds=1)
+    assert await redis.lrange(g.recent_key, 0, -1) == recent
 
 
 async def test_acquire_actually_waits_for_the_slot(redis, prefix):
@@ -261,3 +297,368 @@ async def test_the_lua_script_matches_decide_rate_gate(
         return
     assert expected.allowed is True
     assert expected.wait_ms - SLACK_MS <= reservation.wait_ms <= expected.wait_ms
+
+
+# --- a per-minute budget ---------------------------------------------------------------------
+
+BURST = RateGatePolicy(
+    min_interval=timedelta(milliseconds=10),
+    max_wait=timedelta(seconds=70),
+    cooldown_after_rate_limited=timedelta(milliseconds=400),
+    max_per_minute=5,
+)
+TIGHT_BURST = RateGatePolicy(
+    min_interval=timedelta(milliseconds=10),
+    max_wait=timedelta(seconds=1),
+    cooldown_after_rate_limited=timedelta(milliseconds=400),
+    max_per_minute=5,
+)
+
+
+async def test_a_per_minute_budget_lets_a_burst_out_then_holds_the_next_call(redis, prefix):
+    g = gate(redis, prefix, BURST)
+    waits = [(await g.reserve()).wait_ms for _ in range(5)]
+    assert max(waits) <= 4 * 10  # the whole budget goes out together
+    sixth = await g.reserve()
+    # The sixth waits until the first slot is a minute old.
+    assert 60_000 - 4 * 10 - SLACK_MS <= sixth.wait_ms <= 60_000
+
+
+async def test_a_call_past_the_budget_and_max_wait_is_denied_without_reserving(redis, prefix):
+    g = gate(redis, prefix, TIGHT_BURST)
+    for _ in range(5):
+        await g.reserve()
+    recent = await redis.lrange(g.recent_key, 0, -1)
+    with pytest.raises(RateGateDenied):
+        await g.reserve()
+    assert await redis.lrange(g.recent_key, 0, -1) == recent  # denial changed nothing
+
+
+async def test_workers_on_separate_connections_share_one_minute_budget(prefix):
+    clients = [Redis.from_url(settings.redis_url) for _ in range(12)]
+    try:
+        results = await asyncio.gather(
+            *(gate(client, prefix, TIGHT_BURST).reserve() for client in clients),
+            return_exceptions=True,
+        )
+    finally:
+        for client in clients:
+            await client.aclose()
+    assert sum(not isinstance(r, Exception) for r in results) == 5
+    assert all(not isinstance(r, Exception) or isinstance(r, RateGateDenied) for r in results)
+
+
+async def test_with_no_minute_budget_nothing_is_counted(redis, prefix):
+    g = gate(redis, prefix)
+    await g.reserve()
+    assert await redis.exists(g.recent_key) == 0
+
+
+async def test_the_minute_budget_expires_on_its_own(redis, prefix):
+    g = gate(redis, prefix, BURST)
+    await g.reserve()
+    assert 0 < await redis.pttl(g.recent_key) <= 10 + 60_000 + 60_000
+
+
+async def test_corrupt_minute_budget_state_fails_closed(redis, prefix):
+    g = gate(redis, prefix, BURST)
+    await redis.rpush(g.recent_key, *(["garbage"] * 5))
+    with pytest.raises(RateGateUnavailable):
+        await g.reserve()
+
+
+async def test_a_cooldown_can_be_as_long_as_the_provider_asks(redis, prefix):
+    g = gate(redis, prefix)
+    await g.cooldown(timedelta(seconds=7))
+    with pytest.raises(RateGateDenied) as denied:
+        await g.reserve()
+    assert 7_000 - SLACK_MS <= denied.value.retry_after_ms <= 7_000
+
+
+@pytest.mark.parametrize(
+    "recent_offsets",
+    [
+        [],  # nothing sent this minute
+        [-50_000, -40_000, -30_000, -20_000],  # one place left
+        [-50_000, -40_000, -30_000, -20_000, -10_000],  # full: wait for the oldest
+        [-59_900, -40_000, -30_000, -20_000, -10_000],  # full: the oldest frees almost now
+        [-70_000, -50_000, -40_000, -30_000, -20_000, -10_000],  # an old slot no longer counts
+    ],
+)
+async def test_the_lua_script_matches_decide_rate_gate_with_a_minute_budget(
+    redis, prefix, recent_offsets
+):
+    g = gate(redis, prefix, BURST)
+    now = await server_ms(redis)
+    recent = [now + offset for offset in recent_offsets]
+    if recent:
+        await redis.rpush(g.recent_key, *recent)
+    expected = decide_rate_gate(
+        now_ms=now,
+        next_free_ms=None,
+        cooldown_until_ms=None,
+        policy=BURST,
+        recent_slots_ms=recent,
+    )
+    reservation = await g.reserve()
+    assert expected.allowed is True
+    assert expected.wait_ms - SLACK_MS <= reservation.wait_ms <= expected.wait_ms
+
+
+# --- calls open at once ----------------------------------------------------------------------
+
+
+def in_flight(redis, prefix, **kwargs) -> RedisInFlightLimit:
+    kwargs.setdefault("max_in_flight", 3)
+    kwargs.setdefault("lease", timedelta(seconds=30))
+    return RedisInFlightLimit(redis, "olostep", key_prefix=prefix, poll_seconds=0.02, **kwargs)
+
+
+async def test_only_so_many_calls_are_open_at_once_and_a_release_lets_the_next_in(redis, prefix):
+    limit = in_flight(redis, prefix)
+    leases = [await limit.acquire(remaining_seconds=1) for _ in range(3)]
+    waiter = asyncio.create_task(limit.acquire(remaining_seconds=5))
+    await asyncio.sleep(0.1)
+    assert not waiter.done()  # the fourth waits for a place
+    await limit.release(leases[0])
+    assert await asyncio.wait_for(waiter, timeout=1)
+    assert await redis.zcard(limit.key) == 3
+
+
+async def test_no_place_in_time_is_denied(redis, prefix):
+    limit = in_flight(redis, prefix)
+    for _ in range(3):
+        await limit.acquire(remaining_seconds=1)
+    with pytest.raises(RateGateDenied):
+        await limit.acquire(remaining_seconds=0.1)
+    assert await redis.zcard(limit.key) == 3
+
+
+async def test_a_dead_workers_place_frees_on_its_own(redis, prefix):
+    limit = in_flight(redis, prefix, max_in_flight=1, lease=timedelta(milliseconds=200))
+    await limit.acquire(remaining_seconds=1)  # never released
+    assert await limit.acquire(remaining_seconds=1)  # waits out the lease
+    assert 0 < await redis.pttl(limit.key) <= 200
+
+
+class RunsThenHangs:
+    """Redis runs the script, then the reply never arrives: the place is taken
+    in Redis but the caller never learns its lease id."""
+
+    def __init__(self, redis) -> None:
+        self._redis = redis
+        self.ran = asyncio.Event()
+
+    async def eval(self, *args):
+        await self._redis.eval(*args)
+        self.ran.set()
+        await asyncio.sleep(10)
+
+    async def zrem(self, *args):
+        return await self._redis.zrem(*args)
+
+
+async def test_a_reply_lost_after_the_place_was_taken_gives_the_place_back(redis, prefix):
+    limit = RedisInFlightLimit(
+        RunsThenHangs(redis),
+        "olostep",
+        max_in_flight=3,
+        lease=timedelta(seconds=30),
+        timeout_seconds=0.1,
+        key_prefix=prefix,
+    )
+    with pytest.raises(RateGateUnavailable):
+        await limit.acquire(remaining_seconds=1)
+    assert await redis.zcard(limit.key) == 0
+
+
+async def test_a_caller_cancelled_after_the_place_was_taken_gives_it_back(redis, prefix):
+    hanging = RunsThenHangs(redis)
+    limit = RedisInFlightLimit(
+        hanging, "olostep", max_in_flight=3, lease=timedelta(seconds=30), key_prefix=prefix
+    )
+    waiter = asyncio.create_task(limit.acquire(remaining_seconds=1))
+    await asyncio.wait_for(hanging.ran.wait(), timeout=1)
+    assert await redis.zcard(limit.key) == 1  # taken in Redis, not yet known to the caller
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert await redis.zcard(limit.key) == 0
+
+
+async def test_workers_on_separate_connections_share_the_places(prefix):
+    clients = [Redis.from_url(settings.redis_url) for _ in range(8)]
+    try:
+        results = await asyncio.gather(
+            *(in_flight(c, prefix).acquire(remaining_seconds=0.1) for c in clients),
+            return_exceptions=True,
+        )
+    finally:
+        for client in clients:
+            await client.aclose()
+    assert sum(isinstance(r, str) for r in results) == 3
+    assert all(isinstance(r, str | RateGateDenied) for r in results)
+
+
+# --- the web providers' defaults -----------------------------------------------------------------
+
+
+@pytest.fixture
+async def web_keys(redis):
+    async def clear() -> None:
+        for provider in ("olostep", "firecrawl"):
+            keys = [key async for key in redis.scan_iter(f"sourcing:{provider}:rate:*")]
+            if keys:
+                await redis.delete(*keys)
+
+    await clear()
+    yield
+    await clear()
+
+
+def _defaults(monkeypatch, *names: str) -> None:
+    from app.core.settings import Settings
+
+    for name in names:
+        monkeypatch.setattr(settings, name, Settings.model_fields[name].default)
+
+
+OLOSTEP_PACING = (
+    "olostep_min_interval_ms",
+    "olostep_max_calls_per_minute",
+    "olostep_max_in_flight",
+    "olostep_pace_max_wait_seconds",
+    "olostep_rate_limited_cooldown_seconds",
+    "olostep_max_calls_per_day",
+)
+
+
+async def test_twenty_olostep_searches_go_out_together_not_one_every_two_seconds(
+    redis, web_keys, monkeypatch
+):
+    """One customer search fires about 20 searches at once. One every 2 s made
+    them take 40 s; now they all get their turn within seconds, and a call
+    past the minute budget would wait about a minute, past the 40 s it may
+    wait, so it is refused like any call that waits too long."""
+    from app.core.olostep_gate import OlostepGateClosed, provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    budget = settings.olostep_max_calls_per_minute
+    assert budget == 30  # the 30 a minute one call every 2 s gave before
+    paces = [provider_gate(redis, "olostep")._pace for _ in range(budget)]  # type: ignore[union-attr]
+    reservations = await asyncio.gather(*(pace.reserve() for pace in paces))  # type: ignore[union-attr]
+    # 29 gaps of 300 ms: under 9 s, against 58 s at one call every 2 s.
+    assert max(r.wait_ms for r in reservations) <= (budget - 1) * 300
+
+    with pytest.raises(OlostepGateClosed, match="rate_limited"):
+        await provider_gate(redis, "olostep").before_call()  # type: ignore[union-attr]
+    in_flight_key = "sourcing:olostep:rate:olostep:in_flight"
+    assert await redis.zcard(in_flight_key) == 0  # the refused call gave its place back
+
+
+async def test_a_turn_past_the_time_left_after_waiting_for_a_place_books_nothing(
+    redis, web_keys, monkeypatch
+):
+    """Waiting for a place used most of the max wait; a turn that would start
+    after what is left is refused, and must not hold a minute-budget slot."""
+    from app.core.olostep_gate import OlostepGateClosed, provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    pace = gate_._pace
+    await pace.reserve()  # type: ignore[union-attr]
+    # The next turn is 300 ms out; only 100 ms of the wait is left.
+    monkeypatch.setattr(gate_, "_pace_wait", 0.1)
+    recent = await redis.lrange(pace.recent_key, 0, -1)  # type: ignore[union-attr]
+    next_free = await redis.get(pace.next_free_key)  # type: ignore[union-attr]
+    with pytest.raises(OlostepGateClosed, match="rate_limited"):
+        await gate_.before_call()
+    assert await redis.lrange(pace.recent_key, 0, -1) == recent  # type: ignore[union-attr]
+    assert await redis.get(pace.next_free_key) == next_free  # type: ignore[union-attr]
+
+
+async def test_olostep_keeps_at_most_six_calls_open(redis, web_keys, monkeypatch):
+    from app.core.olostep_gate import provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    monkeypatch.setattr(settings, "olostep_min_interval_ms", 1)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    leases = [await gate_.before_call() for _ in range(6)]
+    seventh = asyncio.create_task(gate_.before_call())
+    await asyncio.sleep(0.4)
+    assert not seventh.done()
+    await gate_.release(leases[0])
+    assert await asyncio.wait_for(seventh, timeout=2)
+
+
+async def test_a_rate_limited_olostep_pauses_ten_seconds(redis, web_keys, monkeypatch):
+    from app.core.olostep_gate import provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    await gate_.rate_limited()
+    with pytest.raises(RateGateDenied) as denied:
+        await gate_._pace.reserve()  # type: ignore[union-attr]
+    assert 10_000 - SLACK_MS <= denied.value.retry_after_ms <= 10_000
+
+
+async def test_one_olostep_429_waits_out_the_cooldown_instead_of_failing_the_next_calls(
+    redis, web_keys, monkeypatch
+):
+    """One 429 with no Retry-After starts the cooldown. Its retry and the 8
+    calls after it wait the cooldown out and then go out; none is refused."""
+    import httpx
+
+    from app.core.olostep_gate import provider_gate
+    from app.domain.olostep import OlostepCallBudget
+    from tests.test_olostep import Api, scrape_reply
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    monkeypatch.setattr(settings, "olostep_rate_limited_cooldown_seconds", 1)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    api = Api(httpx.Response(429), *(scrape_reply("# Acme") for _ in range(9)))
+    client = api.client(OlostepCallBudget(20), gate=gate_)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    first = await client.scrape("https://acme.com/")
+    rest = await asyncio.gather(*(client.scrape(f"https://acme.com/{i}") for i in range(8)))
+    await client.aclose()
+    assert first == "# Acme" and rest == ["# Acme"] * 8
+    assert len(api.requests) == 10  # the 429, its retry and 8 more
+    assert loop.time() - started >= 1 - SLACK_MS / 1000  # the cooldown was waited out
+
+
+async def test_a_cooldown_longer_than_the_max_wait_is_still_refused(redis, web_keys, monkeypatch):
+    from app.core.olostep_gate import OlostepGateClosed, provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    await gate_.rate_limited(retry_after_seconds=60)
+    monkeypatch.setattr(gate_, "_pace_wait", 0.5)
+    with pytest.raises(OlostepGateClosed, match="rate_limited"):
+        await gate_.before_call()
+    assert await redis.zcard("sourcing:olostep:rate:olostep:in_flight") == 0
+
+
+async def test_firecrawl_keeps_todays_spacing_with_no_minute_budget_or_cap(
+    redis, web_keys, monkeypatch
+):
+    from app.core.olostep_gate import provider_gate
+
+    _defaults(monkeypatch, "firecrawl_min_interval_ms")
+    gate_ = provider_gate(redis, "firecrawl")
+    assert gate_ is not None and gate_._in_flight is None
+    pace = gate_._pace
+    assert (await pace.reserve()).wait_ms == 0
+    second = await pace.reserve()
+    assert 6_000 - SLACK_MS <= second.wait_ms <= 6_000
+    assert await redis.exists(pace.recent_key) == 0
+    await gate_.rate_limited()
+    with pytest.raises(RateGateDenied) as denied:
+        await pace.reserve()
+    assert denied.value.retry_after_ms <= 2_000  # today's 2 s

@@ -7,14 +7,35 @@ result; its half is `inroad-api/app/pipelines/founder_customers/`.
 
 ## The steps
 
-They run in the order listed in `core/steps.py`.
+They run in the order listed in `core/steps.py`, with one overlap: step 4 starts
+together with step 3 (`core/runner.py`), because most of its searches need only the
+plan. Each part waits for the competitors only where it reads them
+(`state.known_competitors()`, or `context.competitors()` in a company source):
+
+| Waits for the competitors | Starts right after the plan |
+|---|---|
+| Competitors' customer pages (4.1); then the one call that reads them with the web results | Web search results for company types (4.2), once step 3's searches are answered |
+| Job boards (company discovery leaves out the competitors' websites) | GitHub |
+| Saved data (job and HN posts that name a competitor) | Reading places from Overture Maps (the competitor names only filter the result) |
+| Investors (4d) | Groups and people (4c), once step 3's searches are answered |
+
+Step 4's own web searches (4.2 and 4c) also wait until step 3's competitor
+searches are answered (`state.web_turn()`, or `context.web_turn()` in a company
+source), so at the shared Olostep limit the competitor searches always get their
+turns first and are never refused for a customer search. Everything else in step 4
+(saved data, GitHub, Overture Maps) starts right away, and the competitor step's
+model call still runs while step 4 searches. Step 3 lets them go however it ends:
+reused, without web search, or failing.
+
+Results do not depend on which part ends first: sources keep their listed order, and
+the competitor step's note and timing keep their place before step 4's.
 
 | Step | What it does | Folder | Model calls |
 |---|---|---|---|
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
 | 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
-| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
-| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time | `steps/gather/` | |
+| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 (0 on a repeat search) |
+| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
@@ -25,6 +46,30 @@ They run in the order listed in `core/steps.py`.
 
 Naming a person is the second half of step 7 and lives in `inroad-api`
 (`services/buyers.py` there). Step 8, their email address, is there too (`services/emails.py`).
+
+## A repeat search
+
+When a founder searches again for the same product, step 3 reads the
+competitors back from the latest earlier search instead of searching the web
+for them again (`core/reuse.py`, read by `steps/plan/earlier.py`). It still
+reports started and done, and takes about 0 ms. Step 2 always makes a new
+plan: a repeat search is often a founder asking for more, and the same
+customer queries would bring back the companies already found. Reuse happens
+only when all of these hold:
+
+- the earlier search belongs to the same caller (`caller_service`);
+- its brief has exactly the same `product`, `customer_types` and `where`.
+  `already_found` and `exclude` may differ: step 3 never reads them;
+- it completed less than `reuse_competitors_days` ago (1, `core/policy.py`),
+  so a bad competitor list is searched again the next day;
+- its plan was made by the model, not the fallback, and it found at least one
+  competitor;
+- it did not reuse an earlier search itself, so the day counts from when the
+  competitors were really searched.
+
+The result's `usage` says `reused_from` (the earlier search's id) and
+`reused_competitors`. Anything in doubt, a database error included, means
+step 3 runs as usual.
 
 ## What is in each folder
 

@@ -229,7 +229,10 @@ async def test_a_rate_limit_is_not_counted_as_an_outage():
         async def record_success(self) -> None:
             return None
 
-        async def rate_limited(self) -> None:
+        async def rate_limited(self, retry_after_seconds=None) -> None:
+            return None
+
+        async def release(self, lease) -> None:
             return None
 
     gate = Gate()

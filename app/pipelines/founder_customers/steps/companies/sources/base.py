@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -10,6 +11,10 @@ from app.pipelines.founder_customers.schemas.customer_search import (
 )
 from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
 from app.pipelines.founder_customers.steps.companies.leads import Lead
+
+
+async def _go_now() -> None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -26,12 +31,15 @@ class CompanyType:
 class LeadContext:
     brief: CustomerSearchBrief
     types: list[CompanyType]
-    competitors: list[FoundCompetitor]
+    # Waits for the competitor stage, which runs while the sources start.
+    competitors: Callable[[], Awaitable[list[FoundCompetitor]]]
     # ISO codes when the founder named countries; empty means anywhere.
     countries: list[str]
     policy: CustomerSearchPolicy
     # Which searches the plan turned on; every source checks it before it runs.
     plan: SearchPlan = field(default_factory=SearchPlan)
+    # Waits for the competitor searches' turns; a web search source awaits it first.
+    web_turn: Callable[[], Awaitable[None]] = field(default=_go_now)
 
 
 class LeadSource(Protocol):
