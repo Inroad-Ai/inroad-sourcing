@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +15,13 @@ from app.pipelines.founder_customers.schemas.customer_search import (
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.steps.companies.leads import Lead
 from app.pipelines.founder_customers.steps.research.page_text import PageText
+
+# Shows customers already checked while the search still runs (core/runner.py).
+Preview = Callable[[list[FoundCustomer]], Awaitable[None]]
+
+
+async def no_preview(customers: list[FoundCustomer]) -> None:
+    return None
 
 
 def _known() -> asyncio.Event:
@@ -54,6 +62,7 @@ class SearchState:
     notes: list[str] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     timings: list[dict[str, Any]] = field(default_factory=list)
+    preview: Preview = no_preview
 
     async def known_competitors(self) -> list[FoundCompetitor]:
         await self.competitors_known.wait()

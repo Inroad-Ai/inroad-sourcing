@@ -118,6 +118,11 @@ class CustomerSearchPolicy:
     # One model call decides this many customers; more are split evenly
     # into two calls that run at the same time.
     decide_batch: int = 60
+    # The best this many customers are read and decided first, and shown while
+    # the rest are read, so the founder sees checked customers sooner. As many
+    # as people_at_once, so their people are read in one round. Used only when
+    # the rest still fit one call: never more than two calls, as above. 0 is off.
+    first_wave: int = 8
     max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
     max_chars_per_customer: int = 900
     decide_max_input: int = 90_000  # bytes, about 25,000 tokens

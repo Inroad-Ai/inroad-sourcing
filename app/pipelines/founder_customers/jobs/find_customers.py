@@ -25,7 +25,7 @@ from app.llm.factory import structured_provider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
 from app.net.web_access import WebAccess
-from app.pipelines.founder_customers.core import progress
+from app.pipelines.founder_customers.core import live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     CUSTOMER_SEARCH_MAX_ATTEMPTS,
@@ -41,7 +41,10 @@ from app.pipelines.founder_customers.core.runner import (
 )
 from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
-from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+)
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -319,9 +322,13 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await progress.append(redis, search_id, event)
 
+    async def show(customers: list[FoundCustomer]) -> None:
+        if redis is not None:
+            await live.save(redis, search_id, claim.attempt, customers)
+
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report)
+            state = await pipeline.run(brief, on_progress=report, on_customers=show)
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)
         return

@@ -104,6 +104,15 @@ place to start reading.
 If the model is unavailable, the list is kept and the result says it was not
 checked.
 
+The best 8 (`first_wave`) are read and decided first, while the rest are
+still being read. The ones kept are shown at once, with their ways to reach
+them (`core/live.py`, in Redis per search and attempt). While the search is
+`running`, the status read returns them as `customers`; when it completes,
+the final list over every customer replaces them. A list that fits one call
+with room for the first wave makes two calls instead of one; a list that
+already needs two calls has no first wave. Saving the early list never fails
+a search.
+
 ## Rules that decide what a customer is shown
 
 - **Job boards** (`steps/companies/sources/discovery.py`): a post that fits a
