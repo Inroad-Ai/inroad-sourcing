@@ -4,14 +4,19 @@ a role, choosing by place, and the free ways to show who owns a board."""
 from __future__ import annotations
 
 import time
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.ats.normalize import build_job
 from app.discovery.board_identity import board_page_url, declared_site, likely_sites, own_board_refs
 from app.discovery.company_candidates import (
+    OUT_OF_REACH,
     build_wide_queries,
     candidate_from_hit,
+    choice_order,
+    out_of_reach,
     place_fit,
     relevant_title,
     role_closeness,
@@ -64,6 +69,21 @@ def _job(title, *locations, job_id="1", workplace=None):
         ("Chef(fe) d’équipe, Software", "Sous Chef", False),
         ("Chef de l'ingénierie", "Sous Chef", False),
         ("Engineer II", "Engineer", True),
+        ("Full Stack Developer", "Frontend Engineer", True),
+        ("Backend Engineer", "Full Stack Engineer", True),
+        ("Backend Engineer", "Frontend Engineer", False),
+        # Real openings of 2026-12-27: one field under many names...
+        ("AI Engineer / AI Automation Specialist", "Machine Learning Engineer", True),
+        ("AI Research Engineer (Multi-Modal Agents)", "Machine Learning Engineer", True),
+        ("AI Inference Engineer QVAC (100% remote Worldwide)", "Machine Learning Engineer", True),
+        ("AI Product Engineer", "Machine Learning Engineer", False),
+        ("Senior Computer Vision Engineer", "Machine Learning Engineer", True),
+        ("Senior Applied Scientist - Demand Forecast", "Data Scientist", True),
+        # ...and others that only share a word with it.
+        ("Learning and Development Specialist", "Machine Learning Engineer", False),
+        ("IP and Data Privacy Counsel", "Data Scientist", False),
+        ("Data Operations Manager", "Data Scientist", False),
+        ("AI-Augmented QA Engineer", "AI Engineer", False),
     ],
 )
 def test_a_title_matches_on_the_words_that_name_the_role(title, role, relevant):
@@ -79,13 +99,72 @@ def test_the_closer_title_scores_higher():
     assert scores == sorted(scores, reverse=True) and scores[-1] == 0
 
 
+def test_an_exact_machine_learning_title_beats_a_related_one():
+    roles = ("Machine Learning Engineer",)
+    scores = [
+        role_closeness(t, roles)
+        for t in ("Machine Learning Engineer", "Machine Learning Lead", "Data Scientist")
+    ]
+    assert scores == sorted(scores, reverse=True) and len(set(scores)) == 3
+
+
+def test_an_old_job_is_chosen_only_when_there_is_no_newer_one():
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+
+    def order(title, days, place):
+        posted = None if days is None else now - timedelta(days=days)
+        job = replace(_job(title, "Remote"), posted_at=posted)
+        return choice_order(job, ("Backend Engineer",), place, now=now)
+
+    exact_but_old = order("Backend Engineer", 91, 0.5)
+    related, exact = order("Software Engineer", 90, 0.25), order("Backend Engineer", 60, 0.25)
+    newer = order("Backend Engineer", 5, 0.25)
+    assert exact_but_old < related < exact < newer
+    assert order("Backend Engineer", None, 0.5) > newer  # no date is not old
+
+
+REMOTE, ONSITE = WorkplaceType.REMOTE, WorkplaceType.ONSITE
+
+
+@pytest.mark.parametrize(
+    ("job", "wants", "lost"),
+    [
+        (_job("X", "Poland", workplace=REMOTE), {"remote": True}, True),
+        (_job("X", "Pakistan", workplace=REMOTE), {"remote": True}, False),
+        (_job("X", "Karachi", workplace=REMOTE), {"remote": True}, False),
+        (_job("X", "Poland", "Pakistan", workplace=REMOTE), {"remote": True}, False),
+        # The posting leaves it open: the fit check decides.
+        (_job("X", "Remote", workplace=REMOTE), {"remote": True}, False),
+        (_job("X", "Remote - EMEA, London", workplace=REMOTE), {"remote": True}, False),
+        (_job("X (Remote, International)", "Spain", workplace=REMOTE), {"remote": True}, False),
+        # The other way of working.
+        (_job("X", "Karachi, Pakistan", workplace=ONSITE), {"remote": True}, True),
+        (_job("X", "Karachi, Pakistan", workplace=REMOTE), {"onsite": True}, True),
+        (_job("X", "Karachi, Pakistan"), {"onsite": True}, False),
+        (_job("X", "Karachi, Pakistan", workplace=ONSITE), {"onsite": True}, False),
+        (_job("X", "Austin, United States", workplace=ONSITE), {"onsite": True}, True),
+        # Someone moving can take a job anywhere.
+        (_job("X", "Poland", workplace=ONSITE), {"remote": True, "relocation": True}, False),
+    ],
+)
+def test_a_job_is_out_of_reach_only_when_the_posting_says_so(job, wants, lost):
+    request = DiscoveryRequest(roles=("X",), locations=("Karachi", "Pakistan"), **wants)
+    assert out_of_reach(job, request) is lost
+    assert (place_fit(job, request) == OUT_OF_REACH) is lost
+
+
+def test_nothing_is_out_of_reach_when_the_home_country_is_not_known():
+    job = _job("X", "Poland", workplace=REMOTE)
+    assert not out_of_reach(job, DiscoveryRequest(roles=("X",), remote=True))
+
+
 def test_place_fit_prefers_the_city_then_the_country():
     request = DiscoveryRequest(roles=("X",), locations=("London", "United Kingdom"), onsite=True)
     fits = [
         place_fit(_job("X", place), request)
         for place in ("London, UK", "Bristol, United Kingdom", "Austin, United States")
     ]
-    assert fits == [0.5, 0.25, 0.0]
+    assert fits == [0.5, 0.25, OUT_OF_REACH]
     moving = DiscoveryRequest(
         roles=("X",),
         locations=("Karachi", "Pakistan"),
@@ -95,10 +174,10 @@ def test_place_fit_prefers_the_city_then_the_country():
     assert place_fit(_job("X", "Leeds, United Kingdom"), moving) == 0.25
     assert place_fit(_job("X", "Milwaukee, WI"), moving) == 0.0  # "uk" inside a word
     remote = DiscoveryRequest(roles=("X",), locations=("Karachi", "Pakistan"), remote=True)
-    home, away = (
-        _job("X", p, workplace=WorkplaceType.REMOTE) for p in ("Pakistan", "United States")
+    home, open_to_all, away = (
+        _job("X", p, workplace=REMOTE) for p in ("Pakistan", "Remote", "United States")
     )
-    assert place_fit(home, remote) > place_fit(away, remote) > 0
+    assert place_fit(home, remote) > place_fit(open_to_all, remote) > 0 > place_fit(away, remote)
 
 
 def test_plain_uk_is_a_country():

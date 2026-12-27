@@ -73,11 +73,14 @@ def test_every_role_is_searched_in_the_city_before_the_country():
     ]
 
 
-def test_remote_starts_with_jobs_open_to_the_persons_country():
+def test_remote_asks_only_for_jobs_open_to_the_persons_country():
     request = DiscoveryRequest(roles=("Designer",), locations=("Karachi", "Pakistan"), remote=True)
     assert [_params(url) for url in live_jobs.workable_urls(request)] == [
         {"query": "Designer", "workplace": "remote", "location": "Pakistan"},
-        {"query": "Designer", "workplace": "remote"},
+    ]
+    unknown = DiscoveryRequest(roles=("Designer",), remote=True)
+    assert [_params(url) for url in live_jobs.workable_urls(unknown)] == [
+        {"query": "Designer", "workplace": "remote"}
     ]
 
 
@@ -205,6 +208,40 @@ async def test_each_employer_is_one_proven_candidate_with_its_closest_job_first(
     assert [job.title for job in by_domain["leedsth.nhs.uk"].alternatives] == ["Staff Nurse"]
     assert all(c.resolution is Resolution.BOARD_SITE_LINK for c in found)
     assert {(c.origin, c.verified_via) for c in found} == {("live_jobs", "ats_proof")}
+
+
+async def test_a_second_page_is_read_and_jobs_out_of_reach_are_left_out():
+    def job(job_id, country, site, title="Designer"):
+        place = {"city": "", "subregion": "", "countryName": country}
+        return _workable(job_id, title, website=site, location=place, workplace="remote")
+
+    first = {
+        "jobs": [job("1", "Pakistan", "https://one.org"), job("2", "Poland", "https://two.org")],
+        "nextPageToken": "abc=/+",
+    }
+    second = {"jobs": [job("3", "Pakistan", "https://three.org")], "nextPageToken": "more"}
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = _params(str(request.url))
+        asked.append(params.get("pageToken"))
+        body = second if "pageToken" in params else first
+        return streaming_response(
+            200, content=json.dumps(body).encode(), headers={"content-type": "application/json"}
+        )
+
+    found = await _search(
+        handler,
+        DiscoveryRequest(roles=("Designer",), locations=("Karachi", "Pakistan"), remote=True),
+    )
+
+    assert [c.domain for c in found] == ["one.org", "three.org"]
+    assert asked == [None, "abc=/+"]  # one page more, never a third
+
+
+@pytest.mark.parametrize("body", [b"<html>", b"[]", b"{}", b'{"nextPageToken": 5}'])
+def test_no_second_page_without_a_token(body):
+    assert live_jobs.workable_next_page("https://x.example/?q=1", body) is None
 
 
 async def test_someone_moving_has_every_advert_read_for_its_own_visa_line():

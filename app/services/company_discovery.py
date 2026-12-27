@@ -29,10 +29,10 @@ from app.discovery.company_candidates import (
     build_queries,
     build_wide_queries,
     candidate_from_hit,
+    choice_order,
     name_domains_from_hits,
     place_fit,
     resolution_query,
-    role_closeness,
 )
 from app.discovery.visa_statement import relocation_support, visa_sponsorship
 from app.domain.company_discovery import (
@@ -429,14 +429,16 @@ class CompanyDiscoveryService:
         self._rejected[reason.value] = self._rejected.get(reason.value, 0) + 1
 
 
-def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, float]:
-    """(has an open posting, how well its best one fits the role and place)."""
+def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, bool, float]:
+    """(has an open posting, a recent one, how well its best one fits the role
+    and place)."""
     if candidate.posting is None:
-        return False, 0.0
-    return True, max(
-        role_closeness(job.title, request.roles) + place_fit(job, request)
+        return False, False, 0.0
+    recent, fit, _posted = max(
+        choice_order(job, request.roles, place_fit(job, request))
         for job in (candidate.posting, *candidate.alternatives)
     )
+    return True, recent, fit
 
 
 def _key(candidate: Candidate) -> str:
