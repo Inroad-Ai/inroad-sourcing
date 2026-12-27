@@ -6,8 +6,13 @@ request URLs and parses bodies.
   website its company set on its own Workable account.
 - NHS Jobs' public vacancy search (jobs.nhs.uk), offered for other sites to
   reuse. The listing names the employer; the advert page links its website.
+- Himalayas' public jobs API (himalayas.app/api): remote jobs by the country
+  they are open to. It names the employer but not its website, so each job
+  still has to be found on the employer's own board. Its terms: show its own
+  link for the job, unchanged, name Himalayas, and pass the jobs to no other
+  site.
 
-No key for either. Checked live on 2026-12-27; robots.txt allows both."""
+No key for any. Checked live on 2026-12-27; robots.txt allows all three."""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -22,7 +28,7 @@ import defusedxml.ElementTree as safe_et
 
 from app.ats.normalize import build_job, html_to_text, parse_iso_datetime
 from app.discovery.board_identity import company_domain
-from app.discovery.company_candidates import place_fit, role_closeness
+from app.discovery.company_candidates import choice_order, out_of_reach, place_fit, relevant_title
 from app.domain.company_discovery import DiscoveryRequest
 from app.domain.job_board import NormalizedJob, WorkplaceType
 from app.utils.countries import country_code
@@ -30,9 +36,14 @@ from app.utils.countries import country_code
 WORKABLE_HOST = "jobs.workable.com"
 NHS_HOST = "www.jobs.nhs.uk"
 NHS_ADVERT_HOST = "beta.jobs.nhs.uk"
+HIMALAYAS_HOST = "himalayas.app"
 MAX_WORKABLE_SEARCHES = 6
+# Its answers hold 20 jobs; the next 20 are read for the first searches only.
+MAX_WORKABLE_SECOND_PAGES = 3
 MAX_NHS_ROLES = 3
 _NHS_PAGES = (1, 2)  # 10 jobs each
+MAX_HIMALAYAS_ROLES = 3
+_HIMALAYAS_PAGES = (1, 2)  # 20 jobs each
 
 _WORKPLACES = {
     "remote": WorkplaceType.REMOTE,
@@ -48,7 +59,10 @@ class LiveJob:
     job: NormalizedJob
     company: str
     # None when the listing does not give it (NHS Jobs: on the advert page).
+    # None too when only the employer's own board can show it (Himalayas).
     domain: str | None
+    # The site's own short name for the employer (Himalayas).
+    slug: str | None = None
 
 
 class LiveJobsParseError(ValueError):
@@ -76,10 +90,13 @@ def _places(request: DiscoveryRequest) -> list[dict[str, str]]:
         if country:
             places.append({"location": country})
     if request.remote:
-        # Remote and open to the person's country first, then remote anywhere.
-        if country:
+        # Every remote job there is filed under the country it is open to (160
+        # of 160 on 2026-12-27), so a search naming none only brings jobs in
+        # other countries: for someone whose country is not known.
+        if country and country_code(country):
             places.append({"workplace": "remote", "location": country})
-        places.append({"workplace": "remote"})
+        else:
+            places.append({"workplace": "remote"})
     if request.relocation:
         places += [{"location": place} for place in request.relocation_places] or [{}]
     return places or [{}]
@@ -104,6 +121,66 @@ def nhs_urls(request: DiscoveryRequest) -> list[str]:
     ]
 
 
+def himalayas_urls(request: DiscoveryRequest) -> list[str]:
+    """Remote jobs only. `country` also brings the jobs open worldwide."""
+    if not request.remote:
+        return []
+    home = country_code(request.locations[-1]) if request.locations else None
+    place = {"country": home} if home else {"worldwide": "true"}
+    return [
+        f"https://{HIMALAYAS_HOST}/jobs/api/search?{urlencode({'q': role, **place, 'page': page})}"
+        for page in _HIMALAYAS_PAGES
+        for role in request.roles[:MAX_HIMALAYAS_ROLES]
+    ]
+
+
+def parse_himalayas(body: bytes, *, home: str | None = None) -> list[LiveJob]:
+    """`home`: the country searched for, kept first among the many a job may
+    be open to."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise LiveJobsParseError("unexpected Himalayas body") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+        raise LiveJobsParseError("unexpected Himalayas body")
+    return [found for raw in payload["jobs"] if (found := _himalayas_job(raw, home)) is not None]
+
+
+def _himalayas_job(raw: Any, home: str | None) -> LiveJob | None:
+    if not isinstance(raw, dict):
+        return None
+    company, slug, url = (raw.get(k) for k in ("companyName", "companySlug", "applicationLink"))
+    if not (isinstance(company, str) and isinstance(slug, str) and isinstance(url, str)):
+        return None
+    if not (company.strip() and slug):
+        return None
+    if urlsplit(url).hostname != HIMALAYAS_HOST:
+        return None
+    expires = _moment(raw.get("expiryDate"))
+    if expires is not None and expires <= datetime.now(UTC):
+        return None
+    given = raw.get("locationRestrictions")
+    countries = [c for c in given if isinstance(c, str)] if isinstance(given, list) else []
+    countries.sort(key=lambda name: home is None or country_code(name) != home)
+    job = build_job(
+        external_id=str(raw.get("guid") or url),
+        title=raw.get("title"),
+        source_url=url,
+        locations=countries or ["Worldwide"],
+        workplace=WorkplaceType.REMOTE,
+        posted_at=_moment(raw.get("pubDate")),
+        description=raw.get("description"),
+    )
+    return LiveJob(job, company.strip(), None, slug) if job else None
+
+
+def _moment(value: Any) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(value, UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def parse_workable(body: bytes) -> list[LiveJob]:
     try:
         payload = json.loads(body)
@@ -112,6 +189,18 @@ def parse_workable(body: bytes) -> list[LiveJob]:
     if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
         raise LiveJobsParseError("unexpected Workable body")
     return [found for raw in payload["jobs"] if (found := _workable_job(raw)) is not None]
+
+
+def workable_next_page(url: str, body: bytes) -> str | None:
+    """The search after `url`'s answer `body`, when it has more jobs."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    token = payload.get("nextPageToken") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token:
+        return None
+    return f"{url}&{urlencode({'pageToken': token})}"
 
 
 def _workable_job(raw: Any) -> LiveJob | None:
@@ -181,16 +270,16 @@ def with_nhs_advert(found: LiveJob, page: str) -> LiveJob | None:
 
 
 def closest(jobs: Iterable[LiveJob], request: DiscoveryRequest) -> list[LiveJob]:
-    """The jobs for a searched role, each once: where the person asked to work
-    first, then the closest title, then the newest."""
+    """The jobs for a searched role that the person could take, each once, the
+    best first (choice_order)."""
     unique = {found.job.source_url: found for found in jobs}
-    scored = [(role_closeness(f.job.title, request.roles), f) for f in unique.values()]
-    kept = [(score, f) for score, f in scored if score > 0]
+    kept = [
+        found
+        for found in unique.values()
+        if relevant_title(found.job.title, request.roles) and not out_of_reach(found.job, request)
+    ]
     kept.sort(
-        key=lambda item: (
-            item[0] + place_fit(item[1].job, request),
-            item[1].job.posted_at.timestamp() if item[1].job.posted_at else 0.0,
-        ),
+        key=lambda found: choice_order(found.job, request.roles, place_fit(found.job, request)),
         reverse=True,
     )
-    return [f for _, f in kept]
+    return kept

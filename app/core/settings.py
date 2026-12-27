@@ -14,6 +14,10 @@ from app.domain.people_suppression import Keyring, SuppressionUnavailableError
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
+# The only OpenAI models sourcing runs. gpt-4o and gpt-4.1 shut down in the
+# API on 14 January 2027.
+OPENAI_MODELS = frozenset({"gpt-6-luna"})
+
 
 class PeopleSettingsError(RuntimeError):
     """People settings that must stop the process. Carries no values."""
@@ -53,7 +57,8 @@ class Settings(BaseSettings):
     # app/llm/modelscope_provider.py). Keys are SecretStr, never logged; no
     # model default, same as GEMINI_MODEL - name one your key can use.
     openai_api_key: SecretStr = SecretStr("")
-    openai_model: str = "gpt-4o-mini"
+    # Must be in OPENAI_MODELS. Runs with reasoning off (app/llm/openai_provider.py).
+    openai_model: str = "gpt-6-luna"
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = ""
     modelscope_api_key: SecretStr = SecretStr("")
@@ -284,6 +289,9 @@ class Settings(BaseSettings):
     # Free live job searches (app/services/live_job_search.py): Workable's public
     # job search and NHS Jobs. No key. Off: neither is asked.
     live_job_search_enabled: bool = True
+    # Himalayas' remote jobs beside them, only those also open on the
+    # employer's own job board. Shown with Himalayas' link, as its terms ask.
+    himalayas_job_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     # People evidence. All off, and
@@ -305,7 +313,9 @@ class Settings(BaseSettings):
     people_read_callers: list[str] = Field(default_factory=list)
     # Per-caller request quotas (gate P4), keyed by the authenticated
     # service. Fixed windows in Redis; Redis unavailable refuses (503).
-    people_quota_run_requests_per_hour: int = Field(default=10, ge=1, le=1000)
+    # For everyone together: one "meet people" search reads up to 5 company
+    # team pages a round, so 10 an hour was two searches for all users.
+    people_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     people_quota_status_requests_per_minute: int = Field(default=60, ge=1, le=6000)
     people_quota_read_requests_per_minute: int = Field(default=30, ge=1, le=6000)
     # Runs pending or running at once, across all callers. Each run is one
@@ -319,13 +329,16 @@ class Settings(BaseSettings):
     # Research callers, same rules as the people allow-lists above.
     research_collect_callers: list[str] = Field(default_factory=list)
     research_read_callers: list[str] = Field(default_factory=list)
-    research_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    # For everyone together. inroad-api gives each person 10 an hour, so 10
+    # people can use all of theirs.
+    research_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     research_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
     # Company-signal callers, same rules again. Signal reads are shared public
     # data, but only an authenticated, listed service may read them.
     signal_collect_callers: list[str] = Field(default_factory=list)
     signal_read_callers: list[str] = Field(default_factory=list)
-    signal_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    # For everyone together, one per company researched, so as many as above.
+    signal_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     signal_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
     signal_quota_read_requests_per_minute: int = Field(default=60, ge=1, le=6000)
 
@@ -334,6 +347,12 @@ class Settings(BaseSettings):
         # Raises ServiceAuthSettingsError (not ValueError) so pydantic cannot
         # wrap it with the input attached.
         parse_trusted_issuers(self.service_auth_trusted_issuers)
+        return self
+
+    @model_validator(mode="after")
+    def _openai_model_is_supported(self) -> Settings:
+        if self.openai_model not in OPENAI_MODELS:
+            raise ValueError(f"OPENAI_MODEL must be one of {sorted(OPENAI_MODELS)}")
         return self
 
     @model_validator(mode="after")

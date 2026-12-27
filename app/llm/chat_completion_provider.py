@@ -139,8 +139,13 @@ class ChatCompletionProvider:
 
     def _extra_create_kwargs(self) -> dict[str, Any]:
         """Extra request fields only one provider's SDK needs. Empty except
-        ModelScope, which disables reasoning here."""
+        ModelScope (disables reasoning) and OpenAI (reasoning_effort)."""
         return {}
+
+    def _output_limit_kwargs(self) -> dict[str, Any]:
+        """The output cap, under the name this provider accepts. OpenAI
+        overrides it: its current models refuse max_tokens."""
+        return {"max_tokens": self._max_output_tokens}
 
     def _extra_usage_fields(self) -> dict[str, Any]:
         """Extra fields only one provider logs. Empty except ModelScope."""
@@ -200,7 +205,7 @@ class ChatCompletionProvider:
                     {"role": "system", "content": system_message},
                     {"role": "user", "content": user_message},
                 ],
-                max_tokens=self._max_output_tokens,
+                **self._output_limit_kwargs(),
                 response_format={"type": "json_object"},
                 **self._extra_create_kwargs(),
             )

@@ -18,6 +18,7 @@ Anything else - articles, aggregator pages, social posts - is ignored."""
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from app.ats.detector import detect_board
@@ -615,6 +616,21 @@ _SOFTWARE_WORDS = frozenset(
 )  # fmt: skip
 _SOFTWARE_JOBS = frozenset({"developer", "engineer", "programmer"})
 _SHORT_ROLE_WORDS = frozenset({"ai", "ml", "qa", "hr", "ui", "ux", "it"})
+# One field under many names: an "AI Engineer" or "Data Scientist" opening is
+# for a machine learning engineer, while sharing "learning" or "data" with the
+# role is not enough ("Learning and Development Specialist", "Data Privacy
+# Counsel"). Kept in step with the "ml" family of inroad-api's match_fit.
+_ML_ROLE = re.compile(
+    r"machine[- ]learning|\bml\b|\bmlops\b|data scientist|deep[- ]learning|\bnlp\b|"
+    r"computer vision|\bperception\b|applied scientist|\bllm engineer|"
+    r"\bai (?:(?!qa|product|sales|support|test|solutions|content|automation)\w+ )?"
+    r"(?:engineer|developer|scientist|researcher)",
+    re.I,
+)
+# A full stack job is half of what a frontend or backend engineer does.
+_STACK_HALVES = frozenset({"backend", "frontend"})
+# A loose match: right kind of job, another name for it.
+_RELATED = 0.4
 _JOINED = (
     (re.compile(r"\b(back|front)[\s-]end\b"), r"\1end"),
     (re.compile(r"\bfull[\s-]stack\b"), "fullstack"),
@@ -636,7 +652,9 @@ def role_closeness(title: str, roles: tuple[str, ...]) -> float:
     kind of job, up to 1 when it has every word of the role. What counts is
     the words that name the role ("nurse", "finance", "backend"), not the ones
     every field shares ("manager", "engineer"). A plain software title is a
-    loose match for any software role: "Software Engineer" for "Backend"."""
+    loose match for any software role: "Software Engineer" for "Backend"; so is
+    a full stack title for a frontend or backend one, and one machine learning
+    title for another."""
     have = _title_words(title)
     best = 0.0
     for role in roles:
@@ -644,23 +662,79 @@ def role_closeness(title: str, roles: tuple[str, ...]) -> float:
         named = words - _GENERIC_ROLE_WORDS
         if not words:
             continue
-        if not named:  # "Engineer", "Manager": all there is to go by
+        if _ML_ROLE.search(role):
+            if _ML_ROLE.search(title):
+                shared = len(words & have) / len(words) / 2 if named & have else 0.0
+                best = max(best, 0.5 + shared if shared else _RELATED)
+        elif not named:  # "Engineer", "Manager": all there is to go by
             best = max(best, len(words & have) / len(words) / 2)
         elif named & have:
             best = max(best, 0.5 + len(words & have) / len(words) / 2)
-        elif named & _SOFTWARE_WORDS and "software" in have and have & _SOFTWARE_JOBS:
-            best = max(best, 0.4)
+        elif (
+            named & _SOFTWARE_WORDS and "software" in have and have & _SOFTWARE_JOBS
+        ) or _shares_the_stack(named, have):
+            best = max(best, _RELATED)
     return best
+
+
+def _shares_the_stack(role: set[str], title: set[str]) -> bool:
+    return bool(
+        ("fullstack" in title and role & _STACK_HALVES)
+        or ("fullstack" in role and title & _STACK_HALVES)
+    )
 
 
 _VISA_FIT = {Statement.OFFERED: 1.0, Statement.NOT_STATED: 0.25, Statement.NOT_OFFERED: 0.0}
 
 
+# Below any title match, so such a job is only ever the last choice.
+OUT_OF_REACH = -1.0
+_REMOTE_TEXT = re.compile(r"\bremote\b|home[- ]based|work from home|\bwfh\b|distributed", re.I)
+# A remote job may be open well beyond the one country its listing is filed
+# under. Which countries each region holds is inroad-api's to say.
+_WIDE_AREA = re.compile(
+    r"\b(?:worldwide|anywhere|global|globally|international|emea|europe|european union|eu|"
+    r"middle east|mena|gcc|gulf|apac|asia|africa|latam|latin america|south america|"
+    r"north america|americas)\b",
+    re.I,
+)
+
+
+def states_its_place(job: NormalizedJob) -> bool:
+    """False for just "Remote": nobody can tell whether it is open to them."""
+    return job.country is not None or names_wide_area(job)
+
+
+def names_wide_area(job: NormalizedJob) -> bool:
+    return _WIDE_AREA.search(f"{' '.join(job.locations)} {job.title}") is not None
+
+
+def out_of_reach(job: NormalizedJob, request: DiscoveryRequest) -> bool:
+    """The job surely cannot be taken by this person, who is not moving: tied
+    to another country, or office work for someone who only works remotely, or
+    the reverse. False whenever the posting leaves it open."""
+    home = country_code(request.locations[-1]) if request.locations else None
+    if request.relocation or home is None:
+        return False
+    where = " ".join(job.locations)
+    remote = job.workplace_type is WorkplaceType.REMOTE or _REMOTE_TEXT.search(where) is not None
+    if remote and request.onsite and not request.remote:
+        return True
+    if not remote and request.remote and not request.onsite:
+        return job.workplace_type is not None
+    if remote and names_wide_area(job):
+        return False
+    countries = {code for code in (job.country, *map(country_code, job.locations)) if code}
+    return bool(countries) and home not in countries and not _names(where, request.locations[0])
+
+
 def place_fit(job: NormalizedJob, request: DiscoveryRequest) -> float:
     """Is the job where the person asked to work: 0.5 in the city or region
-    they named, 0.25 elsewhere in its country, 0 outside it. Moving abroad
-    needs a visa: 1.0 where they would move when the posting offers one, 0
-    when it refuses."""
+    they named, 0.25 elsewhere in its country, below 0 where they cannot take
+    it. Moving abroad needs a visa: 1.0 where they would move when the posting
+    offers one, 0 when it refuses."""
+    if out_of_reach(job, request):
+        return OUT_OF_REACH
     if request.remote and job.workplace_type is WorkplaceType.REMOTE:
         # Remote inside the person's own country is surely open to them.
         home = country_code(request.locations[-1]) if request.locations else None
@@ -677,6 +751,23 @@ def place_fit(job: NormalizedJob, request: DiscoveryRequest) -> float:
         if (country_code(request.locations[-1]) or "-") == job.country:
             return 0.25
     return 0.0
+
+
+# inroad-api leaves these out of a person's matches (its role_fit.MAX_AGE).
+_OLD_AFTER = timedelta(days=90)
+
+
+def choice_order(
+    job: NormalizedJob, roles: tuple[str, ...], place: float, *, now: datetime | None = None
+) -> tuple[bool, float, bool, float]:
+    """Sorts a person's possible jobs, best last: one posted long ago only when
+    there is no newer one, then the closest in title and place, then one that
+    says where it is open, then the newest. A job with no date is not taken to
+    be old."""
+    posted = job.posted_at
+    recent = posted is None or (now or datetime.now(UTC)) - posted <= _OLD_AFTER
+    fit = role_closeness(job.title, roles) + place
+    return recent, fit, states_its_place(job), posted.timestamp() if posted else 0.0
 
 
 def _names(text: str, place: str) -> bool:

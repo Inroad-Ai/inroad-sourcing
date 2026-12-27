@@ -33,7 +33,8 @@ from app.ats.detector import detect_board
 from app.ats.normalize import html_to_text
 from app.discovery import board_identity
 from app.discovery import uk_sponsor_register as uk_register
-from app.discovery.company_candidates import relevant_title, role_closeness
+from app.discovery.company_candidates import choice_order, relevant_title, role_closeness
+from app.discovery.listed_jobs import as_listed
 from app.discovery.robots_policy import RobotsPolicy
 from app.discovery.visa_statement import (
     Statement,
@@ -318,7 +319,13 @@ class CandidateProof:
             _cancel(page_task)
             gone = scan is not None and scan.reason is ScanReason.BOARD_NOT_FOUND
             return RejectReason.CLOSED if gone else RejectReason.BOARD_UNREADABLE
-        posting = _choose_posting(located, scan, roles, self._place)
+        shown = scan
+        if located.listings:
+            jobs, listed = as_listed(scan.jobs, located.listings)
+            if not listed:
+                return RejectReason.CLOSED
+            shown = replace(scan, jobs=jobs)
+        posting = _choose_posting(located, shown, roles, self._place)
         if isinstance(posting, RejectReason):
             _cancel(page_task)
             return posting
@@ -332,7 +339,7 @@ class CandidateProof:
         proven = replace(
             proven,
             posting=posting,
-            alternatives=_alternatives(scan, roles, posting, self._place),
+            alternatives=_alternatives(shown, roles, posting, self._place),
             role_titles=_titles(proven, posting),
         )
         self._writes.append(asyncio.ensure_future(self._persist(proven, ref, scan)))
@@ -494,7 +501,9 @@ class CandidateProof:
                 proof_url=page_url,
             )
 
-        links = posting.links + tuple(link for job in scan.jobs for link in job.links)
+        # Recruitee publishes a board at the company's own address when it has
+        # one ("jobs.acme.com/o/engineer").
+        links = tuple(link for job in scan.jobs for link in (job.source_url, *job.links))
         linked = board_identity.posting_link_domains(links, candidate.company_name)
         if linked:
             return replace(
@@ -508,7 +517,7 @@ class CandidateProof:
         # search: either way the site has to link this very board.
         guesses = board_identity.likely_sites(ref)
         owned = await self._site_linking(candidate, ref, guesses)
-        if owned is None:
+        if owned is None and not candidate.listings:
             found = [d for d in await self._name_domains(candidate) if d not in guesses]
             owned = await self._site_linking(candidate, ref, found[:_MAX_DOMAINS_PER_NAME])
         return owned or RejectReason.UNPROVEN
@@ -572,10 +581,7 @@ def _choose_posting(
         return RejectReason.CLOSED if _read_to_the_end(scan) else RejectReason.BOARD_UNREADABLE
     return max(
         matching,
-        key=lambda job: (
-            role_closeness(job.title, roles) + place(job),
-            job.posted_at.timestamp() if job.posted_at else 0.0,
-        ),
+        key=lambda job: choice_order(job, roles, place(job)),
     )
 
 
@@ -613,10 +619,7 @@ def _alternatives(
         if job.external_id != chosen.external_id and relevant_title(job.title, roles)
     ]
     others.sort(
-        key=lambda job: (
-            role_closeness(job.title, roles) + place(job),
-            job.posted_at.timestamp() if job.posted_at else 0.0,
-        ),
+        key=lambda job: choice_order(job, roles, place(job)),
         reverse=True,
     )
     return others[:_MAX_ALTERNATIVES]
