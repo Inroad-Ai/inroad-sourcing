@@ -225,7 +225,7 @@ def provider_gate(redis: Any, provider: str) -> OlostepGate | None:
     if redis is None:
         return None
     limits = web_provider_limits(provider)
-    max_wait = settings.olostep_pace_max_wait_seconds
+    max_wait = limits.pace_max_wait_seconds or settings.olostep_pace_max_wait_seconds
     prefix = f"sourcing:{provider}:rate"
     pace = None
     if limits.min_interval_ms > 0 or limits.max_calls_per_minute > 0:
