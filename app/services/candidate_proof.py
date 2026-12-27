@@ -33,7 +33,7 @@ from app.ats.detector import detect_board
 from app.ats.normalize import html_to_text
 from app.discovery import board_identity
 from app.discovery import uk_sponsor_register as uk_register
-from app.discovery.company_candidates import relevant_title, role_closeness
+from app.discovery.company_candidates import choice_order, relevant_title, role_closeness
 from app.discovery.robots_policy import RobotsPolicy
 from app.discovery.visa_statement import (
     Statement,
@@ -572,10 +572,7 @@ def _choose_posting(
         return RejectReason.CLOSED if _read_to_the_end(scan) else RejectReason.BOARD_UNREADABLE
     return max(
         matching,
-        key=lambda job: (
-            role_closeness(job.title, roles) + place(job),
-            job.posted_at.timestamp() if job.posted_at else 0.0,
-        ),
+        key=lambda job: choice_order(job, roles, place(job)),
     )
 
 
@@ -613,10 +610,7 @@ def _alternatives(
         if job.external_id != chosen.external_id and relevant_title(job.title, roles)
     ]
     others.sort(
-        key=lambda job: (
-            role_closeness(job.title, roles) + place(job),
-            job.posted_at.timestamp() if job.posted_at else 0.0,
-        ),
+        key=lambda job: choice_order(job, roles, place(job)),
         reverse=True,
     )
     return others[:_MAX_ALTERNATIVES]

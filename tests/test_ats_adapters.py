@@ -815,6 +815,22 @@ async def test_recruitee_normalizes_a_single_response_board():
     assert request.url.path == "/api/offers/"
 
 
+async def test_recruitee_keeps_every_place_a_remote_offer_is_open_in():
+    islamabad = {"city": "Islamabad", "state": "Islamabad", "country": "Pakistan"}
+    delhi = {"city": "Delhi", "state": None, "country": "India"}
+    offers = [
+        recruitee_offer(
+            1, location="Remote job", country_code="PK", locations=[islamabad, delhi, "?"]
+        ),
+        recruitee_offer(2, location="Remote job", country_code=None, locations=[]),
+    ]
+    run = Run(lambda r: json_response(recruitee_payload(offers)))
+    named, unnamed = (await run.scan(RecruiteeAdapter(VERIFIED), ACME_RECRUITEE)).jobs
+    assert named.locations == ("Islamabad, Islamabad, Pakistan", "Delhi, India")
+    assert (named.country, named.workplace_type) == ("PK", WorkplaceType.REMOTE)
+    assert (unnamed.locations, unnamed.country) == (("Remote job",), None)
+
+
 async def test_recruitee_uses_the_company_subdomain_as_its_only_host():
     run = Run(lambda r: json_response(recruitee_payload([recruitee_offer()])))
     await run.scan(RecruiteeAdapter(VERIFIED), BoardRef(JobProvider.RECRUITEE, "other-co"))

@@ -68,7 +68,16 @@ class LiveJobSearch:
             return []
 
     async def _workable(self, request: DiscoveryRequest, budget: JobBoardBudget) -> list[LiveJob]:
-        bodies = await self._read_all(live_jobs.workable_urls(request), budget, accept=_JSON)
+        urls = live_jobs.workable_urls(request)
+        bodies = await self._read_all(urls, budget, accept=_JSON)
+        more = [
+            following
+            for url, body in zip(urls, bodies, strict=True)
+            if body and (following := live_jobs.workable_next_page(url, body))
+        ]
+        bodies += await self._read_all(
+            more[: live_jobs.MAX_WORKABLE_SECOND_PAGES], budget, accept=_JSON
+        )
         return [job for body in bodies if body for job in live_jobs.parse_workable(body)]
 
     async def _nhs(self, request: DiscoveryRequest, budget: JobBoardBudget) -> list[LiveJob]:

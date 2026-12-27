@@ -33,6 +33,8 @@ from app.domain.job_board import (
     WorkplaceType,
 )
 
+_PLACE_PARTS = ("city", "state", "country")
+
 
 class RecruiteeAdapter(JobBoardAdapter):
     provider = JobProvider.RECRUITEE
@@ -57,7 +59,8 @@ class RecruiteeAdapter(JobBoardAdapter):
             external_id=external_id,
             title=entry.get("title"),
             source_url=entry.get("careers_url"),
-            locations=[entry.get("location")],
+            locations=_places(entry),
+            country=entry.get("country_code"),
             workplace=_workplace(entry),
             department=entry.get("department"),
             # Codes are compound ("fulltime_permanent"); the first part is
@@ -74,6 +77,19 @@ class RecruiteeAdapter(JobBoardAdapter):
 
 def _host(ref: BoardRef) -> str:
     return f"{ref.token}.recruitee.com"
+
+
+def _places(entry: dict[str, Any]) -> list[Any]:
+    """Every place an offer is open in. `location` names only the first of
+    them, and reads just "Remote job" for a remote one: a company hiring
+    remotely in nine countries posts nine such offers."""
+    given = entry.get("locations")
+    places = [
+        ", ".join(part for part in map(place.get, _PLACE_PARTS) if isinstance(part, str) and part)
+        for place in (given if isinstance(given, list) else [])
+        if isinstance(place, dict)
+    ]
+    return [place for place in places if place] or [entry.get("location")]
 
 
 def _workplace(entry: dict[str, Any]) -> WorkplaceType | None:
