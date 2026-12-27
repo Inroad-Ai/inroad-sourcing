@@ -354,9 +354,12 @@ async def test_a_slow_page_is_skipped_and_the_others_are_read_together():
     budget, pages = LLMCallBudget(4), Pages()
     state = SearchState(brief=brief(), hits=hits, roles=["Product Manager"])
     policy = replace(POLICY, page_read_seconds=0.05)
-    await PagesStage(pages, FakeModel(budget), budget, policy).run(state)
+    model = FakeModel(budget)
+    await PagesStage(pages, model, budget, policy).run(state)
     assert pages.most == 3
-    assert [p.name for p in state.people] == ["Ayesha Khan", "Bilal Ahmed"]
+    # Both quick pages name the same two; the gates merge them later.
+    assert {p.name for p in state.people} == {"Ayesha Khan", "Bilal Ahmed"}
+    assert all("slow.pk" not in data for _, _, data in model.calls)
 
 
 async def test_a_slow_page_does_not_hold_up_the_pages_after_it():
@@ -379,8 +382,12 @@ async def test_a_slow_page_does_not_hold_up_the_pages_after_it():
     state = SearchState(brief=brief(), hits=hits, roles=["Product Manager"], share=share)
     await PagesStage(Pages(), model, budget, POLICY).run(state)
 
-    assert named == [1, 2]
-    assert "slow.pk" not in model.calls[0][2] and "slow.pk" in model.calls[1][2]
+    # Every quick page is named before the slow one is back, the first one alone.
+    *quick, last = [data for _, _, data in model.calls]
+    assert named == list(range(1, len(model.calls) + 1))
+    assert "PAGE 2 |" not in quick[0]
+    assert all(f"{n}.pk" in "".join(quick) for n in ("alpha", "beta", "gamma"))
+    assert "slow.pk" in last and "slow.pk" not in "".join(quick)
 
 
 async def test_the_model_gets_the_words_of_a_page_not_its_menus_markup():

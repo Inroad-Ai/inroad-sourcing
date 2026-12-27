@@ -90,9 +90,32 @@ def check_plan(
     return checked
 
 
+def _own_words(brief: PeopleSearchBrief) -> list[str]:
+    return [w for w in re.findall(r"[^\W\d_][\w'-]*", brief.who) if w.lower() not in STOP_WORDS]
+
+
+# Fewer words than this may be too vague to search: the plan decides first.
+MIN_EARLY_WORDS = 2
+
+
+def early_queries(brief: PeopleSearchBrief, policy: PeopleSearchPolicy) -> list[str]:
+    """Searches in the user's own words, sent while the plan is being made. None
+    for a request that brings its plan, or that says too little to search."""
+    if brief.plan is not None or len(_own_words(brief)) < MIN_EARLY_WORDS:
+        return []
+    place = f" {brief.where[0]}" if brief.where else ""
+    # The place is kept whole: cut from the end, a long "who" would lose it.
+    room = max(0, policy.max_term_chars - len(" speakers") - len(place))
+    who = " ".join(brief.who.split())[:room].strip()
+    if not who:
+        return []
+    queries = [f"{who}{place}", f"{who} speakers{place}"]
+    return _clean(queries, policy.max_early_searches, policy.max_term_chars)
+
+
 def fallback_plan(brief: PeopleSearchBrief, policy: PeopleSearchPolicy) -> SearchPlan:
     """From the user's own words, when the model is unavailable."""
-    words = [w for w in re.findall(r"[^\W\d_][\w'-]*", brief.who) if w.lower() not in STOP_WORDS]
+    words = _own_words(brief)
     place = brief.where[0] if brief.where else ""
     queries = [f"{brief.who} {place}".strip(), f"{brief.who} team", f"{brief.who} speakers"]
     return SearchPlan(

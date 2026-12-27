@@ -51,6 +51,13 @@ class SearchState:
     out_of_time: bool = False
     stop_requested: Callable[[], Awaitable[bool]] | None = None
     share: Callable[[], Awaitable[None]] | None = None
+    # Waits for the next web search still out and adds its hits. False when
+    # none is left. Set by the search stage, used by the pages stage.
+    more_hits: Callable[[], Awaitable[bool]] | None = None
+    # What is done so far, for the live counts.
+    searches_done: int = 0
+    pages_read: int = 0
+    tell: Callable[[], Awaitable[None]] | None = None
 
     @property
     def stopped(self) -> bool:
@@ -69,3 +76,8 @@ class SearchState:
         """Lets the caller see the people found so far."""
         if self.share is not None:
             await self.share()
+
+    async def tell_counts(self) -> None:
+        """Lets the caller see how much was searched and read so far."""
+        if self.tell is not None:
+            await self.tell()

@@ -22,7 +22,7 @@ from app.pipelines.people_search.steps.gates.stage import GatesStage
 from app.services import people_api
 from app.services.people_config import load_keyring
 from tests.people_helpers import TEST_KEY_V1, b64
-from tests.people_search.fakes import PEOPLE, OlostepFake, brief
+from tests.people_search.fakes import OlostepFake, brief
 from tests.people_search.test_job import _pending, _Redis, sessions, use  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -52,7 +52,7 @@ def _ledger_of(kind: SuppressionKind, fields: tuple[str, ...]) -> SuppressionSet
 
 
 async def _run(sessions, monkeypatch, redis=None):  # noqa: F811
-    use(monkeypatch, OlostepFake(), {"people": [p | {"page": 2} for p in PEOPLE]})
+    use(monkeypatch, OlostepFake(), {"find_pages": True})
     search = await _pending(sessions)
     await job.find_people({"redis": redis} if redis else {}, str(search.id))
     await sessions.refresh(search)

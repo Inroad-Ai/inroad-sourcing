@@ -5,6 +5,7 @@ the run's budget the way a provider does."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -66,8 +67,19 @@ PEOPLE = [
 ]
 
 
+def on_their_pages(people: list[dict], data: str) -> list[dict]:
+    """Each person on the page of `data` that names them, however the pages were
+    grouped into calls. One that no page names stays on page 1: invented."""
+    parts = re.split(r"^PAGE (\d+) \|", data, flags=re.MULTILINE)
+    pages = dict(zip(map(int, parts[1::2]), parts[2::2], strict=True))
+    return [
+        p | {"page": next((n for n, text in pages.items() if p["name"] in text), 1)} for p in people
+    ]
+
+
 class FakeModel:
-    """Answers by schema name, spending the budget before each call."""
+    """Answers by schema name, spending the budget before each call. With
+    `find_pages` the people come on the page that names them."""
 
     def __init__(
         self,
@@ -76,8 +88,10 @@ class FakeModel:
         plan: dict | None = None,
         people: list[dict] | None = None,
         error: LLMError | None = None,
+        find_pages: bool = False,
     ) -> None:
         self.budget = budget
+        self.find_pages = find_pages
         self.answers = {"SearchPlan": plan or PLAN, "PagePeople": {"people": people or PEOPLE}}
         self.error = error
         self.calls: list[tuple[str, str, str]] = []
@@ -88,8 +102,11 @@ class FakeModel:
         self.calls.append((schema.__name__, system_prompt, source_data))
         if self.error is not None:
             raise self.error
+        answer = self.answers[schema.__name__]
+        if self.find_pages and "people" in answer:
+            answer = {"people": on_their_pages(answer["people"], source_data)}
         return LLMStructuredResult(
-            value=schema.model_validate(self.answers[schema.__name__]),
+            value=schema.model_validate(answer),
             provider="fake",
             model="fake",
             input_tokens=10,

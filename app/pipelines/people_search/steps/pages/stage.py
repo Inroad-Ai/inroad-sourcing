@@ -31,6 +31,9 @@ NO_READER_NOTE = "No page was read, because page reading is not set up."
 MODEL_FAILED_NOTE = "Some pages could not be read for names, because the model was unavailable."
 PARTIAL_NOTE = "partial: the search stopped at its limit and kept what it found."
 
+# A page that was read: the result that led to it, its text, and when.
+Page = tuple[Hit, str, datetime]
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -54,60 +57,110 @@ class PagesStage:
         self._clock = clock
 
     async def run(self, state: SearchState) -> None:
+        reads = self._policy.reads_for(state.brief.round)
+        if self._pages is None or self._llm is None:
+            await self._all_hits(state)
         if self._pages is None:
             if state.hits:
                 state.notes.append(NO_READER_NOTE)
             return
-        round_ = state.brief.round
-        reads = self._policy.reads_for(round_)
-        per_call = self._policy.max_pages_per_llm_call
-        # The team page the search found is the best source, then events, then articles.
-        team = [h for h in state.hits if h.kind == "company_site"]
-        team = team[: self._policy.team_page_reads_for(round_)]
-        named = [h for h in state.hits if h.kind in ("event", "article")]
-        people_hits = team + best_pages(named, state.roles, reads)
+        taken: list[Hit] = []
         if self._llm is None:
-            if people_hits:
+            if self._next_pages(state, taken, reads):
                 state.notes.append(MODEL_FAILED_NOTE)
-            people_hits = []
+        else:
+            await self._read_and_name(state, taken, reads)
+            await self._all_hits(state)
+        await self._list_companies(state, reads - len(taken))
+
+    @staticmethod
+    async def _all_hits(state: SearchState) -> None:
+        """Waits for the searches still out."""
+        while state.more_hits is not None and not state.cancelled and await state.more_hits():
+            pass
+
+    def _next_pages(self, state: SearchState, taken: list[Hit], limit: int) -> list[Hit]:
+        """Up to `limit` pages not taken yet. The team page the search found is
+        the best source, then events, then articles."""
+        urls = {hit.url for hit in taken}
+        team_left = self._policy.team_page_reads_for(state.brief.round) - sum(
+            hit.kind == "company_site" for hit in taken
+        )
+        team = [h for h in state.hits if h.kind == "company_site" and h.url not in urls]
+        team = team[: max(0, team_left)]
+        named = [h for h in state.hits if h.kind in ("event", "article")]
+        already = [h for h in taken if h.kind != "company_site"]
+        return (team + best_pages(named, state.roles, limit, already))[: max(0, limit)]
+
+    async def _read_and_name(self, state: SearchState, taken: list[Hit], reads: int) -> None:
+        """Pages are read as soon as a search finds them, and named in the order
+        they arrive: the first one alone, so somebody shows early, then up to a
+        few at a time. A slow page holds up the others only when the model calls
+        left are too few for part full batches. A stopped search keeps the people
+        already named. Fills `taken` with the pages it read."""
+        per_call = self._policy.max_pages_per_llm_call
         # Never read a page no model call is left to look at.
         calls_left = max(0, self._budget.max_calls - self._budget.calls)
-        people_hits = people_hits[: min(reads, calls_left * per_call)]
-
-        await self._read_and_name(state, people_hits, per_call)
-        await self._list_companies(state, reads - len(people_hits))
-
-    async def _read_and_name(self, state: SearchState, hits: list[Hit], per_call: int) -> None:
-        """Pages are read together and named a few at a time in the order they
-        arrive: a slow page holds up nothing, people show up as the search
-        goes, and a stopped search keeps the ones already named."""
+        most = min(reads, 1 + (calls_left - 1) * per_call) if calls_left else 0
         at_once = asyncio.Semaphore(self._policy.max_reads_at_once)
 
-        async def read(hit: Hit) -> tuple[Hit, str, datetime] | None:
+        async def read(hit: Hit) -> Page | None:
             async with at_once:
                 if await state.should_stop():
                     return None
                 text = await self._read(hit.url)
-                return (hit, text, self._clock()) if text else None
+                if not text:
+                    return None
+                state.pages_read += 1
+                await state.tell_counts()
+                return hit, text, self._clock()
 
-        reading = [asyncio.create_task(read(hit)) for hit in hits]
-        waiting: list[tuple[Hit, str, datetime]] = []
+        async def name(batch: list[Page]) -> bool:
+            return not await state.should_stop() and await self._name_batch(state, batch)
+
+        def search_on() -> asyncio.Task[bool] | None:
+            more = state.more_hits
+            return asyncio.ensure_future(more()) if more is not None else None
+
+        reading: list[asyncio.Task[Page | None]] = []
+        waiting: list[Page] = []
+        naming: asyncio.Task[bool] | None = None
+        searching = search_on()
+        batch_size = 1
         try:
-            for done, arrived in enumerate(asyncio.as_completed(reading), start=1):
-                page = await arrived
-                if page is not None:
-                    waiting.append(page)
-                if len(waiting) < per_call and done < len(reading):
-                    continue
-                batch, waiting = waiting[:per_call], waiting[per_call:]
-                if batch and (
-                    await state.should_stop() or not await self._name_batch(state, batch)
-                ):
+            while True:
+                limit = min(most, self._policy.max_reads_while_searching) if searching else most
+                for hit in self._next_pages(state, taken, limit - len(taken)):
+                    taken.append(hit)
+                    reading.append(asyncio.create_task(read(hit)))
+                if naming is None and waiting:
+                    batch = waiting[:batch_size]
+                    # Pages that may still need a call after this one. A batch goes
+                    # out part full only while the calls left can hold them all.
+                    to_come = len(waiting) - len(batch) + len(reading)
+                    to_come += most - len(taken) if searching else 0
+                    calls_after = self._budget.max_calls - self._budget.calls - 1
+                    if len(batch) == batch_size or to_come <= calls_after * per_call:
+                        waiting = waiting[batch_size:]
+                        batch_size = per_call
+                        naming = asyncio.create_task(name(batch))
+                pending = [t for t in (*reading, searching, naming) if t is not None]
+                if not pending:
                     return
+                done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                waiting += [p for t in reading if t in done and (p := t.result()) is not None]
+                reading = [t for t in reading if t not in done]
+                if searching is not None and searching in done:
+                    searching = search_on() if searching.result() else None
+                if naming is not None and naming in done:
+                    if not naming.result():
+                        return
+                    naming = None
         finally:
-            for task in reading:
+            left = [t for t in (*reading, searching, naming) if t is not None]
+            for task in left:
                 task.cancel()
-            await asyncio.gather(*reading, return_exceptions=True)
+            await asyncio.gather(*left, return_exceptions=True)
 
     async def _read(self, url: str) -> str | None:
         """The page's text, or None when it fails or is too slow."""
