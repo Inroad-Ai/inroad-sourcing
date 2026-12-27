@@ -124,7 +124,8 @@ def _workable_job(raw: Any) -> LiveJob | None:
     domain = company_domain(website) if isinstance(website, str) and website else None
     if domain is None:
         return None
-    location = raw.get("location") if isinstance(raw.get("location"), dict) else {}
+    given = raw.get("location")
+    location: dict[str, Any] = given if isinstance(given, dict) else {}
     parts = [location.get(key) for key in ("city", "subregion", "countryName")]
     joined = ", ".join(p for p in parts if isinstance(p, str) and p)
     text = [raw.get(key) for key in ("description", "requirementsSection", "benefitsSection")]
