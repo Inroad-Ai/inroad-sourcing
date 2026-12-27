@@ -10,6 +10,7 @@ import asyncio
 import logging
 
 from app.domain.llm import LLMError, StructuredLLMProvider
+from app.domain.olostep import SearchHit
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.reuse import (
     REUSED_COMPETITORS,
@@ -50,19 +51,17 @@ class CompetitorStage:
         self._reuse = reuse
 
     async def run(self, state: SearchState) -> None:
-        earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
-        # Only with the same earlier plan: these competitors came from its searches.
-        if earlier is not None and state.usage.get(REUSED_FROM) == earlier.search_id:
-            state.competitors = list(earlier.competitors)
-            state.usage[REUSED_COMPETITORS] = True
-            return
         # Stages alongside may add notes meanwhile; this one's stays before theirs.
-        at = len(state.notes)
-        queries = state.plan.competitor_queries if state.plan is not None else []
-        if self._search is None:
-            state.notes.insert(at, NO_WEB_SEARCH_NOTE)
+        at = state.competitor_notes_at
+        if at is None:
+            at = len(state.notes)
+        try:
+            hit_lists = await self._searches(state, at)
+        finally:
+            # The web searches alongside may go now: these had their turns first.
+            state.competitors_searched.set()
+        if hit_lists is None or self._search is None:
             return
-        hit_lists = await asyncio.gather(*(self._search.search(q) for q in queries))
         website = state.brief.product.website
         sites = rank_sites(
             hit_lists,
@@ -81,6 +80,21 @@ class CompetitorStage:
         )
         if not state.competitors:
             state.notes.insert(at, NONE_FOUND_NOTE)
+
+    async def _searches(self, state: SearchState, at: int) -> list[list[SearchHit]] | None:
+        """The plan's competitor searches, or None when the competitors were
+        reused or web search is not set up."""
+        earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
+        # Only with the same earlier plan: these competitors came from its searches.
+        if earlier is not None and state.usage.get(REUSED_FROM) == earlier.search_id:
+            state.competitors = list(earlier.competitors)
+            state.usage[REUSED_COMPETITORS] = True
+            return None
+        if self._search is None:
+            state.notes.insert(at, NO_WEB_SEARCH_NOTE)
+            return None
+        queries = state.plan.competitor_queries if state.plan is not None else []
+        return await asyncio.gather(*(self._search.search(q) for q in queries))
 
     async def _picks(self, state: SearchState, sites) -> CompetitorPicks | None:
         if self._llm is None:

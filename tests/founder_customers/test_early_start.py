@@ -10,19 +10,22 @@ from typing import Any
 import pytest
 
 from app.domain.llm import LLMError
-from app.domain.olostep import SearchHit
+from app.domain.olostep import OlostepUnavailable, SearchHit
+from app.pipelines.founder_customers.core.reuse import REUSED_FROM, EarlierSearch
 from app.pipelines.founder_customers.core.runner import CustomerSearchPipeline, result_to_dict
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.steps.companies.leads import GITHUB, JOB_POSTS, Lead
 from app.pipelines.founder_customers.steps.companies.sources.base import LeadContext
+from app.pipelines.founder_customers.steps.companies.sources.web_results import WebResults
 from app.pipelines.founder_customers.steps.companies.stage import CandidateStage
 from app.pipelines.founder_customers.steps.competitors.stage import (
     MODEL_FAILED_NOTE,
     CompetitorStage,
 )
 from app.pipelines.founder_customers.steps.gather.stage import GatherStage
+from app.pipelines.founder_customers.steps.groups.stage import GroupStage
 from app.pipelines.founder_customers.steps.investors.stage import InvestorStage
 from app.pipelines.founder_customers.steps.one_list.stage import OneListStage
 from tests.founder_customers.test_companies import POLICY, brief, lead
@@ -105,9 +108,16 @@ def stages(competitors: CompetitorStage, sources: list[Any]) -> list[Any]:
     ]
 
 
-async def run(pipeline: CustomerSearchPipeline, events: list[dict[str, Any]]) -> SearchState:
+async def run(
+    pipeline: CustomerSearchPipeline, events: list[dict[str, Any]], slow: str = ""
+) -> SearchState:
+    """`slow` names a stage whose progress writes take a while, as Redis may."""
+
     async def report(event: dict[str, Any]) -> None:
         events.append(event)
+        if event["stage"] == slow:
+            for _ in range(5):
+                await asyncio.sleep(0)
 
     async with asyncio.timeout(WAIT_SECONDS):
         return await pipeline.run(brief(website="https://labsprint.example"), on_progress=report)
@@ -186,6 +196,17 @@ async def test_the_competitor_note_keeps_its_place_before_later_stages_notes():
     assert state.notes == [MODEL_FAILED_NOTE, "A search alongside wrote first."]
 
 
+async def test_the_competitor_note_keeps_its_place_when_its_progress_write_is_slow():
+    gate = asyncio.Event()
+    failing = FakeModel(LLMError("down"))
+    competitors = CompetitorStage(web(GatedOlostep(gate)), failing, POLICY)
+    pipeline = CustomerSearchPipeline([SetsPlan(), competitors, NotesEarly(gate)])
+
+    state = await run(pipeline, [], slow="competitors")
+
+    assert state.notes == [MODEL_FAILED_NOTE, "A search alongside wrote first."]
+
+
 class Crashes:
     name = "competitors"
     finds_competitors = True
@@ -243,3 +264,121 @@ def test_the_customer_searches_start_alongside_the_competitor_stage():
 
     assert names[1:3] == ["competitors", "customers"]
     assert getattr(competitor_stage, "finds_competitors", False)
+
+
+class FewTurns:
+    """Web search with room for only `turns` calls, as the shared gate may
+    have: any call after those is refused, the way a call that waited too
+    long for its turn is."""
+
+    def __init__(self, turns: int) -> None:
+        self.turns = turns
+        self.queries: list[str] = []
+
+    async def search(self, query: str) -> list[SearchHit]:
+        self.queries.append(query)
+        if len(self.queries) > self.turns:
+            raise OlostepUnavailable("rate_limited")
+        return ALL_HITS
+
+
+class SearchesTheWeb:
+    """The company source that runs the plan's web searches (4.2)."""
+
+    name = "named"
+
+    def __init__(self, results: WebResults) -> None:
+        self.results = results
+        self.failed = False
+
+    async def find(self, context: LeadContext) -> list[Lead]:
+        await self.results.results(context)
+        return []
+
+
+async def test_the_competitor_searches_get_their_turns_before_the_customer_searches():
+    competitor_queries = SearchPlan(**GOOD).competitor_queries
+    olostep = FewTurns(turns=len(competitor_queries))
+    search = web(olostep)
+    gather = GatherStage(
+        [
+            CandidateStage([SearchesTheWeb(WebResults(search))], POLICY),
+            GroupStage(search, FakeModel(LLMError("down")), POLICY),
+        ]
+    )
+    pipeline = CustomerSearchPipeline(
+        [SetsPlan(), CompetitorStage(search, FakeModel(PICKS), POLICY), gather]
+    )
+
+    state = await run(pipeline, [], slow="competitors")
+
+    assert sorted(olostep.queries[: len(competitor_queries)]) == sorted(competitor_queries)
+    assert len(olostep.queries) > len(competitor_queries)
+    assert [c.name for c in state.competitors] == ["Killercoda", "KodeKloud"]
+
+
+async def test_the_group_searches_wait_for_the_competitor_searches():
+    olostep = FakeOlostep({})
+    state = SearchState(brief=brief(), plan=SearchPlan(**GOOD))
+    state.competitors_searched.clear()
+
+    running = asyncio.create_task(GroupStage(web(olostep), FakeModel(PICKS), POLICY).run(state))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert olostep.queries == []
+    state.competitors_searched.set()
+    await asyncio.wait_for(running, WAIT_SECONDS)
+
+    assert olostep.queries
+
+
+class Reused:
+    def __init__(self, earlier: EarlierSearch) -> None:
+        self.earlier = earlier
+
+    async def find(self, brief: Any) -> EarlierSearch | None:
+        return self.earlier
+
+
+class Breaks:
+    async def search(self, query: str) -> list[SearchHit]:
+        raise RuntimeError("boom")
+
+
+async def test_the_competitor_stage_lets_the_searches_alongside_go_on_every_path():
+    plan = SearchPlan(**GOOD)
+    earlier = EarlierSearch("earlier", plan, [KODEKLOUD])
+
+    def waiting() -> SearchState:
+        state = SearchState(brief=brief(), plan=plan)
+        state.competitors_searched.clear()
+        return state
+
+    reused, unset, no_plan, broken = waiting(), waiting(), waiting(), waiting()
+    reused.usage[REUSED_FROM] = "earlier"
+    no_plan.plan = None
+    await CompetitorStage(None, None, POLICY, Reused(earlier)).run(reused)
+    await CompetitorStage(None, None, POLICY).run(unset)
+    await CompetitorStage(web(FakeOlostep({})), None, POLICY).run(no_plan)
+    with pytest.raises(RuntimeError, match="boom"):
+        await CompetitorStage(web(Breaks()), None, POLICY).run(broken)
+
+    assert reused.competitors == [KODEKLOUD]
+    for state in (reused, unset, no_plan, broken):
+        assert state.competitors_searched.is_set()
+
+
+async def test_the_searches_alongside_are_never_left_waiting_by_another_finder():
+    class FindsWithoutSearching:
+        name = "competitors"
+        finds_competitors = True
+
+        async def run(self, state: SearchState) -> None:
+            await asyncio.sleep(0)
+
+    olostep = FakeOlostep({})
+    groups = GroupStage(web(olostep), FakeModel(PICKS), POLICY)
+
+    await run(CustomerSearchPipeline([SetsPlan(), FindsWithoutSearching(), groups]), [])
+
+    assert olostep.queries

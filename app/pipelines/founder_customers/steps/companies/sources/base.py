@@ -13,6 +13,10 @@ from app.pipelines.founder_customers.schemas.plan import SearchPlan, TypePlan
 from app.pipelines.founder_customers.steps.companies.leads import Lead
 
 
+async def _go_now() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class CompanyType:
     """One company customer type: the founder's words and the plan's lists."""
@@ -34,6 +38,8 @@ class LeadContext:
     policy: CustomerSearchPolicy
     # Which searches the plan turned on; every source checks it before it runs.
     plan: SearchPlan = field(default_factory=SearchPlan)
+    # Waits for the competitor searches' turns; a web search source awaits it first.
+    web_turn: Callable[[], Awaitable[None]] = field(default=_go_now)
 
 
 class LeadSource(Protocol):

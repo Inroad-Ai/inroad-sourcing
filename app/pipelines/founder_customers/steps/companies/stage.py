@@ -57,6 +57,7 @@ class CandidateStage:
             countries=list(where.countries) if where.scope != "worldwide" else [],
             policy=self._policy,
             plan=state.plan,
+            web_turn=state.web_turn,
         )
         found = await asyncio.gather(*(self._find(source, context) for source in self._sources))
         leads: list[Lead] = [lead for batch in found for lead in batch]

@@ -14,10 +14,18 @@ plan. Each part waits for the competitors only where it reads them
 
 | Waits for the competitors | Starts right after the plan |
 |---|---|
-| Competitors' customer pages (4.1); then the one call that reads them with the web results | Web search results for company types (4.2) |
+| Competitors' customer pages (4.1); then the one call that reads them with the web results | Web search results for company types (4.2), once step 3's searches are answered |
 | Job boards (company discovery leaves out the competitors' websites) | GitHub |
 | Saved data (job and HN posts that name a competitor) | Reading places from Overture Maps (the competitor names only filter the result) |
-| Investors (4d) | Groups and people (4c) |
+| Investors (4d) | Groups and people (4c), once step 3's searches are answered |
+
+Step 4's own web searches (4.2 and 4c) also wait until step 3's competitor
+searches are answered (`state.web_turn()`, or `context.web_turn()` in a company
+source), so at the shared Olostep limit the competitor searches always get their
+turns first and are never refused for a customer search. Everything else in step 4
+(saved data, GitHub, Overture Maps) starts right away, and the competitor step's
+model call still runs while step 4 searches. Step 3 lets them go however it ends:
+reused, without web search, or failing.
 
 Results do not depend on which part ends first: sources keep their listed order, and
 the competitor step's note and timing keep their place before step 4's.

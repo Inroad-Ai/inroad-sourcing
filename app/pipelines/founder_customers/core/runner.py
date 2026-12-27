@@ -106,14 +106,18 @@ class CustomerSearchPipeline:
     ) -> None:
         """Runs the stage after the competitor stage at the same time as it.
         That stage starts at once and waits for the competitors only where it
-        reads them. The competitor stage's timing keeps its place first."""
+        reads them, and for the competitor searches before its own web
+        searches. The competitor stage's timing and note keep their place first."""
         state.competitors_known.clear()
+        state.competitors_searched.clear()
         timing_at = len(state.timings)
+        state.competitor_notes_at = len(state.notes)
 
         async def find() -> None:
             try:
                 await self._stage(finder, state, report, timing_at)
             finally:
+                state.competitors_searched.set()
                 state.competitors_known.set()
 
         tasks = [asyncio.create_task(find()), asyncio.create_task(self._stage(then, state, report))]
