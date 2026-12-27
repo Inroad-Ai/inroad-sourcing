@@ -11,7 +11,7 @@ means the script has a tested specification to match."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from types import MappingProxyType
@@ -89,8 +89,12 @@ class RateGatePolicy:
     max_wait: timedelta
     # After the provider answers 429, every worker stops for this long.
     cooldown_after_rate_limited: timedelta
+    # At most this many requests in any rolling minute; 0 = no such limit.
+    # Lets a burst go out at min_interval while staying under a per-minute plan.
+    max_per_minute: int = 0
 
     def __post_init__(self) -> None:
+        _require_positive("max_per_minute", self.max_per_minute, allow_zero=True)
         if self.min_interval <= timedelta(0):
             raise ValueError("min_interval must be positive")
         if self.max_wait < timedelta(0):
@@ -338,6 +342,9 @@ DEFAULT_IDENTITY_MATCH_POLICY = IdentityMatchPolicy()
 
 # --- rate gate ---------------------------------------------------------------
 
+# The rolling window RateGatePolicy.max_per_minute counts over.
+RATE_GATE_WINDOW_MS = 60_000
+
 
 @dataclass(frozen=True)
 class RateGateDecision:
@@ -355,17 +362,25 @@ def decide_rate_gate(
     next_free_ms: int | None,
     cooldown_until_ms: int | None,
     policy: RateGatePolicy,
+    recent_slots_ms: Sequence[int] = (),
 ) -> RateGateDecision:
     """Reserve the next request slot, or deny. All times are the gate's own
     clock (Redis TIME in Stage 4, so every worker shares one clock). A slot
     once reserved is never released - a cancelled caller wastes it, which
     only slows the next one, whereas releasing could let two through
-    together."""
+    together.
+
+    `recent_slots_ms` are the slots already reserved, oldest first. Slots are
+    handed out in time order, so a minute budget of N is met by starting no
+    earlier than a minute after the Nth most recent slot."""
     if cooldown_until_ms is not None and now_ms < cooldown_until_ms:
         return RateGateDecision(
             allowed=False, wait_ms=0, next_free_ms=None, denial=SignalFailureCode.RATE_LIMITED
         )
     slot = max(now_ms, next_free_ms if next_free_ms is not None else now_ms)
+    budget = policy.max_per_minute
+    if budget and len(recent_slots_ms) >= budget:
+        slot = max(slot, recent_slots_ms[-budget] + RATE_GATE_WINDOW_MS)
     wait = slot - now_ms
     if wait > _ms(policy.max_wait):
         return RateGateDecision(

@@ -107,8 +107,14 @@ class _SiteGate(OlostepGate):
     def __init__(self, gate: OlostepGate) -> None:
         self._gate = gate
 
-    async def before_call(self) -> None:
-        await self._gate.before_call()
+    async def before_call(self) -> str | None:
+        return await self._gate.before_call()
+
+    async def release(self, lease: str | None) -> None:
+        await self._gate.release(lease)
+
+    async def rate_limited(self, retry_after_seconds: float | None = None) -> None:
+        await self._gate.rate_limited(retry_after_seconds)
 
     async def record_success(self) -> None:
         await self._gate.record_success()

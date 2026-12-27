@@ -10,16 +10,28 @@ re-opens it.
 Daily cap: one counter per UTC day. 0 means no cap. Once reached, calls are
 refused until tomorrow.
 
+Pacing: a cap on calls open at once, then a turn from the shared pacer
+(spacing plus a per-minute budget). Both are per provider, since each
+account has its own rate limit. A call that cannot get both within the
+max wait is refused as rate_limited.
+
 Redis trouble never blocks research: with no answer from Redis the gate lets
 the call through (the per-run budget still applies) and logs once per call."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.core.rate_gate import RateGateDenied, RateGateError, RedisRateGate
+from app.core.rate_gate import (
+    RateGateDeadline,
+    RateGateDenied,
+    RateGateError,
+    RedisInFlightLimit,
+    RedisRateGate,
+)
 from app.domain.signal_policy import RateGatePolicy
 
 logger = logging.getLogger(__name__)
@@ -44,6 +56,7 @@ class OlostepGate:
         pace: Any = None,
         pace_max_wait_seconds: float = 30.0,
         provider: str = "olostep",
+        in_flight: Any = None,
     ) -> None:
         self._redis = redis
         # One breaker and one daily counter per provider: Firecrawl being down
@@ -54,13 +67,15 @@ class OlostepGate:
         self._probe = f"{provider}:breaker:probe"
         # Spaces calls across every worker: the account's rate limit is shared.
         self._pace = pace
+        self._in_flight = in_flight
         self._pace_wait = pace_max_wait_seconds
         self._threshold = threshold
         self._cooldown = cooldown_seconds
         self._max_per_day = max_calls_per_day
 
-    async def before_call(self) -> None:
-        """Raises OlostepGateClosed to refuse the call."""
+    async def before_call(self) -> str | None:
+        """Raises OlostepGateClosed to refuse the call. Returns a lease to
+        hand to release() once the call is answered (None: nothing held)."""
         try:
             if await self._redis.exists(self._open):
                 raise OlostepGateClosed("breaker_open")
@@ -77,13 +92,39 @@ class OlostepGate:
             raise
         except Exception:
             logger.warning("olostep.gate_unavailable", exc_info=True)
-        if self._pace is not None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._pace_wait
+        lease = None
+        if self._in_flight is not None:
             try:
-                await self._pace.acquire(remaining_seconds=self._pace_wait)
+                lease = await self._in_flight.acquire(remaining_seconds=self._pace_wait)
             except RateGateDenied:
                 raise OlostepGateClosed("rate_limited") from None
             except RateGateError:
                 logger.warning("olostep.pace_unavailable")
+        if self._pace is not None:
+            try:
+                await self._pace.acquire(remaining_seconds=max(0.0, deadline - loop.time()))
+            except (RateGateDenied, RateGateDeadline):
+                # Deadline: the turn would start after the time left from
+                # waiting for a place; going now would skip the queue.
+                await self.release(lease)
+                raise OlostepGateClosed("rate_limited") from None
+            except RateGateError:
+                logger.warning("olostep.pace_unavailable")
+            except BaseException:
+                await self.release(lease)
+                raise
+        return lease
+
+    async def release(self, lease: str | None) -> None:
+        """The call before_call let through is answered: free its place."""
+        if lease is None or self._in_flight is None:
+            return
+        try:
+            await self._in_flight.release(lease)
+        except Exception:
+            logger.warning("olostep.pace_unavailable")
 
     async def is_open(self) -> bool | None:
         """Whether the breaker refuses calls now; None when Redis cannot say."""
@@ -92,12 +133,16 @@ class OlostepGate:
         except Exception:  # noqa: BLE001 - shown as unknown in the status view
             return None
 
-    async def rate_limited(self) -> None:
-        """Olostep answered 429: every worker pauses briefly before the next call."""
+    async def rate_limited(self, retry_after_seconds: float | None = None) -> None:
+        """Olostep answered 429: every worker pauses before the next call, as
+        long as its Retry-After asks (1 s to a minute) or else the set cooldown."""
         if self._pace is None:
             return
+        duration = None
+        if retry_after_seconds is not None:
+            duration = timedelta(seconds=min(max(retry_after_seconds, 1.0), 60.0))
         try:
-            await self._pace.cooldown()
+            await self._pace.cooldown(duration)
         except Exception:
             logger.warning("olostep.pace_unavailable")
 
@@ -162,22 +207,40 @@ def provider_gate(redis: Any, provider: str) -> OlostepGate | None:
     if redis is None:
         return None
     limits = web_provider_limits(provider)
-    pace = RedisRateGate(
-        redis,
-        provider,
-        RateGatePolicy(
-            min_interval=timedelta(milliseconds=limits.min_interval_ms),
-            max_wait=timedelta(seconds=settings.olostep_pace_max_wait_seconds),
-            cooldown_after_rate_limited=timedelta(seconds=2),
-        ),
-        key_prefix=f"sourcing:{provider}:rate",
-    )
+    max_wait = settings.olostep_pace_max_wait_seconds
+    prefix = f"sourcing:{provider}:rate"
+    pace = None
+    if limits.min_interval_ms > 0 or limits.max_calls_per_minute > 0:
+        pace = RedisRateGate(
+            redis,
+            provider,
+            RateGatePolicy(
+                # The policy needs some spacing; 1 ms is none in practice.
+                min_interval=timedelta(milliseconds=max(limits.min_interval_ms, 1)),
+                max_wait=timedelta(seconds=max_wait),
+                cooldown_after_rate_limited=timedelta(seconds=limits.rate_limited_cooldown_seconds),
+                max_per_minute=limits.max_calls_per_minute,
+            ),
+            key_prefix=prefix,
+        )
+    in_flight = None
+    if limits.max_in_flight > 0:
+        in_flight = RedisInFlightLimit(
+            redis,
+            provider,
+            max_in_flight=limits.max_in_flight,
+            # Covers the wait for a turn plus the slowest answer, so a live
+            # call never loses its place; a dead worker's place frees after it.
+            lease=timedelta(seconds=max_wait + settings.olostep_timeout_seconds + 15),
+            key_prefix=prefix,
+        )
     return OlostepGate(
         redis,
         threshold=settings.olostep_breaker_threshold,
         cooldown_seconds=settings.olostep_breaker_cooldown_seconds,
         max_calls_per_day=limits.max_calls_per_day,
-        pace=pace if limits.min_interval_ms > 0 else None,
-        pace_max_wait_seconds=settings.olostep_pace_max_wait_seconds,
+        pace=pace,
+        pace_max_wait_seconds=max_wait,
         provider=provider,
+        in_flight=in_flight,
     )
