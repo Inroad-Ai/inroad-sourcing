@@ -9,7 +9,8 @@ import contextlib
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+import pytest
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import settings
@@ -202,7 +203,12 @@ async def test_retention_clears_only_postings_unseen_past_the_window(db_session)
     assert new.description_text == "Build the Python platform."
 
 
-async def test_retention_respects_its_batch_limit(db_session):
+@pytest.mark.parametrize("plan", ["any", "nested loop"])
+async def test_retention_respects_its_batch_limit(db_session, plan):
+    if plan == "nested loop":
+        # The plan that ran the batch again for each row and cleared all five.
+        for other in ("hashagg", "hashjoin", "mergejoin", "material", "sort"):
+            await db_session.execute(text(f"SET LOCAL enable_{other} = off"))
     await apply(db_session, wd_scan([detailed(f"B{i}") for i in range(5)], at(60)))
     # Leave only ours to clear, so the limit is what stops it.
     await db_session.execute(

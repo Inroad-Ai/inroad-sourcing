@@ -24,7 +24,11 @@ CLEARED_HASH = "retention-cleared"
 async def clear_stale_descriptions(db: AsyncSession, *, unseen_before: datetime, limit: int) -> int:
     """Clears up to `limit` descriptions of postings last seen before
     `unseen_before`. Returns how many were cleared; the caller commits.
-    Rows another transaction holds are skipped, never waited on."""
+    Rows another transaction holds are skipped, never waited on.
+
+    The batch is a CTE, which Postgres runs once. As a plain subquery it can be
+    run again for each row, and with SKIP LOCKED every run picks other rows, so
+    more than `limit` were cleared."""
     batch = (
         select(JobPosting.id)
         .where(
@@ -33,11 +37,11 @@ async def clear_stale_descriptions(db: AsyncSession, *, unseen_before: datetime,
         )
         .limit(limit)
         .with_for_update(skip_locked=True)
-        .scalar_subquery()
+        .cte("batch")
     )
     result = await db.execute(
         update(JobPosting)
-        .where(JobPosting.id.in_(batch))
+        .where(JobPosting.id.in_(select(batch.c.id)))
         .values(description_text=None, content_hash=CLEARED_HASH)
         .execution_options(synchronize_session=False)
     )
