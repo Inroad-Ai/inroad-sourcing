@@ -43,6 +43,7 @@ _PATH_KEYWORDS: tuple[tuple[PeoplePageKind, frozenset[str]], ...] = (
             {
                 "leadership", "leadership-team", "management", "management-team",
                 "executive-team", "executives", "founders", "our-founders", "founding-team",
+                "senior-leadership-team", "senior-leadership", "our-leadership",
             }
         ),
     ),
@@ -54,7 +55,13 @@ _PATH_KEYWORDS: tuple[tuple[PeoplePageKind, frozenset[str]], ...] = (
     (
         PeoplePageKind.TEAM,
         frozenset(
-            {"team", "our-team", "the-team", "meet-the-team", "people", "our-people", "staff"}
+            {
+                "team", "our-team", "the-team", "meet-the-team", "people", "our-people", "staff",
+                "our-staff", "meet-the-staff", "meet-our-team", "meet-our-staff", "team-members",
+                "dental-team", "clinical-team", "practice-team", "medical-team", "school-team",
+                "our-dentists", "meet-the-dentists", "our-doctors", "meet-the-doctors",
+                "our-partners-and-staff",
+            }
         ),
     ),
     (PeoplePageKind.ABOUT, frozenset({"about", "about-us", "company", "who-we-are", "our-story"})),
@@ -72,7 +79,8 @@ _ANCHOR_PHRASES: tuple[tuple[PeoplePageKind, frozenset[str]], ...] = (
         frozenset({"advisors", "advisers", "advisory board", "our advisors"}),
     ),
     (PeoplePageKind.TEAM, frozenset({"team", "our team", "the team", "meet the team", "people",
-                                     "our people"})),
+                                     "our people", "meet our team", "our staff", "meet the staff",
+                                     "our dentists", "meet the dentists", "our doctors"})),
     (PeoplePageKind.ABOUT, frozenset({"about", "about us", "company", "who we are", "our story"})),
 )  # fmt: skip
 
@@ -86,6 +94,8 @@ _NEVER = frozenset(
 )  # fmt: skip
 
 _SPACES = re.compile(r"\s+")
+# "/dental-team.html" is the page "dental-team".
+_PAGE_FILE = re.compile(r"\.(html?|php|aspx?)$")
 
 
 def _segments(url: str) -> list[str]:
@@ -93,7 +103,7 @@ def _segments(url: str) -> list[str]:
         path = urlsplit(url).path
     except ValueError:
         return []
-    return [unquote(segment).lower() for segment in path.split("/") if segment]
+    return [_PAGE_FILE.sub("", unquote(segment).lower()) for segment in path.split("/") if segment]
 
 
 def classify_people_page(url: str, *, anchor_text: str | None = None) -> PeoplePageKind | None:

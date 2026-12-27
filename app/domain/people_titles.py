@@ -188,9 +188,24 @@ ROLE_NOUNS = frozenset(
     {
         "advisor", "adviser", "partner", "member", "fellow", "intern", "assistant",
         "officer", "lead", "principal", "trustee", "secretary", "ambassador",
-        "evangelist", "mentor", "emeritus", "observer",
+        "evangelist", "mentor", "emeritus", "observer", "owner", "proprietor",
+        # Outside tech. Without them "Dental Hygienist" reads as a person's name.
+        "dentist", "orthodontist", "endodontist", "periodontist", "hygienist", "nurse",
+        "doctor", "physician", "surgeon", "therapist", "clinician", "practitioner",
+        "optometrist", "pharmacist", "veterinarian", "receptionist", "technician",
+        "teacher", "headteacher", "headmaster", "headmistress", "tutor", "instructor",
+        "solicitor", "barrister", "paralegal", "bookkeeper", "auditor", "trainer",
+        "stylist", "chef", "supervisor",
     }
 )  # fmt: skip
+
+
+def names_a_role(title: str) -> bool:
+    """Says who someone is ("Sales Executive"), not only a field of work:
+    "Provider Data Management" is a menu entry."""
+    if label_title(title).seniority is not RoleSeniority.UNKNOWN:
+        return True
+    return any(word in ROLE_NOUNS or word == "executive" for word in _words(title))
 
 
 def has_lexicon_term(title: str) -> bool:
