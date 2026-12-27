@@ -40,7 +40,8 @@ from app.services.own_pages import READ_POLICY, OwnPages
 from tests.founder_customers.test_plan import BRIEF
 from tests.mock_transport import StreamingMockTransport, streaming_response
 
-POLICY = CustomerSearchPolicy()
+# One wave, so a test sees exactly the calls it lists; the first wave has its own tests.
+POLICY = CustomerSearchPolicy(first_wave=0)
 TYPE = "moving-to-containers"
 DOCKER = "We run every service on Docker and train each new engineer on it."
 
@@ -207,7 +208,10 @@ async def test_when_one_of_two_calls_fails_only_its_customers_are_not_checked():
     )
 
     state = await run(
-        customers, model, sites, policy=CustomerSearchPolicy(max_customers_per_kind=100)
+        customers,
+        model,
+        sites,
+        policy=CustomerSearchPolicy(max_customers_per_kind=100, first_wave=0),
     )
 
     names = [c.name for c in state.customers]
