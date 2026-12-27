@@ -112,7 +112,7 @@ class PlaceStage:
         dropped = drop_reasons(
             (row for _, rows in lists for row in rows),
             excluded_names=exclude.companies,
-            competitor_names=[c.name for c in state.competitors],
+            competitor_names=[c.name for c in await state.known_competitors()],
             drop_government="government" in exclude.kinds,
         )
         state.removed.update(dropped.values())

@@ -13,6 +13,7 @@ from app.domain.api_quota import QuotaRule
 from app.domain.olostep import OlostepRejected
 from app.domain.open_sources import OpenSourceParseError
 from app.jobs import job_board_olostep as lu_job
+from tests.web_helpers import use_web_client
 
 TODAY = date(2026, 12, 11)
 
@@ -152,7 +153,7 @@ def _patch_lu(monkeypatch, stored):
     _PagedClient.renders = []
     monkeypatch.setattr(settings, "workinluxembourg_jobs_enabled", True)
     monkeypatch.setattr(settings, "olostep_api_key", type(settings.olostep_api_key)("k"))
-    monkeypatch.setattr(lu_job, "OlostepClient", _PagedClient)
+    use_web_client(monkeypatch, _PagedClient)
     monkeypatch.setattr(lu_job, "store_entries", fake_store)
     monkeypatch.setattr(lu_job, "_refresh", fake_refresh)
 
@@ -185,7 +186,7 @@ async def test_lu_job_costs_one_render_when_nothing_is_new(monkeypatch):
 async def test_lu_job_stops_at_a_failed_render(monkeypatch):
     stored: list = []
     _patch_lu(monkeypatch, stored)
-    monkeypatch.setattr(lu_job, "OlostepClient", _FakeClient)
+    use_web_client(monkeypatch, _FakeClient)
     _FakeClient.renders = []
     await lu_job.workinluxembourg_jobs_job({"redis": _FakeRedis()})
     assert len(_FakeClient.renders) == 2  # page 1 failed: no guessing past it
@@ -200,7 +201,7 @@ async def test_lu_job_does_nothing_without_a_key_or_flag(monkeypatch):
     def boom(**kwargs):  # pragma: no cover - must not be reached
         raise AssertionError("built an Olostep client")
 
-    monkeypatch.setattr(lu_job, "OlostepClient", boom)
+    use_web_client(monkeypatch, boom)
     monkeypatch.setattr(settings, "workinluxembourg_jobs_enabled", True)
     monkeypatch.setattr(settings, "olostep_api_key", type(settings.olostep_api_key)(""))
     await lu_job.workinluxembourg_jobs_job({})

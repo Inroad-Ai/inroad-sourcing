@@ -15,6 +15,7 @@ from app.core.logging import exception_fields
 from app.pipelines.founder_customers.core.searches import SAVED_DATA
 from app.pipelines.founder_customers.db import company_leads as leads_db
 from app.pipelines.founder_customers.db.sessions import Sessions
+from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
 from app.pipelines.founder_customers.shared.text import quote_of
 from app.pipelines.founder_customers.steps.companies.leads import (
     BETALIST,
@@ -39,7 +40,9 @@ logger = logging.getLogger(__name__)
 HN_WINDOW_DAYS = 60
 
 
-def _terms(context: LeadContext, *, roles: bool) -> list[tuple[str, str, str, bool]]:
+def _terms(
+    context: LeadContext, competitors: list[FoundCompetitor], *, roles: bool
+) -> list[tuple[str, str, str, bool]]:
     """(type id, match kind, text, exact) for every search. Competitor names
     are searched once, under the first type: naming a competitor isn't about
     one type."""
@@ -48,7 +51,7 @@ def _terms(context: LeadContext, *, roles: bool) -> list[tuple[str, str, str, bo
         words = company_type.plan.hiring_roles if roles else company_type.plan.need_phrases
         kind = ROLE if roles else NEED
         terms += [(company_type.id, kind, text, False) for text in words]
-    names = searchable_names(c.name for c in context.competitors)
+    names = searchable_names(c.name for c in competitors)
     terms += [(context.types[0].id, COMPETITOR, name, True) for name in names]
     return terms
 
@@ -81,6 +84,8 @@ class OwnDataLeads:
     async def find(self, context: LeadContext) -> list[Lead]:
         if not context.types or not context.plan.is_on(SAVED_DATA):
             return []
+        # Every search here may name a competitor; wait before a session is open.
+        await context.competitors()
         found: list[Lead] = []
         try:
             async with self._sessions() as db:
@@ -104,7 +109,8 @@ class JobPostLeads:
     async def find(self, db: AsyncSession, context: LeadContext) -> list[Lead]:
         policy = context.policy
         found: list[Lead] = []
-        for type_id, kind, text, exact in _terms(context, roles=False):
+        competitors = await context.competitors()
+        for type_id, kind, text, exact in _terms(context, competitors, roles=False):
             rows = await leads_db.job_posts(
                 db,
                 term=text,
@@ -142,7 +148,8 @@ class HnLeads:
         policy = context.policy
         since = (datetime.now(UTC) - timedelta(days=HN_WINDOW_DAYS)).date()
         found: list[Lead] = []
-        for type_id, kind, text, exact in _terms(context, roles=True):
+        competitors = await context.competitors()
+        for type_id, kind, text, exact in _terms(context, competitors, roles=True):
             rows = await leads_db.hn_posts(
                 db, term=text, exact=exact, since=since, limit=policy.max_leads_per_search
             )

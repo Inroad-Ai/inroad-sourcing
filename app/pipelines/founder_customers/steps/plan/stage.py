@@ -1,7 +1,9 @@
 """Stage 1: one model call turns the brief into a search plan (competitor
 searches; per customer type, job keywords, place categories or web searches).
 Later stages search only what the plan says. If the model is unavailable the
-plan is built from the founder's own words, and the search goes on."""
+plan is built from the founder's own words, and the search goes on. Every
+search makes its own plan, a repeat one too, so asking for more does not
+send the same customer queries again (core/reuse.py)."""
 
 from __future__ import annotations
 
@@ -24,7 +26,11 @@ FALLBACK_NOTE = (
 class PlanStage:
     name = "plan"
 
-    def __init__(self, llm: StructuredLLMProvider | None, policy: CustomerSearchPolicy) -> None:
+    def __init__(
+        self,
+        llm: StructuredLLMProvider | None,
+        policy: CustomerSearchPolicy,
+    ) -> None:
         self._llm = llm
         self._policy = policy
 

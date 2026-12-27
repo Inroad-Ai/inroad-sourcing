@@ -3,12 +3,15 @@ merged into one per company, filtered and ranked."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
+from app.domain.job_board import JobBoardPolicy
 from app.models.domain_job_board import DomainJobBoard
 from app.models.job_board import JobBoard
 from app.models.job_posting import JobPosting
@@ -54,6 +57,7 @@ from app.pipelines.founder_customers.steps.companies.sources.competitor_customer
     CompetitorCustomers,
 )
 from app.pipelines.founder_customers.steps.companies.sources.discovery import discovery_request
+from app.pipelines.founder_customers.steps.companies.sources.github import GithubLeads
 from app.pipelines.founder_customers.steps.companies.sources.own_data import (
     JobPostLeads,
     OwnDataLeads,
@@ -100,12 +104,23 @@ def state_with_plan() -> SearchState:
     return SearchState(brief=brief(website="https://labsprint.example"), plan=SearchPlan(**GOOD))
 
 
+def known(competitors: list[FoundCompetitor]):
+    async def found() -> list[FoundCompetitor]:
+        return competitors
+
+    return found
+
+
 def context(**overrides) -> LeadContext:
     state = state_with_plan()
+    competitors = overrides.pop(
+        "competitors",
+        [FoundCompetitor(name="KodeKloud", website="https://kodekloud.com", about="x")],
+    )
     values = dict(
         brief=state.brief,
         types=company_types(state),
-        competitors=[FoundCompetitor(name="KodeKloud", website="https://kodekloud.com", about="x")],
+        competitors=known(competitors),
         countries=[],
         policy=POLICY,
     )
@@ -228,7 +243,29 @@ def test_own_product_competitors_excluded_companies_and_non_companies_are_remove
     assert removed == {"own_product": 1, "competitors": 1, "excluded": 1, "not_companies": 1}
 
 
-def test_the_why_line_says_where_it_was_found_and_what_matched():
+def test_a_company_named_on_the_founders_own_site_is_already_a_customer():
+    candidates = merge(
+        [
+            lead(domain="amd.example", url="https://labsprint.example/customers/amd"),
+            lead(domain="acme.io"),
+        ],
+        max_proofs=3,
+    )
+
+    kept, removed = remove_not_customers(
+        candidates,
+        own_domain="labsprint.example",
+        own_name="LabSprint",
+        competitor_domains=[],
+        competitor_names=[],
+        excluded_names=[],
+    )
+
+    assert [c.domain for c in kept] == ["acme.io"]
+    assert removed == {"already_found": 1}
+
+
+def test_the_why_line_says_what_is_known_not_how_it_was_found():
     [candidate] = merge(
         [lead(), lead(source=COMPETITOR_CUSTOMERS, match="Vanta", kind=CUSTOMER_OF)],
         max_proofs=3,
@@ -236,8 +273,8 @@ def test_the_why_line_says_where_it_was_found_and_what_matched():
     candidate.funded = True
 
     assert why(candidate) == (
-        "Found by a competitor's customer page and job posts. Listed as a customer of Vanta. "
-        'Matches "migrate to Kubernetes". Raised funding in the last year.'
+        "Listed as a customer of Vanta. "
+        'Mentions "migrate to Kubernetes". Raised funding in the last year.'
     )
 
 
@@ -622,3 +659,80 @@ async def test_the_lead_reading_call_waits_out_one_rate_limit():
 
     assert [lead.name for lead in leads] == ["Acme"]
     assert (model.calls, waited) == (2, [POLICY.rate_limit_wait_seconds])
+
+
+# --- GitHub: an organisation is a company only with its own site ---------------------------
+
+
+class FakeGithub:
+    """Answers every repository search with the same repositories."""
+
+    def __init__(self, repos: list[dict]) -> None:
+        self.body = json.dumps({"items": repos}).encode()
+
+    async def fetch(self, url, **_):
+        return SimpleNamespace(is_success=True, body=self.body)
+
+
+def repo(login: str, homepage: str, name: str = "tool") -> dict:
+    return {
+        "name": name,
+        "owner": {"login": login, "type": "Organization"},
+        "description": "Visual testing for Playwright",
+        "homepage": homepage,
+        "stargazers_count": 100,
+    }
+
+
+async def github_leads(*repos: dict) -> list[Lead]:
+    source = GithubLeads(FakeGithub(list(repos)), JobBoardPolicy())  # type: ignore[arg-type]
+    return await source.find(context(plan=SearchPlan(**GOOD)))
+
+
+async def test_a_lowercase_github_slug_is_never_the_name():
+    found = await github_leads(
+        repo("argos-ci", "https://argos-ci.com"),
+        repo("alumnium-hq", "https://alumnium.ai"),
+        repo("codeceptjs", "https://codecept.io"),
+    )
+
+    assert [(x.name, x.domain) for x in found] == [
+        (None, "argos-ci.com"),
+        (None, "alumnium.ai"),
+        (None, "codecept.io"),
+    ]
+
+
+async def test_an_organisation_written_as_a_name_keeps_it():
+    [found] = await github_leads(repo("ArchiveBox", "https://archivebox.io"))
+    assert (found.name, found.domain) == ("ArchiveBox", "archivebox.io")
+
+
+async def test_an_organisation_whose_site_is_not_its_own_is_not_a_company():
+    assert await github_leads(repo("delta-qa-com", "https://gooddeal-shop.example")) == []
+
+
+@pytest.mark.parametrize(
+    ("login", "homepage"),
+    [
+        ("awesome-stripe", "https://stripe.com"),
+        ("ace", "https://facebook.com"),
+        ("react-native-community", "https://reactnative.dev"),
+    ],
+)
+async def test_an_organisation_whose_name_only_contains_the_sites_is_not_its_owner(login, homepage):
+    assert await github_leads(repo(login, homepage)) == []
+
+
+async def test_an_organisation_with_the_sites_exact_name_owns_it():
+    [found] = await github_leads(repo("React-Native", "https://reactnative.dev"))
+    assert found.domain == "reactnative.dev"
+
+
+async def test_a_github_company_without_a_name_is_shown_by_its_website():
+    state = state_with_plan()
+    sources = [FakeSource(GITHUB, await github_leads(repo("argos-ci", "https://argos-ci.com")))]
+
+    await collect(sources, state)
+
+    assert [c.name for c in state.customers] == ["argos-ci.com"]

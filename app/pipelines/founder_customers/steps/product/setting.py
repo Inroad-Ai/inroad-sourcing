@@ -39,6 +39,9 @@ SKIP_EXTRACTORS = frozenset(
 OLOSTEP_CALLS = 3
 # 8 extraction calls, the summary, and one retry of it.
 LLM_CALLS = 10
+# Kept out of the extractors' reach: their retries must not leave the summary,
+# which names the buyer types, with no call.
+SUMMARY_CALLS = 2
 DEADLINE_SECONDS = 180.0
 
 _PRODUCT_TYPES = frozenset(

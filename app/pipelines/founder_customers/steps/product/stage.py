@@ -50,11 +50,13 @@ class ProductReader:
         self,
         *,
         llm: StructuredLLMProvider | None,
+        extraction_llm: StructuredLLMProvider | None,
         read_id: uuid.UUID,
         augmentation: SourceAugmentationService | None,
         max_input: int,
     ) -> None:
         self._llm = llm
+        self._extraction_llm = extraction_llm
         self._read_id = read_id
         self._augmentation = augmentation
         self._max_input = max_input
@@ -88,10 +90,10 @@ class ProductReader:
     async def _facts(
         self, documents: list[CleanDocument]
     ) -> tuple[list[ValidatedFact], dict[uuid.UUID, str]]:
-        if self._llm is None:
+        if self._extraction_llm is None:
             return [], {}
         service = CompanyExtractionService(
-            provider=self._llm, research_run_id=self._read_id, policy=setting.EXTRACTION
+            provider=self._extraction_llm, research_run_id=self._read_id, policy=setting.EXTRACTION
         )
         try:
             result = await service.extract(documents, skip=setting.SKIP_EXTRACTORS)

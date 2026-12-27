@@ -13,7 +13,7 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import OlostepGate, olostep_gate
+from app.core.olostep_gate import OlostepGate
 from app.core.settings import settings
 from app.discovery.github_orgs import auth_headers
 from app.domain.company_discovery import DiscoveryRequest, DiscoveryResult
@@ -22,9 +22,10 @@ from app.domain.olostep import SEARCH_CREDITS, OlostepCallBudget
 from app.jobs import discover_companies
 from app.jobs.register_common import API_POLICY
 from app.llm.factory import structured_provider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
-from app.pipelines.founder_customers.core import progress
+from app.net.web_access import WebAccess
+from app.pipelines.founder_customers.core import live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     CUSTOMER_SEARCH_MAX_ATTEMPTS,
@@ -40,7 +41,10 @@ from app.pipelines.founder_customers.core.runner import (
 )
 from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
-from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
+from app.pipelines.founder_customers.schemas.customer_search import (
+    CustomerSearchBrief,
+    FoundCustomer,
+)
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.shared.page_reads import PageReads
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -58,8 +62,10 @@ from app.pipelines.founder_customers.steps.companies.sources.own_data import (
     RegisterLeads,
 )
 from app.pipelines.founder_customers.steps.companies.sources.web_results import WebResults
+from app.pipelines.founder_customers.steps.investors.portfolios import PortfolioInvestors
 from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
+from app.pipelines.founder_customers.steps.plan.earlier import EarlierSearches
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.services import web_pool
@@ -104,8 +110,14 @@ class _SiteGate(OlostepGate):
     def __init__(self, gate: OlostepGate) -> None:
         self._gate = gate
 
-    async def before_call(self) -> None:
-        await self._gate.before_call()
+    async def before_call(self) -> str | None:
+        return await self._gate.before_call()
+
+    async def release(self, lease: str | None) -> None:
+        await self._gate.release(lease)
+
+    async def rate_limited(self, retry_after_seconds: float | None = None) -> None:
+        await self._gate.rate_limited(retry_after_seconds)
 
     async def record_success(self) -> None:
         await self._gate.record_success()
@@ -117,21 +129,12 @@ class _SiteGate(OlostepGate):
         return None
 
 
-def _olostep(
-    budget: OlostepCallBudget, redis: Any, *, for_sites: bool = False
-) -> OlostepClient | None:
-    """None without an Olostep key: the competitor stage then says so."""
-    if not settings.olostep_api_key.get_secret_value():
-        return None
-    gate = olostep_gate(redis)
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=_SiteGate(gate) if for_sites and gate is not None else gate,
-        max_attempts=1 if for_sites else 2,
-    )
+def _olostep(budget: OlostepCallBudget, redis: Any, *, for_sites: bool = False) -> WebAccess | None:
+    """The shared web pool under this budget. None without any provider key:
+    the competitor stage then says so."""
+    if for_sites:
+        return web_access.open_web(redis, budget, max_attempts=1, wrap_gate=_SiteGate)
+    return web_access.open_web(redis, budget)
 
 
 class _Discovery:
@@ -197,15 +200,24 @@ def _pipeline(
     cache = RedisOlostepCache(redis) if redis is not None else None
     llm_budget = LLMCallBudget(policy.max_llm_calls)
     llm = _llm(BudgetShare(llm_budget, keep=policy.reserved_decide_calls))
+    plan_llm = _llm(
+        BudgetShare(llm_budget, keep=policy.reserved_decide_calls),
+        max_input_tokens=policy.plan_max_input,
+    )
     deciding_llm = _llm(
         llm_budget,
         max_input_tokens=policy.decide_max_input,
         max_output_tokens=policy.decide_max_output,
     )
+    investor_llm = _llm(
+        BudgetShare(llm_budget, keep=policy.reserved_decide_calls),
+        max_input_tokens=policy.investor_max_input,
+    )
     closables: list[Closable] = []
     meters: list[UsageMeter] = []
 
     search = pages = rendered = discovery = customer_page_search = website_search = None
+    investor_search = None
     search_budget = OlostepCallBudget(policy.max_olostep_calls)
     client = _olostep(search_budget, redis)
     if client is not None:
@@ -222,13 +234,16 @@ def _pipeline(
         website_search, more = _own_budget_search(
             client, policy.max_website_searches, redis, cache, "website_"
         )
-        closables += [*extra, *more]
+        investor_search, own = _own_budget_search(
+            client, policy.max_investor_competitors, redis, cache, "investor_"
+        )
+        closables += [*extra, *more, *own]
         rendered_budget = OlostepCallBudget(policy.max_rendered_reads)
         rendered_client = _olostep(rendered_budget, redis, for_sites=True) or client
         if rendered_client is not client:
             closables.append(rendered_client)
         rendered = PageReads(rendered_client, rendered_budget, cache, label="research_")
-        meters += [search, pages, rendered, customer_page_search, website_search]
+        meters += [search, pages, rendered, customer_page_search, website_search, investor_search]
         if settings.company_discovery_enabled:
             discovery = _Discovery(redis)
             closables.append(discovery)
@@ -263,6 +278,7 @@ def _pipeline(
     meters.append(people)
     stages = default_stages(
         llm=llm,
+        plan_llm=plan_llm,
         search=search,
         policy=policy,
         lead_sources=sources,
@@ -272,8 +288,12 @@ def _pipeline(
         sites=sites,
         links=sites,
         deciding_llm=deciding_llm,
+        investor_llm=investor_llm,
         website_search=website_search,
         people=people,
+        investor_search=investor_search,
+        portfolios=PortfolioInvestors(_sessions),
+        reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 
@@ -307,9 +327,13 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await progress.append(redis, search_id, event)
 
+    async def show(customers: list[FoundCustomer]) -> None:
+        if redis is not None:
+            await live.save(redis, search_id, claim.attempt, customers)
+
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report)
+            state = await pipeline.run(brief, on_progress=report, on_customers=show)
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)
         return

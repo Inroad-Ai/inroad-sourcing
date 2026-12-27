@@ -98,7 +98,8 @@ class DiscoveryLeads:
     async def find(self, context: LeadContext) -> list[Lead]:
         if self._runner is None or not context.types or not context.plan.is_on(JOB_BOARDS):
             return []
-        competitor_domains = (domain_of(c.website) for c in context.competitors)
+        competitors = await context.competitors()
+        competitor_domains = (domain_of(c.website) for c in competitors)
         exclude = [*self._exclude, *(d for d in competitor_domains if d)]
         request = discovery_request(context, exclude)
         if request is None:

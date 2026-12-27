@@ -13,9 +13,9 @@ scores the people and looks up emails; its half is
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_people.py` | 0 |
 | 2. Plan (AI 1) | Kinds, roles, topics, places and search phrases. Skipped when the request brings the plan (a wider round). Up to 2 tries on its own budget, never taken from the page calls. Without the model, a plan from the user's words | `steps/plan/` | up to 2 |
 | 3. Search | The round's searches through Olostep. Code sorts each result: team page, event, article, "Top 10" list, or dropped. A team page needs a team, people, about or similar path and a title that names the site itself. Job boards, careers pages and recruiters are dropped (`not_a_company`); mentor and speaker directories are not read for names (`directory_page`, `DIRECTORY_HOSTS`) | `steps/search/` | 0 |
-| 4. Pages (AI 2) | Reads team pages first (3 in round 0, 1 in a wider round), then events, then articles, with Olostep so pages drawn by JavaScript are read. One call per 3 pages lists the people named, with title, company and place as the page states them. On a team page the company is the site's own name and domain, set by code. Page text is cleaned (images, links and broken characters) before quotes are cut. "Top 10" pages give companies by their links | `steps/pages/` | up to 4 |
+| 4. Pages (AI 2) | Reads team pages first (3 in round 0, 1 in a wider round), then events, then articles, with Olostep so pages drawn by JavaScript are read. One call per 3 pages lists the people named, with title, company and place as the page states them. The model is also told the plan's topics and the user's reason, on one line each, as data, only to put the best fit first. On a team page the company is the site's own name and domain, set by code. Page text is cleaned (images, links and broken characters) before quotes are cut. "Top 10" pages give companies by their links | `steps/pages/` | up to 4 |
 | 5. GitHub | Only when the plan wants developers: GitHub's users search by language and place (2 at most), then up to 10 public profiles and each one's 5 most recently pushed repositories. Drops no name, fewer than 20 followers, no push in 365 days. The quote and `context` show the bio and up to 3 repositories. Free, no Olostep credits. On 403 or 429 GitHub stops for this search with a note | `steps/github/` | 0 |
-| 6. Gates | Code only: a real name, the name in the quote, a title or org, a current role (`former`, `ex-`, `previously`, `retired` are `not_current`), the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org. GitHub people skip the title checks: the search found them by language and place | `steps/gates/` | 0 |
+| 6. Gates | Code only: first nobody who asked to be removed (below), then a real name, the name in the quote, a title or org, a current role (`former`, `ex-`, `previously`, `retired` are `not_current`), the role fits, not skipped, not an advisor or investor unless asked, repeats merged, at most 3 per org. GitHub people skip the title checks: the search found them by language and place | `steps/gates/` | 0 |
 
 A "too vague" plan stops after step 2: nothing is searched, the result says
 `needs_detail`.
@@ -33,18 +33,56 @@ kept. It does not count against the create quota.
 `inroad-api` widens when too few people pass. It sends the same brief with
 `round` 1 or 2 and the plan of round 0, under a new `request_id`
 (`run_id:round`). Round 0 searches the narrowest place; rounds 1 and 2 the
-next place; round 2 also takes the role synonyms.
+next place; round 2 also searches by the role synonyms, each with the plan's
+first topic, and always keeps one of the plan's own searches about it.
+
+## Contact page and "open to talk"
+
+`links.contact` is a link already on a page we read, whose words or path say
+contact: on an organization's own team page, a page of that site; or a page of
+the person's own site. No extra page is read. Never a mail or phone link, a
+link with a query, or an address. The contact page of an event or news site is
+not the person's.
+
+`open_to_talk` is `{quote, url}`: the page's own whole sentence saying the
+person is happy to be contacted, to mentor or to have a coffee chat. The model
+points at a sentence; code (`shared/openness.py`) keeps it only when it is on
+the page, is this person's (names them, or sits under their name's heading, or
+on their own page), holds a phrase from a small list, and has no negation, past
+tense, question, address or number. A GitHub bio is checked the same way. Null
+means not known, never "no".
+
+## Removal requests
+
+Before anyone is shown, early or final, GitHub people included,
+`steps/gates/removed.py` asks the suppression ledger
+(`people_api.unsuppressed_names`) about each name under their organization's
+domain, their own site and the pages that named them. When one record is
+refused, the other records of that name with the company missing or written
+shorter go too, in every later check of the search; a namesake at a different
+company stays. Those removed are counted as `removed`. It fails closed: without a usable `PEOPLE_SUPPRESSION_KEYS`
+nobody is shown. Email and profile-link suppressions are not checked here.
+
+## Cut-off searches
+
+At the 180 second limit the running step is cut off, and what was found goes
+through the gates: the search ends `completed` with a note, or `failed` when
+there is no person and no company. A failed step, or a run still going 20
+seconds past the limit, keeps the people already found the same way, and ends
+`failed` when there are none.
 
 ## Limits
 
-`core/policy.py`. Round 0: 6 searches (15 credits each) and 10 page reads
-(1 each), so at most 100 credits. Rounds 1 and 2: 3 and 3, at most 48. The
+`core/policy.py`. Round 0: 6 searches (15 credits each) and 18 page reads
+(1 each), so at most 108 credits. Rounds 1 and 2: 3 and 3, at most 48. The
 budgets count every request, retries included, and a refused call is never
 sent. At most 4 model calls to read pages, plus 2 for the plan; no page is
 read when no call is left to look at it. Team page reads come out of the
 same read budget: at most 3 in round 0 and 1 in a wider round. GitHub: at
 most 24 requests a round (2 searches, 10 profiles, 10 repository reads).
-180 seconds for the whole search.
+180 seconds for the whole search, then up to 20 to check what was found. At the
+limit, the people found so far are checked and kept. The searches run together,
+pages are read a few at a time, and a page that takes over 25 seconds is skipped.
 
 ## What a result never holds
 

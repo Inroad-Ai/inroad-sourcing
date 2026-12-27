@@ -57,7 +57,7 @@ class CompetitorCustomers:
     async def pages(self, context: LeadContext) -> list[PageItem]:
         if self._own is None or not context.plan.is_on(COMPETITOR_CUSTOMERS):
             return []
-        competitors = [c for c in context.competitors if c.website]
+        competitors = [c for c in await context.competitors() if c.website]
         chosen = competitors[: context.policy.max_customer_page_competitors]
         found = await asyncio.gather(*(self._customer_page(c, context) for c in chosen))
         items: list[PageItem] = []

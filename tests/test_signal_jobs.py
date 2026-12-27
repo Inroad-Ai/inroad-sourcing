@@ -449,5 +449,8 @@ def test_the_worker_registers_the_job_and_the_recovery_sweep():
         "yc_founders_job",
         "hn_hiring_contacts_job",
         "workinluxembourg_jobs_job",
+        # Explore the industry (off unless INDUSTRY_EXPLORE_ENABLED).
+        "start_industry_refreshes",
+        "recover_industry_refreshes",
         "project_opportunities",
     ]

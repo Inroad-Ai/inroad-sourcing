@@ -15,7 +15,7 @@ from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
-from app.pipelines.founder_customers.core import progress
+from app.pipelines.founder_customers.core import live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     customer_search_job_id,
@@ -27,6 +27,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchResult,
     FoundCompetitor,
     FoundCustomer,
+    FoundInvestor,
 )
 from app.schemas.research_run import ResearchRunError, ResearchRunStatus
 
@@ -107,7 +108,19 @@ async def get_search(
         result.progress = await progress.read(get_redis_pool(), str(search.id))
     except Exception:  # noqa: BLE001 - progress is a view; the search reads without it
         logger.warning("customer_search.progress_unreadable")
+    if result.status == ResearchRunStatus.running:
+        result.customers = await _checked_so_far(search)
     return result
+
+
+async def _checked_so_far(search: CustomerSearch) -> list[FoundCustomer]:
+    """While a search runs, the customers it has checked so far. The final
+    list replaces them when it completes."""
+    try:
+        return await live.load(get_redis_pool(), str(search.id), search.attempt)
+    except Exception:  # noqa: BLE001 - a view; the search reads without it
+        logger.warning("customer_search.live_customers_unreadable")
+        return []
 
 
 def to_result(search: CustomerSearch) -> CustomerSearchResult:
@@ -125,6 +138,7 @@ def to_result(search: CustomerSearch) -> CustomerSearchResult:
             else None
         ),
         competitors=[FoundCompetitor.model_validate(c) for c in result.get("competitors", [])],
+        investors=[FoundInvestor.model_validate(i) for i in result.get("investors", [])],
         customers=[FoundCustomer.model_validate(c) for c in result.get("customers", [])],
         candidates_seen=result.get("candidates_seen", 0),
         removed=result.get("removed", {}),

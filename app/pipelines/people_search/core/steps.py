@@ -6,6 +6,7 @@ from app.domain.llm import LLMCallBudget, StructuredLLMProvider
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.stage import Stage
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
+from app.pipelines.people_search.steps.gates.removed import NamesCheck
 from app.pipelines.people_search.steps.gates.stage import GatesStage
 from app.pipelines.people_search.steps.github.stage import GithubStage
 from app.pipelines.people_search.steps.pages.stage import PagesStage
@@ -20,6 +21,7 @@ def default_stages(
     search: WebSearch | None,
     pages: PageReads | None,
     policy: PeopleSearchPolicy,
+    names_check: NamesCheck,
     github: GithubStage | None = None,
     plan_llm: StructuredLLMProvider | None = None,
 ) -> list[Stage]:
@@ -32,5 +34,5 @@ def default_stages(
     ]
     if github is not None:
         stages.append(github)
-    stages.append(GatesStage(policy))
+    stages.append(GatesStage(policy, names_check))
     return stages

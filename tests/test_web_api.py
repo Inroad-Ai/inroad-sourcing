@@ -6,6 +6,7 @@ import json
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 from app.api import web as web_api
 from app.core.database import get_db
@@ -15,6 +16,7 @@ from app.core.settings import settings
 from app.domain.olostep import SearchHit
 from app.main import app
 from tests.a03_helpers import Issuer, trusted
+from tests.web_helpers import use_web_client
 
 AGENTS = Issuer("inroad-agents", "k-agents")
 
@@ -33,8 +35,12 @@ class _Redis:
     async def get(self, key: str) -> str | None:
         return self.store.get(key)
 
-    async def set(self, key: str, value: str, ex: int | None = None) -> None:
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
         self.store[key] = value
+        return True
+
+    async def exists(self, *keys: str) -> int:
+        return sum(1 for key in keys if key in self.store)
 
 
 class _Provider:
@@ -53,9 +59,11 @@ async def client(db_session, monkeypatch):
     redis, provider = _Redis(), _Provider()
     provider.queries = []
     monkeypatch.setattr(web_api, "get_redis_pool", lambda: redis)
-    monkeypatch.setitem(web_api.PROVIDERS, "olostep", lambda redis: provider)
+    use_web_client(monkeypatch, lambda **kwargs: provider)
+    monkeypatch.setattr(settings, "olostep_api_key", SecretStr("fake"))
     monkeypatch.setattr(settings, "web_search_providers", ["olostep"])
     monkeypatch.setattr(settings, "research_collect_callers", ["inroad-agents"])
+    monkeypatch.setattr(settings, "research_read_callers", ["inroad-agents"])
     app.dependency_overrides[get_service_auth] = lambda: build_binding(trusted(AGENTS.entry()))
     app.dependency_overrides[get_db] = lambda: db_session
     try:
@@ -104,3 +112,25 @@ async def test_a_page_title_is_kept_short(db_session):
 
     assert page.title is not None and len(page.title) == web_pages.MAX_TITLE_CHARS
     assert json.loads(json.dumps({"t": page.title}))
+
+
+async def test_the_provider_status_shows_counts_and_never_a_key(client, monkeypatch):
+    monkeypatch.setattr(settings, "olostep_api_keys", SecretStr("second-secret,third-secret"))
+    monkeypatch.setattr(settings, "web_search_daily_cap", 0)
+    await client.post("/v1/web-search", json={"query": "one"}, headers=_headers())
+
+    reply = await client.get(
+        "/v1/web-providers", headers={"Authorization": "Bearer " + AGENTS.token("research:read")}
+    )
+
+    assert reply.status_code == 200
+    olostep, firecrawl, tavily = reply.json()["providers"]
+    assert (olostep["name"], olostep["keys"], olostep["answered_today"]) == ("olostep", 3, 1)
+    assert (firecrawl["keys"], tavily["keys"], tavily["can_read"]) == (0, 0, False)
+    assert "secret" not in reply.text and "fake" not in reply.text
+
+
+async def test_the_provider_status_needs_the_read_scope(client):
+    reply = await client.get("/v1/web-providers", headers=_headers())
+
+    assert reply.status_code == 403

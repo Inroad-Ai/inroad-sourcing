@@ -6,6 +6,8 @@ from __future__ import annotations
 REMOVED_OWN = "own_product"
 REMOVED_COMPETITOR = "competitors"
 REMOVED_EXCLUDED = "excluded"
+# Already in the founder's list from an earlier search.
+REMOVED_ALREADY_FOUND = "already_found"
 REMOVED_NOT_COMPANY = "not_companies"
 REMOVED_CHAIN = "chains"
 REMOVED_CLOSED = "closed"

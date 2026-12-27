@@ -33,7 +33,6 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import careers_openings as careers_openings_db
 from app.db import crawl_result as crawl_result_db
@@ -65,8 +64,9 @@ from app.llm.gemini_provider import GeminiProvider
 from app.llm.groq_provider import GroqProvider
 from app.llm.modelscope_provider import ModelScopeProvider
 from app.llm.openai_provider import OpenAIProvider
+from app.net import web_access
 from app.net.containment import HostContainedTransport
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.services import research_memory
 from app.services.company_research import CompanyResearchResult, CompanyResearchService
 from app.services.source_augmentation import SourceAugmentationService
@@ -184,23 +184,16 @@ def _olostep_augmentation(
     limits: ResearchLimits,
     transport: HostContainedTransport | None,
     redis: Any,
-) -> tuple[SourceAugmentationService | None, OlostepClient | None]:
+) -> tuple[SourceAugmentationService | None, WebAccess | None]:
     calls = olostep_calls_for(limits)
     if calls <= 0:
         return None, None
-    api_key = settings.olostep_api_key.get_secret_value()
-    if not api_key:
+    budget = OlostepCallBudget(calls)
+    client = web_access.open_web(redis, budget)
+    if client is None:
         # A missing key costs the run its gap-filling, never the run.
         logger.warning("research.olostep_unavailable", extra=_fields(run_id, reason="no_key"))
         return None, None
-    budget = OlostepCallBudget(calls)
-    client = OlostepClient(
-        api_key=api_key,
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-    )
     service = SourceAugmentationService(
         olostep=client,
         crawl_policy=limits.crawl,
@@ -295,7 +288,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
     provider_label = provider_name
     service: CompanyResearchService | None = None
     augmentation: SourceAugmentationService | None = None
-    olostep_client: OlostepClient | None = None
+    olostep_client: WebAccess | None = None
     deadline = asyncio.timeout(RESEARCH_DEADLINE_SECONDS)
     heartbeat: ClaimHeartbeat | None = None
     heartbeat_task: asyncio.Task[None] | None = None
@@ -400,7 +393,7 @@ async def research_company(ctx: dict[str, Any], run_id: str) -> None:
                 extra=_fields(
                     run_uuid,
                     attempt=claim.attempt,
-                    api_host=olostep_client.host if olostep_client is not None else None,
+                    web_providers=olostep_client.answered if olostep_client is not None else {},
                     **augmentation.usage.to_dict(),
                 ),
             )

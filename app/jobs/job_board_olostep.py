@@ -17,13 +17,12 @@ from typing import Any
 from arq.cron import CronJob, cron
 
 from app.core.database import async_session_factory
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.discovery.open_sources import job_boards
 from app.domain.olostep import OlostepCallBudget, OlostepError
 from app.jobs.register_common import store_entries
-from app.net.olostep import OlostepClient
+from app.net import web_access
 
 logger = logging.getLogger(__name__)
 
@@ -40,18 +39,12 @@ async def _refresh(entries: list[Any]) -> int:
 async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
     if not settings.workinluxembourg_jobs_enabled:
         return
-    key = settings.olostep_api_key.get_secret_value()
-    if not key:
-        logger.warning("workinluxembourg_jobs.no_olostep_key")
-        return
     redis = ctx.get("redis")
     urls = job_boards.lu_offer_urls()
-    client = OlostepClient(
-        api_key=key,
-        base_url=settings.olostep_base_url,
-        budget=OlostepCallBudget(len(urls)),
-        gate=olostep_gate(redis),
-    )
+    client = web_access.open_web(redis, OlostepCallBudget(len(urls)))
+    if client is None:
+        logger.warning("workinluxembourg_jobs.no_olostep_key")
+        return
     rendered = failed = 0
     new_offers: list[tuple[str, str, str, str]] = []
     seen_now: set[str] = set()  # offers already met in this run (pages shift as offers arrive)

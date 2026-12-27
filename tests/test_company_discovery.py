@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -24,6 +25,7 @@ from app.discovery.company_candidates import (
     name_matches_domain,
 )
 from app.domain.company_discovery import (
+    DEFAULT_DISCOVERY_POLICY,
     Candidate,
     CandidateSource,
     DiscoveryPolicy,
@@ -51,6 +53,13 @@ from tests.test_research_ownership import API, INTEL, as_, client, code, pool  #
 
 pytestmark = pytest.mark.asyncio
 ROLES = ("Backend Engineer",)
+NO_WIDE = replace(DEFAULT_DISCOVERY_POLICY, max_wide_searches=0)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_job_search(monkeypatch):
+    """It has its own tests (test_live_jobs.py); here it would use the network."""
+    monkeypatch.setattr(settings, "live_job_search_enabled", False)
 
 
 # --- parsing --------------------------------------------------------------------------
@@ -225,7 +234,7 @@ class FakeBoards:
         self.incomplete = incomplete
         self.scanned: list[str] = []
 
-    async def scan_boards(self, refs, prefer=None):
+    async def scan_boards(self, refs, prefer=None, search=None):
         now = datetime.now(UTC)
         outcome = ScanOutcome.INCOMPLETE if self.incomplete else ScanOutcome.COMPLETE
         out = {}
@@ -233,7 +242,7 @@ class FakeBoards:
             self.scanned.append(ref.token)
             jobs = self.boards.get(ref.token, "fail")
             out[ref] = (
-                BoardScan.failed(ref, now, ScanReason.BOARD_NOT_FOUND)
+                BoardScan.failed(ref, now, ScanReason.TIMEOUT)
                 if jobs == "fail"
                 else BoardScan(ref=ref, observed_at=now, outcome=outcome, jobs=jobs)
             )
@@ -293,7 +302,8 @@ def _service(
         record=record,
         index=index,
         cache=cache,
-        **({"policy": policy} if policy else {}),
+        # The wide-board searches have their own tests below.
+        policy=policy or NO_WIDE,
     )
     return service, search
 
@@ -349,9 +359,10 @@ async def test_each_candidate_is_proven_by_the_cheapest_evidence():
     # A board home page: the matching posting was chosen from the board.
     assert by_domain["zetalabs.io"].posting.locations == ("Lahore, Pakistan",)
     assert all(c.confidence == "high" for c in result.candidates)
-    # One query, one name search: only Skyways needed Olostep to be proven.
-    assert result.usage.calls == 2 and result.usage.resolution_searches == 1
-    assert pages.site_reads == ["skywaysonline.pk", "skyways.com"]
+    # The site named after Skyways' board proved it: no paid name search.
+    assert result.usage.calls == 1 and result.usage.resolution_searches == 0
+    # The free guess (skyways.com) is tried first; it links the board.
+    assert pages.site_reads == ["skyways.com"]
     assert result.rejected == {"unidentified_employer": 1}
 
     stages = [t["stage"] for t in result.timings]
@@ -853,7 +864,7 @@ async def test_cache_hits_spend_no_budget():
 
 
 async def test_policy_bounds_query_searches_and_proofs():
-    service, search = _service({}, policy=DiscoveryPolicy(max_query_searches=2))
+    service, search = _service({}, policy=replace(NO_WIDE, max_query_searches=2))
     await service.run(DiscoveryRequest(roles=("A role", "B role", "C role", "D role")))
     assert len(search.queries) == 2
 
@@ -877,7 +888,7 @@ async def test_name_searches_are_capped_per_run():
         {'"Backend Engineer"': hits},
         calls=20,
         boards=boards,
-        policy=DiscoveryPolicy(max_name_searches=2),
+        policy=DiscoveryPolicy(max_name_searches=2, max_wide_searches=0),
     )
     result = await service.run(DiscoveryRequest(roles=ROLES))
     assert result.usage.resolution_searches == 2
@@ -966,7 +977,7 @@ async def test_job_completes_and_grows_the_job_index(sessions, monkeypatch):
     assert (candidate["domain"], candidate["resolution"]) == ("acme.com", "known_board")
     assert candidate["posting"]["title"] == "Backend Engineer"
     assert candidate["posting"]["visa_sponsorship"] == "not_stated"
-    assert run.result["usage"]["calls"] == 1
+    assert run.result["usage"]["calls"] == 2  # the usual boards, then the wider ones
     assert {"index", "search", "queries", "proof"} <= {t["stage"] for t in run.result["timings"]}
     assert company_discovery_api.to_result(run).candidates[0].posting.title == "Backend Engineer"
     # The proven board's scan went into the job index.
@@ -1082,6 +1093,28 @@ async def test_api_is_off_by_default(pool, db_session, monkeypatch):  # noqa: F8
     assert (response.status_code, code(response)) == (503, "discovery_disabled")
 
 
+async def test_ten_people_can_use_all_their_searches_in_one_hour(pool, monkeypatch):  # noqa: F811
+    # inroad-api gives a person 5 searches an hour; each can run twice here.
+    shared = type(settings).model_fields["company_discovery_quota_runs_per_hour"].default
+    monkeypatch.setattr(settings, "company_discovery_enabled", True)
+    monkeypatch.setattr(settings, "company_discovery_quota_runs_per_hour", shared)
+    monkeypatch.setattr(company_discovery_api, "get_redis_pool", lambda: pool)
+
+    async def search(c, who, n: int):
+        body = {"request_id": f"match:{n}", "roles": ["Backend Engineer"]}
+        return await c.post("/v1/company-discovery", json=body, headers=as_(who))
+
+    async with client() as c:
+        accepted = [(await search(c, API, n)).status_code for n in range(10 * 5 * 2)]
+        refused = await search(c, API, 100)
+        other_service = await search(c, INTEL, 100)
+
+    assert set(accepted) == {202}
+    assert (refused.status_code, code(refused)) == (429, "quota_exceeded")
+    assert 0 < refused.json()["error"]["details"]["retry_after_seconds"] <= 3600
+    assert other_service.status_code == 202
+
+
 # --- phase 1 (matching v2) ---------------------------------------------------------
 
 
@@ -1153,7 +1186,9 @@ async def test_searches_run_concurrently_within_the_policy_limit():
         known_board=known_board,
         scanner=FakeBoards({}),
         pages=FakePages(),
-        policy=DiscoveryPolicy(max_query_searches=6, max_concurrent_searches=3),
+        policy=DiscoveryPolicy(
+            max_query_searches=6, max_wide_searches=0, max_concurrent_searches=3
+        ),
     )
     await service.run(DiscoveryRequest(roles=tuple(f"Role {i}" for i in range(6))))
     assert search.peak == 3

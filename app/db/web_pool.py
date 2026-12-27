@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.register_discovery import EXPLORE_ONLY_SOURCES
 from app.models.register_discovery import RegisterDiscovery
 from app.models.web_finding import WebFinding
 from app.models.web_page import WebPage
@@ -40,6 +41,10 @@ async def held_domains(
     db: AsyncSession, domains: list[str], *, ignoring: str | None = None
 ) -> set[str]:
     query = select(RegisterDiscovery.domain).where(RegisterDiscovery.domain.in_(domains))
+    # Explore's own leads are never processed, so they must not keep another
+    # source from adding the same domain.
+    if ignoring not in EXPLORE_ONLY_SOURCES:
+        query = query.where(RegisterDiscovery.source.not_in(EXPLORE_ONLY_SOURCES))
     if ignoring:
         query = query.where(RegisterDiscovery.source != ignoring)
     return {d for d in await db.scalars(query) if d}

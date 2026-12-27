@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.logging import exception_fields
 from app.pipelines.founder_customers.core import searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.removed import REMOVED_ALREADY_FOUND
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.db import company_leads as leads_db
 from app.pipelines.founder_customers.db.sessions import Sessions
@@ -28,7 +29,7 @@ from app.pipelines.founder_customers.schemas.customer_search import (
     Proof,
 )
 from app.pipelines.founder_customers.shared.ranking import in_turns
-from app.pipelines.founder_customers.shared.text import domain_of
+from app.pipelines.founder_customers.shared.text import domain_of, name_key
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.companies.leads import (
     Candidate,
@@ -122,6 +123,7 @@ class OneListStage:
         self._policy = policy
 
     async def run(self, state: SearchState) -> None:
+        self._drop_already_found(state)
         types = company_types(state)
         if not types:
             return
@@ -153,6 +155,17 @@ class OneListStage:
         if not best:
             state.notes.append(NONE_FOUND_NOTE)
 
+    def _drop_already_found(self, state: SearchState) -> None:
+        """Places and communities came in before this step; one the founder
+        already has is matched by name, because many share a host (meetup.com)."""
+        known = {name_key(n) for n in state.brief.already_found.names} - {""}
+        if not known:
+            return
+        kept = [c for c in state.customers if name_key(c.name) not in known]
+        if dropped := len(state.customers) - len(kept):
+            state.removed[REMOVED_ALREADY_FOUND] += dropped
+            state.customers = kept
+
     def _remove_mistakes(self, state: SearchState, candidates: list[Candidate]) -> list[Candidate]:
         product = state.brief.product
         kept, removed = remove_not_customers(
@@ -162,6 +175,8 @@ class OneListStage:
             competitor_domains=[c.website for c in state.competitors],
             competitor_names=[c.name for c in state.competitors],
             excluded_names=state.brief.exclude.companies,
+            known_domains=state.brief.already_found.websites,
+            known_names=state.brief.already_found.names,
         )
         state.removed.update(removed)
         return kept

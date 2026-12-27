@@ -20,6 +20,34 @@ _VISA = re.compile(
     r"|work\s+(?:permit|authori[sz]ation)\s+(?:sponsorship|support)",
     re.I,
 )
+# The line NHS adverts carry when they do sponsor. "Skilled Worker
+# sponsorship" alone is not an offer: it is as often a rule or a refusal.
+_NHS_OFFER = re.compile(
+    r"applications\s+from\s+job\s+seekers\s+who\s+require\s+(?:current\s+)?skilled\s+worker\s+"
+    r"sponsorship[^.]{0,60}\bare\s+welcome",
+    re.I,
+)
+# Refusals that never say "visa": plain "sponsorship" is too common a word to
+# read as an offer, but refused beside a job it can only mean this.
+_CANNOT = (
+    r"(?:unable|not\s+able|no\s+longer(?:\s+be)?\s+able|cannot|can\s?not|can't|won't|will\s+not"
+    r"|do\s+not|don't|does\s+not|doesn't)"
+)
+_REFUSAL = re.compile(
+    rf"\b{_CANNOT}\s+(?:currently\s+)?(?:to\s+)?(?:offer|provide|give|support|accept)\s+(?:\w+\s+){{0,5}}?"
+    r"sponsorship"
+    rf"|\b{_CANNOT}\s+(?:currently\s+)?(?:to\s+)?sponsor\b"
+    r"|\bsponsorship\s+(?:for\s+this\s+(?:role|post|position|vacancy)\s+)?(?:is\s+)?(?:unfortunately\s+)?"
+    r"not\s+(?:available|offered|provided|possible)"
+    r"|\bnot\s+(?:meet|suitable|eligible)\b[^.]{0,120}\bsponsorship",
+    re.I,
+)
+# ...unless only some people or some roles are refused.
+_PARTLY = re.compile(
+    r"\s*(?:for\s+(?:all|every)\b|(?:to|for)\s+(?:applicants|candidates|anyone|those)\s+(?:who|that)\b"
+    r"|where\b|if\b|unless\b)",
+    re.I,
+)
 _RELOCATION = re.compile(
     r"relocation\s+(?:package|support|assistance|bonus|allowance|budget|help)"
     r"|(?:help|support|assist)\w*\s+(?:you\s+)?(?:with\s+)?(?:your\s+)?relocat"
@@ -35,7 +63,16 @@ _WINDOW = 60
 
 
 def visa_sponsorship(text: str | None) -> Statement:
-    return _statement(text, _VISA)
+    """A plain refusal outweighs any offer: adverts carry the standard welcome
+    line even when their own text says this post is not sponsored."""
+    if not text:
+        return Statement.NOT_STATED
+    if any(not _PARTLY.match(text, refusal.end()) for refusal in _REFUSAL.finditer(text)):
+        return Statement.NOT_OFFERED
+    found = _statement(text, _VISA)
+    if found is Statement.NOT_STATED and _NHS_OFFER.search(text):
+        return Statement.OFFERED
+    return found
 
 
 def relocation_support(text: str | None) -> Statement:

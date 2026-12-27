@@ -1,5 +1,6 @@
 """HTTP layer for the agents' web tools: /v1/web-search, /v1/web-pages/read and
-/v1/web-findings. Research-collect scope: searches and renders are paid."""
+/v1/web-findings. Research-collect scope: searches and renders are paid.
+/v1/web-providers shows the shared provider pool's state (research-read scope)."""
 
 from __future__ import annotations
 
@@ -12,19 +13,21 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.olostep_gate import olostep_gate
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller, ServiceScope, require_service_caller
 from app.core.settings import settings
 from app.domain.olostep import OlostepCallBudget
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.schemas.web import (
     FindingsIn,
     FindingsOut,
     PageIn,
     PageOut,
     WebHit,
+    WebProvidersOut,
+    WebProviderStatusOut,
     WebSearchIn,
     WebSearchOut,
 )
@@ -37,26 +40,15 @@ router = APIRouter(tags=["web"])
 _caller = require_service_caller(
     ServiceScope.RESEARCH_COLLECT, lambda: settings.research_collect_callers
 )
+_reader = require_service_caller(ServiceScope.RESEARCH_READ, lambda: settings.research_read_callers)
 # A provider's results are kept this long, and never stored: several forbid it.
 _CACHE_SECONDS = 6 * 3600
 _CALLS_PER_REQUEST = 2
 
 
-def _olostep(redis: Any) -> OlostepClient | None:
-    key = settings.olostep_api_key.get_secret_value()
-    if not key:
-        return None
-    return OlostepClient(
-        api_key=key,
-        base_url=settings.olostep_base_url,
-        budget=OlostepCallBudget(_CALLS_PER_REQUEST),
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-    )
-
-
-# Name to client factory. A factory answering None has no key and is skipped.
-PROVIDERS = {"olostep": _olostep}
+def _web(redis: Any, calls: int) -> WebAccess | None:
+    """The shared web pool for one request; None when no provider has a key."""
+    return web_access.open_web(redis, OlostepCallBudget(calls))
 
 
 def _redis() -> Any:
@@ -83,17 +75,16 @@ async def web_search(body: WebSearchIn, caller: ServiceCaller = Depends(_caller)
     key = "sourcing:web-search:" + hashlib.sha256(body.query.encode()).hexdigest()
     if (hit := await _cached(redis, key)) is not None:
         return _first(WebSearchOut(**json.loads(hit)), body.max_results)
-    clients = [
-        (name, client)
-        for name in settings.web_search_providers
-        if name in PROVIDERS and (client := PROVIDERS[name](redis)) is not None
-    ]
+    # Each provider gets its own calls, as when each had its own client: the
+    # pool below merges their results, so one may be asked after another.
+    web = _web(redis, _CALLS_PER_REQUEST * max(len(settings.web_search_providers), 1))
+    clients = [(name, web.only(name)) for name in web.search_providers] if web else []
     try:
         pool = SearchPool(clients, redis, daily_cap=settings.web_search_daily_cap)
         found = await pool.search(body.query)
     finally:
-        for _, client in clients:
-            await client.aclose()
+        if web is not None:
+            await web.aclose()
     out = WebSearchOut(
         results=[WebHit(url=h.url, title=h.title, description=h.description) for h in found.hits],
         providers=found.used,
@@ -107,7 +98,7 @@ async def web_search(body: WebSearchIn, caller: ServiceCaller = Depends(_caller)
 
 
 class _Rendered:
-    def __init__(self, client: OlostepClient) -> None:
+    def __init__(self, client: WebAccess) -> None:
         self._client = client
 
     async def read(self, url: str) -> str | None:
@@ -124,15 +115,13 @@ async def read_page(
     db: AsyncSession = Depends(get_db),
 ) -> PageOut:
     own = OwnPages(SafeFetcher(READ_POLICY))
-    olostep = _olostep(_redis())
+    web = _web(_redis(), _CALLS_PER_REQUEST)
     try:
-        page = await web_pages.read(
-            db, body.url, own=own, rendered=_Rendered(olostep) if olostep else None
-        )
+        page = await web_pages.read(db, body.url, own=own, rendered=_Rendered(web) if web else None)
     finally:
         await own.aclose()
-        if olostep:
-            await olostep.aclose()
+        if web:
+            await web.aclose()
     return PageOut(**page.__dict__)
 
 
@@ -144,3 +133,10 @@ async def save_findings(
 ) -> FindingsOut:
     saved = await web_pool.save_findings(db, [f.model_dump() for f in body.findings])
     return FindingsOut(accepted=saved.accepted, rejected=saved.rejected)
+
+
+@router.get("/v1/web-providers", response_model=WebProvidersOut)
+async def web_providers(caller: ServiceCaller = Depends(_reader)) -> WebProvidersOut:
+    """Which providers and keys the shared pool can use now. Read only."""
+    found = await web_access.provider_status(_redis())
+    return WebProvidersOut(providers=[WebProviderStatusOut(**p.__dict__) for p in found])

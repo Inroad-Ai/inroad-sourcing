@@ -10,6 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from app.domain.web_provider import SearchHit as SearchHit
+from app.domain.web_provider import (
+    WebAuthError,
+    WebBudgetExceeded,
+    WebCallBudget,
+    WebError,
+    WebRejected,
+    WebUnavailable,
+)
+
 ACQUIRED_VIA_CRAWLER = "crawler"
 ACQUIRED_VIA_OLOSTEP = "olostep"
 
@@ -44,58 +54,21 @@ class OlostepPolicy:
 DEFAULT_OLOSTEP_POLICY = OlostepPolicy()
 
 
-class OlostepError(Exception):
-    """Messages carry a status or reason at most, never response bodies."""
-
-
-class OlostepUnavailable(OlostepError):
-    pass
-
-
-class OlostepRejected(OlostepError):
-    pass
-
-
-class OlostepAuthError(OlostepError):
-    pass
-
-
-class OlostepBudgetExceeded(OlostepError):
-    pass
+# The shared provider errors and budget (app/domain/web_provider.py) under
+# their first names, so every caller written for Olostep handles Firecrawl
+# and Tavily the same way.
+OlostepError = WebError
+OlostepUnavailable = WebUnavailable
+OlostepRejected = WebRejected
+OlostepAuthError = WebAuthError
+OlostepBudgetExceeded = WebBudgetExceeded
+OlostepCallBudget = WebCallBudget
 
 
 # Credits Olostep bills per request (docs.olostep.com, features/search and
 # features/scrapes, read 2026-12-12): a search is 15, a markdown scrape 1.
 SEARCH_CREDITS = 15
 SCRAPE_CREDITS = 1
-
-
-class OlostepCallBudget:
-    """Per-run ceiling on billable Olostep requests. Reserved before each
-    request, retries included, so a refused call is never sent."""
-
-    def __init__(self, max_calls: int) -> None:
-        if max_calls < 0:
-            raise ValueError("max_calls must not be negative")
-        self.max_calls = max_calls
-        self.calls = 0
-
-    def reserve(self) -> None:
-        if self.calls >= self.max_calls:
-            raise OlostepBudgetExceeded(f"run Olostep budget of {self.max_calls} spent")
-        self.calls += 1
-
-    @property
-    def remaining(self) -> int:
-        return self.max_calls - self.calls
-
-
-@dataclass(frozen=True)
-class SearchHit:
-    url: str
-    title: str | None = None
-    # The result's snippet. Data only: never fetched, never trusted.
-    description: str | None = None
 
 
 @dataclass

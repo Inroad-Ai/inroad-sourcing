@@ -10,7 +10,13 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from app.pipelines.people_search.schemas.plan import SearchPlan
-from app.pipelines.people_search.schemas.search import FoundPerson, PersonLinks, PersonSource
+from app.pipelines.people_search.schemas.search import (
+    FoundPerson,
+    OpenToTalk,
+    PersonLinks,
+    PersonSource,
+)
+from app.pipelines.people_search.shared.openness import phrase_start, sentences
 
 API_HOST = "api.github.com"
 MIN_FOLLOWERS = 20
@@ -177,6 +183,14 @@ def profile(body: bytes) -> tuple[dict[str, Any] | None, str | None]:
     return user, None
 
 
+def _open_to_talk(bio: str | None, url: str, max_chars: int) -> OpenToTalk | None:
+    """A sentence of their own bio saying they are happy to be contacted."""
+    for sentence in sentences(bio or ""):
+        if phrase_start(sentence, max_chars) is not None:
+            return OpenToTalk(quote=sentence, url=url)
+    return None
+
+
 def to_person(
     body: bytes,
     *,
@@ -220,6 +234,9 @@ def to_person(
             place=_text(user.get("location"), 120),
             email=email,
             context=context,
+            open_to_talk=_open_to_talk(
+                _text(user.get("bio"), max_context_chars), profile_url, max_quote_chars
+            ),
             links=PersonLinks(website=_website(_text(user.get("blog"), 300)), github=profile_url),
             sources=[PersonSource(url=profile_url, kind="github", quote=quote, seen_at=seen_at)],
             found_by=["github"],

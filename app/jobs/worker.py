@@ -10,6 +10,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.core.logging import configure_logging
+from app.core.redis import shutdown_redis_pool, startup_redis_pool
 from app.core.settings import settings
 from app.jobs.ats_refresh import cron_job as ats_refresh_cron
 from app.jobs.betalist_intake import cron_job as betalist_intake_cron
@@ -71,6 +72,17 @@ from app.pipelines.founder_customers.jobs.read_product import (
     read_product,
     recover_product_reads,
 )
+from app.pipelines.industry_explore.jobs.refresh_industries import (
+    JOB_TIMEOUT_SECONDS as INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS,
+)
+from app.pipelines.industry_explore.jobs.refresh_industries import (
+    cron_jobs as industry_explore_cron_jobs,
+)
+from app.pipelines.industry_explore.jobs.refresh_industries import refresh_industry
+from app.pipelines.industry_explore.jobs.seed_industry import (
+    SEED_TIMEOUT_SECONDS,
+    seed_industry,
+)
 from app.pipelines.job_seeker.jobs.project import cron_job as project_opportunities_cron
 from app.pipelines.people_search.jobs.find_people import (
     JOB_TIMEOUT_SECONDS as PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS,
@@ -83,6 +95,13 @@ from app.pipelines.people_search.jobs.find_people import find_people, recover_pe
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
     configure_logging()
+    # Jobs that start other runs (the industry refresh's news reads) enqueue
+    # through the shared pool, same as the API.
+    await startup_redis_pool()
+
+
+async def _on_shutdown(ctx: dict[str, Any]) -> None:
+    await shutdown_redis_pool()
 
 
 class WorkerSettings:
@@ -101,6 +120,10 @@ class WorkerSettings:
         func(read_product, timeout=PRODUCT_READ_JOB_TIMEOUT_SECONDS, max_tries=2),
         # People search (meet people journey): re-checks PEOPLE_SEARCH_ENABLED.
         func(find_people, timeout=PEOPLE_SEARCH_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Explore the industry: re-checks INDUSTRY_EXPLORE_ENABLED; retries
+        # belong to the refresh row's claim, not arq.
+        func(refresh_industry, timeout=INDUSTRY_REFRESH_JOB_TIMEOUT_SECONDS, max_tries=1),
+        func(seed_industry, timeout=SEED_TIMEOUT_SECONDS, max_tries=1),
         # People runs: retries belong to the run's claim, not arq.
         func(
             collect_company_people,
@@ -190,9 +213,13 @@ class WorkerSettings:
         *lead_enrichment_cron_jobs(),
         # Work in Luxembourg (ADEM) offers, rendered by Olostep.
         workinluxembourg_jobs_cron(),
+        # Explore the industry: daily start (does nothing unless
+        # INDUSTRY_EXPLORE_ENABLED) and the refresh recovery sweep.
+        *industry_explore_cron_jobs(),
         # Opportunity index projection: does nothing unless OPPORTUNITY_INDEX_ENABLED.
         project_opportunities_cron(),
     ]
     on_startup = _on_startup
+    on_shutdown = _on_shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

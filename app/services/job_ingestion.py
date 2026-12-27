@@ -105,18 +105,28 @@ class JobIngestionService:
         return result
 
     async def scan_boards(
-        self, refs: Sequence[BoardRef], *, prefer: Callable[[str], bool] | None = None
+        self,
+        refs: Sequence[BoardRef],
+        *,
+        prefer: Callable[[str], bool] | None = None,
+        search: str | None = None,
     ) -> dict[BoardRef, BoardScan]:
         """Scans without persisting, under one budget and deadline. For a
         caller that must read the postings before it can say which domain the
         board belongs to (company discovery); it delivers with `deliver`.
         `prefer` limits per-job detail reads to the titles it accepts (the
-        searched roles)."""
+        searched roles). `search`: list only what matches, where a board can
+        be searched."""
         unique = list(dict.fromkeys(refs))
         if not unique:
             return {}
         fetcher = SafeFetcher(self._policy, transport=self._transport)
-        ctx = ScanContext(fetcher=fetcher, budget=JobBoardBudget(self._policy), policy=self._policy)
+        ctx = ScanContext(
+            fetcher=fetcher,
+            budget=JobBoardBudget(self._policy),
+            policy=self._policy,
+            search=search,
+        )
         semaphore = asyncio.Semaphore(self._policy.max_concurrent_boards)
 
         async def scan(ref: BoardRef) -> BoardScan:

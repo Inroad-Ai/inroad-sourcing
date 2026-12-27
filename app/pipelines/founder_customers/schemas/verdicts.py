@@ -11,6 +11,9 @@ class Verdict(BaseModel):
 
     # The CUSTOMER number it was given.
     number: int
+    # The id of the CUSTOMER TYPE this customer is, "none" when it is none of
+    # them, empty when the model left it out (then nothing is checked).
+    type: str = ""
     # Asked for every customer, so the giants rule is applied by code: "giant",
     # "normal" or "unknown".
     size: str = ""

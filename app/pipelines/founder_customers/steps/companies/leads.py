@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from app.pipelines.founder_customers.core.removed import (
+    REMOVED_ALREADY_FOUND,
     REMOVED_COMPETITOR,
     REMOVED_EXCLUDED,
     REMOVED_NOT_COMPANY,
@@ -180,6 +181,19 @@ def merge_same_site(candidates: Iterable[Candidate], *, max_proofs: int) -> list
     return list(found.values())
 
 
+def _already_found(
+    candidate: Candidate,
+    key: str,
+    known_sites: set[str],
+    known_keys: set[str],
+    own_domain: str | None,
+) -> bool:
+    """Found by an earlier search, or named on the founder's own site."""
+    if candidate.domain in known_sites or (key and key in known_keys):
+        return True
+    return bool(own_domain) and any(domain_of(p.url) == own_domain for p in candidate.proofs)
+
+
 def remove_not_customers(
     candidates: Iterable[Candidate],
     *,
@@ -188,9 +202,15 @@ def remove_not_customers(
     competitor_domains: Iterable[str],
     competitor_names: Iterable[str],
     excluded_names: Iterable[str],
+    known_domains: Iterable[str] = (),
+    known_names: Iterable[str] = (),
 ) -> tuple[list[Candidate], Counter[str]]:
     """Drops the founder's own product, competitors, companies the founder
-    excluded, and sites that are never a company (social, news, job boards)."""
+    excluded, companies an earlier search already found or the founder's own
+    site names (a customer story there: already a customer), and sites that
+    are never a company (social, news, job boards)."""
+    known_sites = {d for d in (domain_of(x) for x in known_domains) if d}
+    known_keys = {name_key(n) for n in known_names} - {""}
     competitor_domains = {d for d in (domain_of(x) for x in competitor_domains) if d}
     competitor_keys = {name_key(n) for n in competitor_names} - {""}
     excluded_keys = {name_key(n) for n in excluded_names} - {""}
@@ -205,6 +225,8 @@ def remove_not_customers(
             removed[REMOVED_COMPETITOR] += 1
         elif key and key in excluded_keys:
             removed[REMOVED_EXCLUDED] += 1
+        elif _already_found(candidate, key, known_sites, known_keys, own_domain):
+            removed[REMOVED_ALREADY_FOUND] += 1
         elif candidate.domain in NOT_COMPETITOR_DOMAINS:
             removed[REMOVED_NOT_COMPANY] += 1
         else:
@@ -215,22 +237,22 @@ def remove_not_customers(
 _SHOWN = frozenset({NEED, COMPETITOR, ROLE, ROLE_WORD, TECH})
 
 
+NOTHING_KNOWN = "Looks like your kind of customer."
+
+
 def why(candidate: Candidate) -> str:
-    """One line built from what was matched, never written by a model."""
-    sources = [SOURCE_NAMES[s] for s in sorted(candidate.sources)]
-    found = "Found by " + (
-        sources[0] if len(sources) == 1 else ", ".join(sources[:-1]) + " and " + sources[-1]
-    )
+    """What is known about this company, never written by a model. The founder reads it
+    as the reason to write now, so how the search found it is left out."""
     shown = [text for kind, text in candidate.matches.values() if kind in _SHOWN][:3]
     customer_of = [text for kind, text in candidate.matches.values() if kind == CUSTOMER_OF]
-    parts = [found + "."]
+    parts = []
     if customer_of:
         parts.append("Listed as a customer of " + ", ".join(customer_of[:2]) + ".")
     if shown:
-        parts.append("Matches " + ", ".join(f'"{t}"' for t in shown) + ".")
+        parts.append("Mentions " + ", ".join(f'"{t}"' for t in shown) + ".")
     if candidate.funded:
         parts.append("Raised funding in the last year.")
-    return " ".join(parts)
+    return " ".join(parts) or NOTHING_KNOWN
 
 
 _STOP_WORDS = frozenset(

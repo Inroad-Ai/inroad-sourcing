@@ -7,6 +7,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+from pydantic import SecretStr
 
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMProviderError
@@ -15,6 +16,7 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.jobs import find_people as job
 from app.pipelines.people_search.schemas.plan import SearchPlan
+from tests.people_helpers import TEST_KEY_V1, b64
 from tests.people_search.fakes import PEOPLE, PLAN, FakeModel, OlostepFake
 from tests.test_research_ownership import API, as_, client, pool  # noqa: F401
 
@@ -31,6 +33,9 @@ def sessions(db_session, monkeypatch):
 
     monkeypatch.setattr(job, "async_session_factory", factory)
     monkeypatch.setattr(settings, "people_search_enabled", True)
+    # Names are checked against removal requests; without keys none would pass.
+    keys = SecretStr(f"1:active:{b64(TEST_KEY_V1)}")
+    monkeypatch.setattr(settings, "people_suppression_keys", keys)
     return db_session
 
 
@@ -233,3 +238,32 @@ async def test_a_running_search_shows_who_it_has_found_so_far(sessions, monkeypa
     running = await people_api.get_search(sessions, caller=caller, search_id=search.id)
     assert [p.name for p in running.partial_people] == ["Ayesha Khan"]
     assert running.people == []
+
+
+async def _out_of_time(monkeypatch, sessions, *, people):
+    from app.pipelines.people_search.core.runner import PeopleSearchPipeline
+    from app.pipelines.people_search.core.state import SearchState
+    from app.pipelines.people_search.schemas.search import FoundPerson, PersonSource
+
+    async def run(self, brief, **kwargs):
+        assert kwargs["deadline_seconds"] == PeopleSearchPolicy().deadline_seconds
+        source = PersonSource(url="https://lu.ma/x", kind="event", quote="Ayesha Khan")
+        found = [FoundPerson(name="Ayesha Khan", title="PM", sources=[source])] if people else []
+        return SearchState(brief=brief, people=found, out_of_time=True)
+
+    use(monkeypatch, OlostepFake())
+    monkeypatch.setattr(PeopleSearchPipeline, "run", run)
+    search = await _pending(sessions)
+    await job.find_people({}, str(search.id))
+    await sessions.refresh(search)
+    return search
+
+
+async def test_the_time_limit_completes_with_the_people_found(sessions, monkeypatch):
+    search = await _out_of_time(monkeypatch, sessions, people=True)
+    assert search.status == "completed" and search.result["people"][0]["name"] == "Ayesha Khan"
+
+
+async def test_the_time_limit_with_nobody_found_is_a_failure(sessions, monkeypatch):
+    search = await _out_of_time(monkeypatch, sessions, people=False)
+    assert search.status == "failed" and search.error_code == "deadline_exceeded"

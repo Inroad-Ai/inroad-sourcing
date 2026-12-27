@@ -74,11 +74,16 @@ async def test_scan_boards_hands_prefer_to_detail_reading_adapters():
     assert by_ref[ACME_GREENHOUSE] is None  # no detail reads there anyway
 
 
-def test_only_workday_and_icims_read_details():
+def test_which_providers_read_details():
     from app.ats.registry import default_adapters
 
     readers = {p for p, a in default_adapters().items() if a.reads_details}
-    assert readers == {JobProvider.WORKDAY, JobProvider.ICIMS}
+    assert readers == {
+        JobProvider.WORKDAY,
+        JobProvider.ICIMS,
+        JobProvider.SMARTRECRUITERS,
+        JobProvider.GREENHOUSE,  # only boards too large to list with their texts
+    }
     assert WorkdayAdapter.reads_details is True
 
 
@@ -90,15 +95,15 @@ async def test_candidate_proof_prefers_the_searched_roles():
     captured: list = []
 
     class Scanner:
-        async def scan_boards(self, refs, *, prefer=None):
+        async def scan_boards(self, refs, *, prefer=None, search=None):
             captured.append(prefer)
             return {}
 
     proof = CandidateProof.__new__(CandidateProof)
     proof._scanner = Scanner()
     proof._scans = {}
-    await proof._scan(WD, ("Backend Engineer",))
-    await proof._scan(WD, ("Backend Engineer",))  # shared: scanned once
+    await proof._scan(WD, None, ("Backend Engineer",))
+    await proof._scan(WD, None, ("Backend Engineer",))  # shared: scanned once
 
     (prefer,) = captured
     assert prefer("Senior Backend Engineer") is True
@@ -111,12 +116,12 @@ async def test_candidate_proof_without_roles_reads_no_preference():
     captured: list = []
 
     class Scanner:
-        async def scan_boards(self, refs, *, prefer=None):
+        async def scan_boards(self, refs, *, prefer=None, search=None):
             captured.append(prefer)
             return {}
 
     proof = CandidateProof.__new__(CandidateProof)
     proof._scanner = Scanner()
     proof._scans = {}
-    await proof._scan(WD, ())
+    await proof._scan(WD, None, ())
     assert captured == [None]

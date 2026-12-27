@@ -51,6 +51,7 @@ from pydantic import SecretStr  # noqa: E402
 
 from app.ats.normalize import build_job  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
+from app.core.redis import shutdown_redis_pool, startup_redis_pool  # noqa: E402
 from app.core.settings import settings  # noqa: E402
 from app.domain.job_board import BoardRef, BoardScan, ScanOutcome  # noqa: E402
 from app.domain.llm import LLMStructuredResult  # noqa: E402
@@ -67,8 +68,13 @@ from app.jobs import refresh_funding_index as funding_index_job  # noqa: E402
 from app.jobs import refresh_job_index as refresh_job_index_job  # noqa: E402
 from app.jobs import refresh_uk_sponsor_register as uk_register_job  # noqa: E402
 from app.jobs import research_company as research_job  # noqa: E402
+from app.net import web_access  # noqa: E402
 from app.pipelines.founder_customers.jobs import find_customers as customer_search_job  # noqa: E402
 from app.pipelines.founder_customers.jobs import read_product as product_read_job  # noqa: E402
+from app.pipelines.industry_explore.jobs import (
+    refresh_industries as industry_refresh_job,  # noqa: E402
+)
+from app.pipelines.industry_explore.jobs import seed_industry as industry_seed_job  # noqa: E402
 from scripts.olostep_cassette import Cassette, client_factory  # noqa: E402
 from scripts.run_one_research_job import TEST_LIMITS, StubExtractionProvider  # noqa: E402
 
@@ -121,6 +127,9 @@ ALLOWED_FLAGS = frozenset(
         "runtime_search_enabled",
         # Founder customer search; its stages spend from the run's own budgets.
         "customer_search_enabled",
+        # Explore the industry: seeds and builds industries people asked for,
+        # under the refresh policy's own call caps.
+        "industry_explore_enabled",
     }
 )
 # The signals profile also runs every keyless collector and the opportunity
@@ -316,6 +325,11 @@ def build_worker(
         ctx["research_limits"] = limits
         if extraction == "gemini":
             ctx["extraction_provider"] = "gemini"
+        # The industry refresh enqueues its news reads through the shared pool.
+        await startup_redis_pool()
+
+    async def shutdown(ctx: dict[str, Any]) -> None:
+        await shutdown_redis_pool()
 
     crons = [
         cron(
@@ -355,6 +369,7 @@ def build_worker(
         refresh_job_index_job.cron_job(),
         job_description_retention_job.cron_job(),
         uk_register_job.cron_job(),
+        *industry_refresh_job.cron_jobs(),
     ]
     if every_cron:
         # Each production cron re-checks its own flag, so adding them all is
@@ -387,6 +402,18 @@ def build_worker(
             timeout=product_read_job.JOB_TIMEOUT_SECONDS,
             max_tries=2,
         ),
+        # Explore the industry: the seed of an asked-for industry, then its
+        # build. Retries belong to the refresh row's claim, not arq.
+        func(
+            industry_refresh_job.refresh_industry,
+            timeout=industry_refresh_job.JOB_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
+        func(
+            industry_seed_job.seed_industry,
+            timeout=industry_seed_job.SEED_TIMEOUT_SECONDS,
+            max_tries=1,
+        ),
         func(
             people_job.collect_company_people,
             name=people_job.JOB_NAME,
@@ -406,15 +433,21 @@ def build_worker(
         queue_name=settings.arq_queue_name,
         redis_settings=RedisSettings.from_dsn(settings.redis_url),
         on_startup=startup,
+        on_shutdown=shutdown,
         handle_signals=True,
         allow_abort_jobs=False,
         max_jobs=3,
     )
 
 
+def _use_olostep(build: Any) -> None:
+    """Every job's Olostep in the shared web pool is built by `build` instead."""
+    spec = web_access.PROVIDERS["olostep"]
+    web_access.PROVIDERS["olostep"] = replace(spec, build=build)
+
+
 def install_cassette(cassette: Cassette) -> None:
-    research_job.OlostepClient = client_factory(cassette, research_job.OlostepClient)  # type: ignore[assignment,misc]
-    discovery_job._client = client_factory(cassette, discovery_job._client)  # type: ignore[assignment,assignment]
+    _use_olostep(client_factory(cassette, web_access.PROVIDERS["olostep"].build))
     if cassette.mode == "replay" and not settings.olostep_api_key.get_secret_value():
         settings.olostep_api_key = SecretStr("replay")
 
@@ -485,8 +518,7 @@ def install_stubs(*, mock_olostep: bool, extraction: str) -> None:
     if extraction == "stub":
         research_job.GeminiProvider = lambda **_: StubExtractionProvider()  # type: ignore[assignment,misc]
     if mock_olostep:
-        research_job.OlostepClient = MockOlostep  # type: ignore[assignment,misc]
-        discovery_job._client = lambda budget: MockOlostep(budget=budget)  # type: ignore[assignment,assignment]
+        _use_olostep(MockOlostep)
         discovery_job._scanner = MockBoards  # type: ignore[assignment]
         discovery_job.PageReader = lambda *_args: MockPages()  # type: ignore[assignment,misc]
         if not settings.olostep_api_key.get_secret_value():

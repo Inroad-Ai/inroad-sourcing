@@ -38,6 +38,11 @@ class BudgetShare(LLMCallBudget):
             raise LLMBudgetExceededError("the calls left are kept for a later step")
         self._whole.reserve()
 
+    def refund(self) -> None:
+        # A call the provider refused unbilled (429) goes back to the whole,
+        # where reserve() counted it; the share's own counter is never used.
+        self._whole.refund()
+
     def stop(self, reason: str) -> None:
         self._whole.stop(reason)
 

@@ -13,13 +13,13 @@ from uuid import UUID
 
 from app.core.database import async_session_factory
 from app.core.olostep_cache import RedisOlostepCache
-from app.core.olostep_gate import olostep_gate
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMError, StructuredLLMProvider
 from app.domain.olostep import OlostepCallBudget
 from app.llm.factory import structured_provider
+from app.net import web_access
 from app.net.fetcher import SafeFetcher
-from app.net.olostep import OlostepClient
+from app.net.web_access import WebAccess
 from app.pipelines.people_search.core import cancel, partial, progress
 from app.pipelines.people_search.core.policy import (
     DEFAULT_PEOPLE_SEARCH_POLICY,
@@ -29,22 +29,29 @@ from app.pipelines.people_search.core.policy import (
     people_search_job_id,
 )
 from app.pipelines.people_search.core.runner import (
+    OUT_OF_TIME_NOTE,
     PeopleSearchPipeline,
     UsageMeter,
     plan_to_dict,
     result_to_dict,
 )
+from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
-from app.services import web_pool
+from app.services import people_api, web_pool
 
 logger = logging.getLogger(__name__)
 
 JOB_NAME = PEOPLE_SEARCH_JOB_NAME
+# Checking what a cut-off search found, within the job's own timeout.
+SALVAGE_SECONDS = 20
+STEP_FAILED_NOTE = "A step of the search failed, so these are the people found so far."
 JOB_TIMEOUT_SECONDS = int(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds) + 60
+# The pipeline ends itself at the deadline; this only catches one that does not.
+BACKSTOP_SECONDS = 20
 CLAIM_TTL = timedelta(seconds=JOB_TIMEOUT_SECONDS + 60)
 SWEEP_INTERVAL_MINUTES = 5
 PENDING_ABANDONED_AFTER = timedelta(minutes=30)
@@ -58,6 +65,12 @@ def _sessions():
     return async_session_factory()
 
 
+async def _unsuppressed(named: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """The names no removal request matches. Fails closed: see unsuppressed_names."""
+    async with _sessions() as db:
+        return await people_api.unsuppressed_names(db, named)
+
+
 def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
     """None when the selected provider has no key or model: the plan is then
     built from the user's words and no page is read for names."""
@@ -68,17 +81,9 @@ def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
         return None
 
 
-def _olostep(budget: OlostepCallBudget, redis: Any) -> OlostepClient | None:
-    if not settings.olostep_api_key.get_secret_value():
-        return None
-    return OlostepClient(
-        api_key=settings.olostep_api_key.get_secret_value(),
-        base_url=settings.olostep_base_url,
-        budget=budget,
-        timeout_seconds=settings.olostep_timeout_seconds,
-        gate=olostep_gate(redis),
-        max_attempts=2,
-    )
+def _olostep(budget: OlostepCallBudget, redis: Any) -> WebAccess | None:
+    """The shared web pool under this budget; None when no provider has a key."""
+    return web_access.open_web(redis, budget)
 
 
 def _github_fetcher() -> SafeFetcher | None:
@@ -131,6 +136,7 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         search=search,
         pages=pages,
         policy=policy,
+        names_check=_unsuppressed,
         github=github,
         plan_llm=plan_llm,
     )
@@ -138,6 +144,17 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         stages, llm_budget=llm_budget, meters=meters, plan_budget=plan_budget
     )
     return pipeline, closables
+
+
+async def _salvage(pipeline: PeopleSearchPipeline, note: str) -> SearchState | None:
+    """What a cut-off search had found, or None. A removal check that fails
+    here shows nobody."""
+    try:
+        async with asyncio.timeout(SALVAGE_SECONDS):
+            return await pipeline.salvage(note)
+    except Exception:  # noqa: BLE001 - the search then fails as it would have
+        logger.warning("people_search.salvage_failed")
+        return None
 
 
 async def find_people(ctx: dict[str, Any], search_id: str) -> None:
@@ -176,27 +193,38 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
     async def stop_requested() -> bool:
         return redis is not None and await cancel.requested(redis, search_id)
 
+    state: SearchState | None
     try:
-        async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
+        deadline = DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds
+        async with asyncio.timeout(deadline + BACKSTOP_SECONDS):
             state = await pipeline.run(
                 brief,
                 on_progress=report,
                 on_partial=keep_partial,
                 stop_requested=stop_requested,
+                deadline_seconds=deadline,
             )
     except TimeoutError:
-        await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
-        return
+        state = await _salvage(pipeline, OUT_OF_TIME_NOTE)
+        if state is None:
+            await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
+            return
     except Exception:
         logger.exception("people_search.failed", extra={"extra_fields": {"search": search_id}})
-        await fail(PeopleSearchErrorCode.UNEXPECTED_ERROR)
-        raise
+        state = await _salvage(pipeline, STEP_FAILED_NOTE)
+        if state is None:
+            await fail(PeopleSearchErrorCode.UNEXPECTED_ERROR)
+            raise
     finally:
         for closable in closables:
             try:
                 await closable.aclose()
             except Exception:  # noqa: BLE001 - closing never fails the search
                 logger.warning("people_search.close_failed")
+
+    if state.out_of_time and not state.people and not state.companies:
+        await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
+        return
 
     async with _sessions() as db:
         result = result_to_dict(state)

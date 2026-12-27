@@ -90,3 +90,23 @@ class FindingsIn(BaseModel):
 class FindingsOut(BaseModel):
     accepted: int
     rejected: int
+
+
+class WebProviderStatusOut(BaseModel):
+    """One web provider's state in the shared pool. Counts only, never a key."""
+
+    name: str
+    can_search: bool
+    can_read: bool
+    in_search_order: bool
+    in_read_order: bool
+    keys: int
+    keys_out_of_credits: int
+    keys_refused: int
+    # None when Redis could not say.
+    breaker_open: bool | None
+    answered_today: int
+
+
+class WebProvidersOut(BaseModel):
+    providers: list[WebProviderStatusOut]

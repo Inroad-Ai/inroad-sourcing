@@ -64,7 +64,7 @@ refuse work, and never admit a request without a verified token.
 | Company research | Website discovery (homepage links, `robots.txt` sitemap lines, sitemaps), a bounded crawl of the company's own site, LLM extraction where every fact needs a verbatim evidence quote, read back as a dossier | always available; extraction needs the selected LLM provider's key |
 | Olostep gap-filling | Rendered fetches and site-restricted searches for page types the crawl missed (at most `OLOSTEP_MAX_CALLS_PER_RUN`, default 4) | `OLOSTEP_COLLECTION_ENABLED` |
 | ATS jobs | Openings from Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Workday and iCIMS boards the company's home or careers pages link to. Deterministic, no LLM | `JOB_INGESTION_ENABLED` |
-| Company discovery | Candidates for a structured search (roles, keywords, locations), from the job index first, then Olostep search. When the index finds few, runtime search also looks wider in the index, on the web and in register leads. Each candidate is proven through its own ATS board or careers page before it is returned | `COMPANY_DISCOVERY_ENABLED`, `COMPANY_DISCOVERY_OPEN_WEB_ENABLED` (Gemini only), `RUNTIME_SEARCH_ENABLED` (+ `RUNTIME_SEARCH_*`) |
+| Company discovery | Candidates for a structured search (roles, keywords, locations), from the job index first, then Olostep search. Free live job searches (Workable, NHS Jobs) run beside it. When the index finds few, runtime search also looks wider in the index, on the web and in register leads. Each candidate is proven through its own ATS board or careers page before it is returned | `COMPANY_DISCOVERY_ENABLED`, `COMPANY_DISCOVERY_OPEN_WEB_ENABLED` (Gemini only), `RUNTIME_SEARCH_ENABLED` (+ `RUNTIME_SEARCH_*`), `LIVE_JOB_SEARCH_ENABLED` |
 | People | People a company's own site lists, their roles, and contact channels that page publishes for them. No LLM, no vendor, no search engines | `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` |
 | People search (meet people) | Public people for a "who to meet" brief: one model call plans Olostep web searches (and a GitHub users search, free, when it wants developers), events and articles are read, a second call lists the people they name, and code keeps a person only when the exact name and a quote are on the page. Team pages found are read first (3 in round 0, 1 in a wider round), with Olostep so pages drawn by JavaScript are read; the rest are returned as companies for `inroad-api` to read through `/v1/company-people`. At most 100 Olostep credits a round 0 search, 48 a wider round | `PEOPLE_SEARCH_ENABLED` (+ `OLOSTEP_API_KEY`) |
 | Signals | Funding, acquisition, leadership change, hiring announcement, expansion, partnership, launch, layoff, from the company's own news pages and feeds plus GDELT. Rule-based, every signal marked `unverified` | `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` |
@@ -83,8 +83,22 @@ lost ones but never create work, and the four crons above. Research
 recovery acts on every run in its database, so never point a worker at a
 database whose runs are not meant to be retried.
 
-**Paid vs free.** Olostep and the LLM providers (Anthropic, Gemini, Groq,
-ModelScope) are metered and need this service's own keys. Greenhouse,
+**Paid vs free.** The web providers (Olostep, Firecrawl, Tavily) and the LLM
+providers (Anthropic, Gemini, Groq, ModelScope) are metered and need this
+service's own keys.
+
+**Shared web pool.** Every journey and job gets its web searches and page
+reads from one pool (`app/net/web_access.py`, `open_web`); what each journey
+searches for and how it reads the results stay in the journey. Providers are
+tried in the order of `WEB_SEARCH_PROVIDERS` and `WEB_READ_PROVIDERS`, and only
+those able to do the call: Olostep and Firecrawl search and read pages, Tavily
+only searches. Each provider takes several keys (`OLOSTEP_API_KEYS`,
+`FIRECRAWL_API_KEYS`, `TAVILY_API_KEYS`, comma separated). A key out of credits
+is set aside until the next UTC day and a refused key for a day, both in Redis
+by a short id, never the key. A provider that is down, refused by its breaker
+or out of keys passes the call to the next. The run's call budget counts calls
+on every provider; each provider has its own breaker, pacing and daily cap.
+`GET /v1/web-providers` shows the counts. Greenhouse,
 Lever, Ashby and the other ATS listing APIs, GDELT, the Hacker News API and
 gov.uk are free public sources.
 
@@ -303,7 +317,7 @@ app/
   jobs/        arq jobs, crons and the worker entrypoint
   llm/         LLM provider implementations, the only SDK importers
   models/      SQLAlchemy models, all in the `sourcing` schema
-  net/         SafeFetcher, SSRF-safe transport, Olostep client, crawler identity
+  net/         SafeFetcher, SSRF-safe transport, the web provider pool and clients, crawler identity
   people/      pure people-page extraction and scope rules
   schemas/     Pydantic request/response models
   services/    business logic and orchestration
