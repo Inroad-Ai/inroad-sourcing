@@ -177,6 +177,8 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
   default, `gemini`, `groq`, `modelscope`, `openai`) selects the provider in
   `app/llm/factory.py`; only the selected provider needs a key. Keys are
   `SecretStr` and never logged. A new provider SDK is a dependency decision.
+  OpenAI runs only `gpt-6-luna` (`OPENAI_MODELS` in `app/core/settings.py`),
+  with `max_completion_tokens` and `reasoning_effort="none"`.
 - Every LLM request first reserves the run's `LLMCallBudget` and enforces
   `LLM_MAX_INPUT_TOKENS` and `LLM_MAX_OUTPUT_TOKENS`. Tenacity is the single
   retry layer; SDK retries stay off. See inroad-docs
