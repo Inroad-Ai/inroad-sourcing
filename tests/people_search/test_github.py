@@ -29,6 +29,7 @@ from app.pipelines.people_search.steps.github.stage import (
     GithubStage,
 )
 from tests.mock_transport import StreamingMockTransport, streaming_response
+from tests.people_helpers import TEST_KEY_V1, b64
 from tests.people_search.fakes import FakeModel, OlostepFake, brief
 
 pytestmark = pytest.mark.asyncio
@@ -303,6 +304,9 @@ def sessions(db_session, monkeypatch):
 
     monkeypatch.setattr(job, "async_session_factory", factory)
     monkeypatch.setattr(settings, "people_search_enabled", True)
+    # Names are checked against removal requests; without keys none would pass.
+    keys = SecretStr(f"1:active:{b64(TEST_KEY_V1)}")
+    monkeypatch.setattr(settings, "people_suppression_keys", keys)
     return db_session
 
 
