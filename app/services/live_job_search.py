@@ -40,8 +40,9 @@ MAX_NHS_ADVERTS = 40
 MAX_JOBS_PER_COMPANY = 9
 MAX_HIMALAYAS_EMPLOYERS = 24
 _EMPLOYERS_AT_ONCE = 8
-# Its terms ask for its answers to be cached; it caches them for hours itself.
-_HIMALAYAS_TTL_SECONDS = 3600
+# Workable refuses too many searches from one address (429), and Himalayas'
+# terms ask for its answers to be cached.
+_ANSWER_TTL_SECONDS = 3600
 # Employers still being checked by then are left out of this run.
 _HIMALAYAS_SECONDS = 12.0
 _CONCURRENCY = 4
@@ -98,15 +99,13 @@ class LiveJobSearch:
 
     async def _workable(self, request: DiscoveryRequest, budget: JobBoardBudget) -> list[LiveJob]:
         urls = live_jobs.workable_urls(request)
-        bodies = await self._read_all(urls, budget, accept=_JSON)
+        bodies = await self._read_kept(urls, budget)
         more = [
             following
             for url, body in zip(urls, bodies, strict=True)
             if body and (following := live_jobs.workable_next_page(url, body))
         ]
-        bodies += await self._read_all(
-            more[: live_jobs.MAX_WORKABLE_SECOND_PAGES], budget, accept=_JSON
-        )
+        bodies += await self._read_kept(more[: live_jobs.MAX_WORKABLE_SECOND_PAGES], budget)
         return [job for body in bodies if body for job in live_jobs.parse_workable(body)]
 
     async def _nhs(self, request: DiscoveryRequest, budget: JobBoardBudget) -> list[LiveJob]:
@@ -147,7 +146,7 @@ class LiveJobSearch:
         if boards is None:
             return []
         home = country_code(request.locations[-1]) if request.locations else None
-        bodies = await self._read_himalayas(live_jobs.himalayas_urls(request), budget)
+        bodies = await self._read_kept(live_jobs.himalayas_urls(request), budget)
         found = [j for body in bodies if body for j in live_jobs.parse_himalayas(body, home=home)]
         employers: dict[str, list[LiveJob]] = {}
         for job in live_jobs.closest(found, request):
@@ -180,10 +179,9 @@ class LiveJobSearch:
         done = (c for c in checks if c.done() and not c.cancelled() and c.exception() is None)
         return [candidate for c in done if (candidate := c.result()) is not None]
 
-    async def _read_himalayas(
-        self, urls: Sequence[str], budget: JobBoardBudget
-    ) -> list[bytes | None]:
-        keys = [f"sourcing:himalayas:{hashlib.sha256(url.encode()).hexdigest()}" for url in urls]
+    async def _read_kept(self, urls: Sequence[str], budget: JobBoardBudget) -> list[bytes | None]:
+        """Same as _read_all for JSON, each answer kept for an hour."""
+        keys = [f"sourcing:live_jobs:{hashlib.sha256(url.encode()).hexdigest()}" for url in urls]
         kept = await asyncio.gather(*(cached(self._cache, key) for key in keys))
         missing = [i for i, body in enumerate(kept) if body is None]
         read = await self._read_all([urls[i] for i in missing], budget, accept=_JSON)
@@ -191,7 +189,7 @@ class LiveJobSearch:
         for i, body in zip(missing, read, strict=True):
             bodies[i] = body
             if body:
-                await remember(self._cache, keys[i], _decoded(body), _HIMALAYAS_TTL_SECONDS)
+                await remember(self._cache, keys[i], _decoded(body), _ANSWER_TTL_SECONDS)
         return bodies
 
     async def _read_all(

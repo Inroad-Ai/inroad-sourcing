@@ -251,6 +251,27 @@ async def test_employers_come_back_with_their_board_still_to_be_proven():
     assert asked == []  # its answers are cached, as its terms ask
 
 
+async def test_workable_answers_are_kept_but_a_refusal_is_not():
+    status, asked = [429], []
+
+    def handler(http: httpx.Request) -> httpx.Response:
+        asked.append(http.url)
+        return streaming_response(
+            status[0], content=b'{"jobs": []}', headers={"content-type": "application/json"}
+        )
+
+    fetcher = SafeFetcher(DEFAULT_JOB_BOARD_POLICY, transport=StreamingMockTransport(handler))
+    search = LiveJobSearch(fetcher, DEFAULT_JOB_BOARD_POLICY, cache=_Cache())
+    await search.search(REQUEST)
+    refused = len(asked)
+    status[0] = 200
+    await search.search(REQUEST)
+    answered = len(asked)
+    await search.search(REQUEST)
+    await fetcher.aclose()
+    assert refused < answered == len(asked)
+
+
 async def test_one_employer_failing_leaves_the_others():
     class Failing(EmployerBoards):
         async def find(self, company, slug, listings):
