@@ -53,7 +53,7 @@ class CandidateStage:
         context = LeadContext(
             brief=state.brief,
             types=types,
-            competitors=state.competitors,
+            competitors=state.known_competitors,
             countries=list(where.countries) if where.scope != "worldwide" else [],
             policy=self._policy,
             plan=state.plan,

@@ -7,14 +7,27 @@ result; its half is `inroad-api/app/pipelines/founder_customers/`.
 
 ## The steps
 
-They run in the order listed in `core/steps.py`.
+They run in the order listed in `core/steps.py`, with one overlap: step 4 starts
+together with step 3 (`core/runner.py`), because most of its searches need only the
+plan. Each part waits for the competitors only where it reads them
+(`state.known_competitors()`, or `context.competitors()` in a company source):
+
+| Waits for the competitors | Starts right after the plan |
+|---|---|
+| Competitors' customer pages (4.1); then the one call that reads them with the web results | Web search results for company types (4.2) |
+| Job boards (company discovery leaves out the competitors' websites) | GitHub |
+| Saved data (job and HN posts that name a competitor) | Reading places from Overture Maps (the competitor names only filter the result) |
+| Investors (4d) | Groups and people (4c) |
+
+Results do not depend on which part ends first: sources keep their listed order, and
+the competitor step's note and timing keep their place before step 4's.
 
 | Step | What it does | Folder | Model calls |
 |---|---|---|---|
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
 | 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
 | 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
-| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time | `steps/gather/` | |
+| 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |

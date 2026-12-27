@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -26,7 +27,8 @@ class CompanyType:
 class LeadContext:
     brief: CustomerSearchBrief
     types: list[CompanyType]
-    competitors: list[FoundCompetitor]
+    # Waits for the competitor stage, which runs while the sources start.
+    competitors: Callable[[], Awaitable[list[FoundCompetitor]]]
     # ISO codes when the founder named countries; empty means anywhere.
     countries: list[str]
     policy: CustomerSearchPolicy

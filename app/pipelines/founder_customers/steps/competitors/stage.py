@@ -27,6 +27,8 @@ NONE_FOUND_NOTE = "No competitor was found in the web search results."
 
 class CompetitorStage:
     name = "competitors"
+    # The stage after this one starts at the same time (core/runner.py).
+    finds_competitors = True
 
     def __init__(
         self,
@@ -39,9 +41,11 @@ class CompetitorStage:
         self._policy = policy
 
     async def run(self, state: SearchState) -> None:
+        # Stages alongside may add notes meanwhile; this one's stays before theirs.
+        at = len(state.notes)
         queries = state.plan.competitor_queries if state.plan is not None else []
         if self._search is None:
-            state.notes.append(NO_WEB_SEARCH_NOTE)
+            state.notes.insert(at, NO_WEB_SEARCH_NOTE)
             return
         hit_lists = await asyncio.gather(*(self._search.search(q) for q in queries))
         website = state.brief.product.website
@@ -51,17 +55,17 @@ class CompetitorStage:
             limit=self._policy.max_competitor_sites,
         )
         if not sites:
-            state.notes.append(SEARCH_DOWN_NOTE if self._search.is_down else NO_RESULTS_NOTE)
+            state.notes.insert(at, SEARCH_DOWN_NOTE if self._search.is_down else NO_RESULTS_NOTE)
             return
         picks = await self._picks(state, sites)
         if picks is None:
-            state.notes.append(MODEL_FAILED_NOTE)
+            state.notes.insert(at, MODEL_FAILED_NOTE)
             return
         state.competitors = competitors_from_picks(
             picks.competitors, sites, own_name=state.brief.product.name, policy=self._policy
         )
         if not state.competitors:
-            state.notes.append(NONE_FOUND_NOTE)
+            state.notes.insert(at, NONE_FOUND_NOTE)
 
     async def _picks(self, state: SearchState, sites) -> CompetitorPicks | None:
         if self._llm is None:
