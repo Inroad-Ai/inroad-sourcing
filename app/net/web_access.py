@@ -7,7 +7,9 @@ journey.
 One call: the providers able to do it (search or read) are tried in the
 configured order. Within a provider its keys are tried in order: a key out of
 credits is set aside until the next UTC day, a refused key for a day, and the
-next key is used at once. A provider that is down, refused by its gate or out
+next key is used at once. A call a key was refused for is given back to the
+run's budget: providers do not bill it, and the run needs those calls for the
+provider that answers. A provider that is down, refused by its gate or out
 of keys passes the call to the next provider. A spent run budget stops at
 once; a page no provider can read is that page's problem, not the pool's.
 
@@ -16,6 +18,7 @@ and the run's one WebCallBudget counts calls on every provider."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -113,6 +116,8 @@ class _Provider:
     gate: Any = None
     aside: set[str] = field(default_factory=set)
     checked: bool = False
+    # Searches sent together wait for the one read of the set-aside keys.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class _Shared:
@@ -136,9 +141,12 @@ class _Shared:
     async def usable(self, provider: _Provider) -> list[tuple[str, str]]:
         ids = [(key_id(key), key) for key in provider.keys]
         if not provider.checked:
-            provider.checked = True
-            reasons = await self.key_state.reasons(provider.spec.name, [kid for kid, _ in ids])
-            provider.aside |= {kid for kid, reason in reasons.items() if reason}
+            async with provider.lock:
+                if not provider.checked:
+                    kids = [kid for kid, _ in ids]
+                    reasons = await self.key_state.reasons(provider.spec.name, kids)
+                    provider.aside |= {kid for kid, reason in reasons.items() if reason}
+                    provider.checked = True
         return [(kid, key) for kid, key in ids if kid not in provider.aside]
 
     def client(self, provider: _Provider, kid: str, key: str) -> WebClient:
@@ -216,10 +224,12 @@ class WebAccess:
                 except WebBudgetExceeded:
                     raise
                 except WebOutOfCredits as exc:
+                    self._shared.budget.release()
                     await self._shared.set_aside(provider, kid, "empty")
                     last = exc
                     continue
                 except WebAuthError as exc:
+                    self._shared.budget.release()
                     await self._shared.set_aside(provider, kid, "refused")
                     last = exc
                     continue

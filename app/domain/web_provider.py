@@ -51,6 +51,11 @@ class WebCallBudget:
             raise WebBudgetExceeded(f"run web budget of {self.max_calls} spent")
         self.calls += 1
 
+    def release(self) -> None:
+        """Give back one call the provider refused for its key: it was not billed."""
+        if self.calls > 0:
+            self.calls -= 1
+
     @property
     def remaining(self) -> int:
         return self.max_calls - self.calls

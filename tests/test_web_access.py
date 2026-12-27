@@ -4,6 +4,7 @@ the logs."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -186,6 +187,45 @@ async def test_the_run_budget_counts_calls_on_every_provider(calls):
     with pytest.raises(WebBudgetExceeded):
         await web.search("acme")
     assert web.budget.calls == 1
+
+
+class SlowRedis(MemoryRedis):
+    """Like a real Redis: every read gives other tasks a turn."""
+
+    async def exists(self, key):
+        await asyncio.sleep(0)
+        return await super().exists(key)
+
+
+async def test_searches_at_the_same_time_all_skip_a_key_already_set_aside(calls):
+    # A founder search sends its searches together. The ones that start while the
+    # first is still reading Redis must not use the dead keys it is about to learn of.
+    calls.scripts["olostep"]["o-1"] = WebAuthError("http_401")
+    calls.scripts["olostep"]["o-2"] = WebAuthError("http_401")
+    redis = SlowRedis()
+    for key in ("o-1", "o-2"):
+        await web_access.WebKeyState(redis).mark("olostep", key_id(key), "refused")
+    web = _pool(redis, calls=6)
+
+    found = await asyncio.gather(*(web.search(f"q{n}") for n in range(6)))
+
+    assert all(hits for hits in found)
+    assert {c[0] for c in calls} == {"firecrawl"}
+    assert web.budget.calls == 6
+
+
+async def test_calls_a_dead_key_refuses_do_not_spend_the_run_budget(calls):
+    # Refused and out-of-credit calls are not billed, so the run keeps its budget
+    # for the provider that answers.
+    calls.scripts["olostep"]["o-1"] = WebAuthError("http_401")
+    calls.scripts["olostep"]["o-2"] = WebOutOfCredits("http_402")
+    web = _pool(SlowRedis(), calls=6)
+
+    found = await asyncio.gather(*(web.search(f"q{n}") for n in range(6)))
+
+    assert [hits[0].url for hits in found] == [f"https://firecrawl.example/q{n}" for n in range(6)]
+    assert web.answered == {"firecrawl": 6}
+    assert web.budget.calls == 6
 
 
 async def test_a_page_no_provider_can_read_is_not_retried_elsewhere(calls):
