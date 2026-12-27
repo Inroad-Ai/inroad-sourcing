@@ -19,7 +19,10 @@ from app.pipelines.founder_customers.shared.job_titles import (
     is_general_technology,
 )
 from app.pipelines.founder_customers.shared.text import clean_terms
-from app.pipelines.founder_customers.steps.plan.place_categories import PLACE_CATEGORIES
+from app.pipelines.founder_customers.steps.plan.place_categories import (
+    COMPANY_CATEGORIES,
+    PLACE_CATEGORIES,
+)
 
 # Company discovery already searches job boards for the plan's roles, so a
 # web search about hiring would pay for the same companies twice.
@@ -103,10 +106,30 @@ def _not_hiring(queries: Iterable[str]) -> list[str]:
     return [q for q in queries if not _HIRING.search(q)] or queries
 
 
+def _categories(
+    proposed: TypePlan, allowed: frozenset[str], policy: CustomerSearchPolicy
+) -> list[str]:
+    asked = (c.strip().lower() for c in proposed.place_categories)
+    return clean_terms(
+        (c for c in asked if c in allowed),
+        limit=policy.max_place_categories,
+        max_chars=policy.max_term_chars,
+    )
+
+
 def _company_plan(type_id: str, proposed: TypePlan, policy: CustomerSearchPolicy) -> TypePlan:
     def clean(terms: Iterable[str], limit: int) -> list[str]:
         return clean_terms(terms, limit=limit, max_chars=policy.max_term_chars)
 
+    if categories := _categories(proposed, COMPANY_CATEGORIES, policy):
+        # A customer because of its trade. Job boards and saved posts would find
+        # anyone with an accountant to hire, not accounting firms.
+        return TypePlan(
+            id=type_id,
+            company_words=clean(proposed.company_words, policy.max_company_words),
+            place_categories=categories,
+            web_queries=clean(_not_hiring(proposed.web_queries), policy.max_web_queries),
+        )
     return TypePlan(
         id=type_id,
         need_phrases=clean(
@@ -143,14 +166,8 @@ def _searched_by(
     if customer_type.kind == "company":
         return _company_plan(customer_type.id, proposed, policy)
     if customer_type.kind == "place":
-        categories = [c.strip().lower() for c in proposed.place_categories]
         return TypePlan(
-            id=customer_type.id,
-            place_categories=clean_terms(
-                (c for c in categories if c in PLACE_CATEGORIES),
-                limit=policy.max_place_categories,
-                max_chars=policy.max_term_chars,
-            ),
+            id=customer_type.id, place_categories=_categories(proposed, PLACE_CATEGORIES, policy)
         )
     return TypePlan(
         id=customer_type.id,
@@ -192,8 +209,8 @@ def _is_empty(plan: TypePlan) -> bool:
 
 def _available(types: list[TypePlan], kinds: Mapping[str, str]) -> dict[str, bool]:
     """Which searches have something to search for. Each reads only its own
-    kind of customer: places only place types, communities only community and
-    person types, the other five only company types."""
+    kind of customer: places the types with map categories, communities only
+    community and person types, the other five only company types."""
     company = [t for t in types if kinds[t.id] == "company"]
     return {
         searches.COMPETITOR_CUSTOMERS: True,
@@ -201,7 +218,7 @@ def _available(types: list[TypePlan], kinds: Mapping[str, str]) -> dict[str, boo
         searches.JOB_BOARDS: any(t.hiring_roles for t in company),
         searches.SAVED_DATA: any(t.need_phrases or t.hiring_roles for t in company),
         searches.GITHUB: any(t.tech_terms for t in company),
-        searches.PLACES: any(t.place_categories for t in types if kinds[t.id] == "place"),
+        searches.PLACES: any(t.place_categories for t in types),
         searches.COMMUNITIES: any(
             t.web_queries for t in types if kinds[t.id] in ("community", "person")
         ),
@@ -215,6 +232,7 @@ def _is_covered(entry: TypePlan, kind: str, on: set[str]) -> bool:
             or (searches.JOB_BOARDS in on and entry.hiring_roles)
             or (searches.SAVED_DATA in on and (entry.need_phrases or entry.hiring_roles))
             or (searches.GITHUB in on and entry.tech_terms)
+            or (searches.PLACES in on and entry.place_categories)
         )
     if kind == "place":
         return bool(searches.PLACES in on and entry.place_categories)
@@ -244,8 +262,9 @@ def plan_searches(
     for entry in types:
         kind = kinds[entry.id]
         on = {name for name, value in use.items() if value}
-        if kind == "place" and entry.place_categories:
-            # A place type that has categories can only be found by this search.
+        if entry.place_categories:
+            # A place type can only be found by this search, and a company of a
+            # trade mostly by it.
             use[searches.PLACES] = True
         if kind != "place" and not _is_covered(entry, kind, on):
             # Never leave a customer type unsearched: a plain web search, in
@@ -291,7 +310,14 @@ def check_plan(
         max_chars=policy.max_term_chars,
     )
     choices, planned = plan_searches(proposed.searches, planned, brief, policy)
+    where = brief.where
+    needs_city = bool(where.countries) and not where.cities
     return SearchPlan(
+        cities=clean_terms(
+            proposed.cities if needs_city and any(t.place_categories for t in planned) else [],
+            limit=policy.max_place_cities,
+            max_chars=policy.max_term_chars,
+        ),
         competitor_queries=competitor_queries or _fallback_competitor_queries(brief, policy),
         customer_types=planned,
         searches=choices,

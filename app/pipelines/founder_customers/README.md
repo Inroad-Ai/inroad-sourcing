@@ -37,7 +37,7 @@ the competitor step's note and timing keep their place before step 4's.
 | 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 (0 on a repeat search) |
 | 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
-| 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
+| 4b. Places, and companies of a trade | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
 | 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
 | 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities) or that the founder's own site names (a customer story there), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
@@ -142,12 +142,25 @@ a search.
 - **Management Board** and **Executive Board** headings are staff. Board of
   Directors, Supervisory Board, Our board and advisory boards stay as they
   are. A heading like "Global Leadership" starts a new section
-  (`app/people/extract.py`, extractor version v2).
+  (`app/people/extract.py`, extractor version v3).
 - **Over the limit**: good customers cut only by the limit of 20 per kind are
   counted as `over_the_limit` in the result's removed counts.
 - **Website searches** for companies without a site run at the same time.
 - **Places and communities** obey the plan like the other five searches. A
-  place type with categories always keeps places on.
+  type with map categories always keeps places on.
+- **Companies of a trade** (accounting firms, law firms, private schools,
+  software houses) are found on the map too. The plan gives such a type map
+  categories, and code then drops its job titles and need phrases: job boards
+  find anyone hiring an accountant, not accounting firms. They become leads, so
+  a firm the web search also found is one company, and only those with a
+  website are taken, because their size and people are read there.
+- **Reading the map**: Overture's catalogue says which area each file covers, so
+  only the one or two files with the city are opened, not all 16
+  (`steps/places/overture.py`). Two cities are looked up at the same time.
+- **No city named**: with only countries in the brief, the plan picks up to 2
+  cities to look in, and a note tells the founder which.
+- **Not read**: a company whose site could not be read ranks after every
+  company whose site was.
 
 ## Step 7 in short
 

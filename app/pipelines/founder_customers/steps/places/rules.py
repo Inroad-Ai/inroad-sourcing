@@ -14,8 +14,8 @@ from app.pipelines.founder_customers.core.removed import (
 from app.pipelines.founder_customers.db.places import PlaceRow
 from app.pipelines.founder_customers.schemas.customer_search import FoundCustomer
 from app.pipelines.founder_customers.shared.text import name_key
+from app.pipelines.founder_customers.steps.companies.leads import OVERTURE, TRADE, Lead
 
-FOUND_BY = "overture"
 # Shorter names would match the start of unrelated ones.
 MIN_PREFIX_CHARS = 5
 _GOVERNMENT = re.compile(r"\b(government|govt|municipal)\b", re.IGNORECASE)
@@ -74,23 +74,45 @@ def share(lists: Sequence[tuple[str, list[PlaceRow]]], limit: int) -> list[tuple
     return picked
 
 
-def to_customer(type_id: str, row: PlaceRow, *, city: str, rank: int) -> FoundCustomer:
-    label = row.category.replace("_", " ").capitalize()
-    website = row.website or ""
-    has_site = row.site and website.startswith(("http://", "https://"))
+def _address(row: PlaceRow) -> str | None:
     address = row.address
     if address and row.locality and row.locality.casefold() not in address.casefold():
         address = f"{address}, {row.locality}"
+    return address or row.locality
+
+
+def _what_it_is(row: PlaceRow, city: str) -> str:
+    return f"{row.category.replace('_', ' ').capitalize()} in or near {city}"
+
+
+def to_lead(type_id: str, row: PlaceRow, *, city: str) -> Lead:
+    """A company of the customer's trade. It joins the other company searches,
+    so one the web search also found is one company."""
+    return Lead(
+        source=OVERTURE,
+        type_id=type_id,
+        name=row.name,
+        domain=row.site,
+        match=_what_it_is(row, city),
+        match_kind=TRADE,
+        address=_address(row),
+        phone=row.phone,
+    )
+
+
+def to_customer(type_id: str, row: PlaceRow, *, city: str, rank: int) -> FoundCustomer:
+    website = row.website or ""
+    has_site = row.site and website.startswith(("http://", "https://"))
     return FoundCustomer(
         kind="place",
         name=row.name,
         url=normalize(website) if has_site else None,
         customer_type=type_id,
         # What the map data says and no more: the need is checked later.
-        why=f"{label} in or near {city}, listed in Overture Maps.",
+        why=f"{_what_it_is(row, city)}, listed in Overture Maps.",
         rank=rank,
         proof=[],
-        found_by=[FOUND_BY],
-        address=address or row.locality,
+        found_by=[OVERTURE],
+        address=_address(row),
         phone=row.phone,
     )

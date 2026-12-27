@@ -23,7 +23,8 @@ class TypePlan(BaseModel):
     hiring_roles: list[str] = Field(default_factory=list)
     # Technology names (GitHub); empty when the product isn't technical.
     tech_terms: list[str] = Field(default_factory=list)
-    # place: Overture category ids (app/pipelines/founder_customers/steps/plan/place_categories.py).
+    # Overture category ids (steps/plan/place_categories.py): for a place, and for
+    # a company that is a customer because of its trade (accountants, schools).
     place_categories: list[str] = Field(default_factory=list)
     # company, community or person: full web search sentences.
     web_queries: list[str] = Field(default_factory=list)
@@ -48,6 +49,8 @@ class SearchPlan(BaseModel):
     searches: list[SearchChoice] = Field(default_factory=list)
     competitor_queries: list[str] = Field(default_factory=list)
     customer_types: list[TypePlan] = Field(default_factory=list)
+    # Where to look on the map when the founder named a country and no city.
+    cities: list[str] = Field(default_factory=list)
     # "model" when the model wrote it, "fallback" when it was built from the
     # founder's own words because the model was unavailable.
     source: Literal["model", "fallback"] = "model"

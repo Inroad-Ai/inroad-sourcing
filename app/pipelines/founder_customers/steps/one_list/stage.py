@@ -104,6 +104,8 @@ def to_customer(candidate: Candidate, rank: int, *, max_found_with: int) -> Foun
             FoundWith(source=source, query=query)
             for source, query in candidate.found_with[:max_found_with]
         ],
+        address=candidate.address,
+        phone=candidate.phone,
     )
 
 
