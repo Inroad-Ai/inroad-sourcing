@@ -107,7 +107,8 @@ class OlostepGate:
                 await self._pace.acquire(remaining_seconds=max(0.0, deadline - loop.time()))
             except (RateGateDenied, RateGateDeadline):
                 # Deadline: the turn would start after the time left from
-                # waiting for a place; going now would skip the queue.
+                # waiting for a place; going now would skip the queue. The
+                # pacer refuses it before booking, so no slot is wasted.
                 await self.release(lease)
                 raise OlostepGateClosed("rate_limited") from None
             except RateGateError:

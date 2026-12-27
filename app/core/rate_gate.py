@@ -9,8 +9,9 @@ state, deciding and reserving is a single atomic step for every worker:
 - otherwise the next free slot is max(now, next_free), and with a minute
   budget of N no earlier than a minute after the Nth most recent slot (a
   short list of recent slots); if waiting for it would exceed `max_wait`
-  the caller is denied without reserving, else the slot is reserved and
-  next_free moves one `min_interval` on.
+  the caller is denied without reserving, and if it would start after the
+  caller's own deadline the caller is refused without reserving; else the
+  slot is reserved and next_free moves one `min_interval` on.
 
 The arithmetic is app/domain/signal_policy.decide_rate_gate, which the
 script mirrors (a test runs both against the same cases).
@@ -42,8 +43,9 @@ logger = logging.getLogger(__name__)
 
 # KEYS[1] next_free (ms), KEYS[2] cooldown_until (ms), KEYS[3] recent slots (list)
 # ARGV[1] min_interval_ms, ARGV[2] max_wait_ms, ARGV[3] idle_ttl_ms,
-# ARGV[4] max_per_window (0 = none), ARGV[5] window_ms
-# Returns {allowed (0/1), wait_ms, retry_after_ms}.
+# ARGV[4] max_per_window (0 = none), ARGV[5] window_ms,
+# ARGV[6] the caller's deadline as ms from now (-1 = none)
+# Returns {allowed (0 denied, 1 reserved, 2 past the deadline), wait_ms, retry_after_ms}.
 RESERVE_SCRIPT = """
 local function read_ms(key)
   local raw = redis.call('GET', key)
@@ -72,6 +74,10 @@ end
 local wait = slot - now
 if wait > tonumber(ARGV[2]) then
   return {0, wait, 0}
+end
+local deadline = tonumber(ARGV[6] or '-1') or -1
+if deadline >= 0 and wait > deadline then
+  return {2, wait, 0}
 end
 local reserved_until = slot + tonumber(ARGV[1])
 redis.call('SET', KEYS[1], reserved_until, 'PX', (reserved_until - now) + tonumber(ARGV[3]))
@@ -136,8 +142,8 @@ class RateGateDenied(RateGateError):
 
 
 class RateGateDeadline(RateGateError):
-    """A slot was reserved but starts after the caller's deadline; the
-    caller must not send (and the slot is spent)."""
+    """The next slot starts after the caller's deadline; the caller must not
+    send. Nothing was reserved, so later callers are not pushed back."""
 
     code = SignalFailureCode.DEADLINE_EXCEEDED
 
@@ -177,7 +183,10 @@ class RedisRateGate:
         self.cooldown_key = f"{key_prefix}:{name}:cooldown_until"
         self.recent_key = f"{key_prefix}:{name}:recent"
 
-    async def reserve(self) -> GateReservation:
+    async def reserve(self, *, within_seconds: float | None = None) -> GateReservation:
+        """Reserve the next slot. With `within_seconds`, a slot starting later
+        than that is refused (RateGateDeadline) without being reserved."""
+        deadline_ms = -1 if within_seconds is None else max(0, int(within_seconds * 1000))
         reply = await self._eval(
             RESERVE_SCRIPT,
             [self.next_free_key, self.cooldown_key, self.recent_key],
@@ -187,6 +196,7 @@ class RedisRateGate:
                 _IDLE_TTL_MS,
                 self._policy.max_per_minute,
                 RATE_GATE_WINDOW_MS,
+                deadline_ms,
             ],
         )
         try:
@@ -198,12 +208,17 @@ class RedisRateGate:
             return GateReservation(wait_ms=wait_ms)
         if allowed == 0:
             raise RateGateDenied(wait_ms=wait_ms, retry_after_ms=retry_after_ms)
+        if allowed == 2:
+            raise RateGateDeadline("the next slot starts after the deadline")
         raise RateGateUnavailable("unexpected rate gate reply")
 
     async def acquire(self, *, remaining_seconds: float) -> None:
-        reservation = await self.reserve()
+        # The script refuses a slot past the deadline before reserving it: a
+        # reserved slot the caller then gives up would still count for a
+        # minute and push every later caller back.
+        reservation = await self.reserve(within_seconds=remaining_seconds)
         wait = reservation.wait_ms / 1000
-        if wait > remaining_seconds:
+        if wait > remaining_seconds:  # rounding to whole ms only
             raise RateGateDeadline("the reserved slot starts after the deadline")
         if wait > 0:
             await asyncio.sleep(wait)  # cancellation propagates; the slot stays spent
@@ -247,22 +262,38 @@ class RedisInFlightLimit:
         lease_id = uuid.uuid4().hex
         loop = asyncio.get_running_loop()
         deadline = loop.time() + remaining_seconds
-        while True:
-            taken = await _eval(
-                self._redis,
-                self._timeout,
-                TAKE_LEASE_SCRIPT,
-                [self.key],
-                [self._max, self._lease_ms, lease_id],
+        try:
+            while True:
+                taken = await _eval(
+                    self._redis,
+                    self._timeout,
+                    TAKE_LEASE_SCRIPT,
+                    [self.key],
+                    [self._max, self._lease_ms, lease_id],
+                )
+                if taken == 1:
+                    return lease_id
+                if taken != 0:
+                    raise RateGateUnavailable("unexpected in-flight reply")
+                left = deadline - loop.time()
+                if left <= 0:
+                    raise RateGateDenied(wait_ms=0, retry_after_ms=0)
+                await asyncio.sleep(min(self._poll, left))
+        except BaseException:
+            # Redis may have taken the place before the reply was lost (a
+            # timeout or a cancel mid-call); the caller never sees the id, so
+            # give it back now instead of holding it until the lease ends.
+            await self._forget(lease_id)
+            raise
+
+    async def _forget(self, lease_id: str) -> None:
+        """Best effort; shielded so a cancel does not stop it half way."""
+        try:
+            await asyncio.shield(
+                asyncio.wait_for(self._redis.zrem(self.key, lease_id), timeout=self._timeout)
             )
-            if taken == 1:
-                return lease_id
-            if taken != 0:
-                raise RateGateUnavailable("unexpected in-flight reply")
-            left = deadline - loop.time()
-            if left <= 0:
-                raise RateGateDenied(wait_ms=0, retry_after_ms=0)
-            await asyncio.sleep(min(self._poll, left))
+        except Exception:  # the lease then ends on its own
+            logger.warning("signals.rate_gate.release_failed")
 
     async def release(self, lease_id: str) -> None:
         try:

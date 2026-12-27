@@ -208,12 +208,24 @@ async def test_a_cancelled_waiter_does_not_give_its_slot_back(redis, prefix):
     assert after.wait_ms >= 2 * INTERVAL_MS - SLACK_MS - 50  # behind the cancelled slot
 
 
-async def test_a_slot_after_the_deadline_is_refused_and_spent(redis, prefix):
+async def test_a_slot_after_the_deadline_is_refused_without_booking_it(redis, prefix):
     g = gate(redis, prefix)
     await g.reserve()
+    next_free = await redis.get(g.next_free_key)
     with pytest.raises(RateGateDeadline):
         await g.acquire(remaining_seconds=0.05)
-    assert (await g.reserve()).wait_ms >= 2 * INTERVAL_MS - SLACK_MS - 50
+    assert await redis.get(g.next_free_key) == next_free  # nothing booked
+    assert (await g.reserve()).wait_ms <= INTERVAL_MS  # the next caller is not pushed back
+
+
+async def test_a_refusal_past_the_deadline_leaves_the_minute_budget_alone(redis, prefix):
+    g = gate(redis, prefix, BURST)
+    for _ in range(5):
+        await g.reserve()
+    recent = await redis.lrange(g.recent_key, 0, -1)
+    with pytest.raises(RateGateDeadline):  # the sixth waits about a minute, 1 s is left
+        await g.acquire(remaining_seconds=1)
+    assert await redis.lrange(g.recent_key, 0, -1) == recent
 
 
 async def test_acquire_actually_waits_for_the_slot(redis, prefix):
@@ -406,6 +418,51 @@ async def test_a_dead_workers_place_frees_on_its_own(redis, prefix):
     assert 0 < await redis.pttl(limit.key) <= 200
 
 
+class RunsThenHangs:
+    """Redis runs the script, then the reply never arrives: the place is taken
+    in Redis but the caller never learns its lease id."""
+
+    def __init__(self, redis) -> None:
+        self._redis = redis
+        self.ran = asyncio.Event()
+
+    async def eval(self, *args):
+        await self._redis.eval(*args)
+        self.ran.set()
+        await asyncio.sleep(10)
+
+    async def zrem(self, *args):
+        return await self._redis.zrem(*args)
+
+
+async def test_a_reply_lost_after_the_place_was_taken_gives_the_place_back(redis, prefix):
+    limit = RedisInFlightLimit(
+        RunsThenHangs(redis),
+        "olostep",
+        max_in_flight=3,
+        lease=timedelta(seconds=30),
+        timeout_seconds=0.1,
+        key_prefix=prefix,
+    )
+    with pytest.raises(RateGateUnavailable):
+        await limit.acquire(remaining_seconds=1)
+    assert await redis.zcard(limit.key) == 0
+
+
+async def test_a_caller_cancelled_after_the_place_was_taken_gives_it_back(redis, prefix):
+    hanging = RunsThenHangs(redis)
+    limit = RedisInFlightLimit(
+        hanging, "olostep", max_in_flight=3, lease=timedelta(seconds=30), key_prefix=prefix
+    )
+    waiter = asyncio.create_task(limit.acquire(remaining_seconds=1))
+    await asyncio.wait_for(hanging.ran.wait(), timeout=1)
+    assert await redis.zcard(limit.key) == 1  # taken in Redis, not yet known to the caller
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert await redis.zcard(limit.key) == 0
+
+
 async def test_workers_on_separate_connections_share_the_places(prefix):
     clients = [Redis.from_url(settings.redis_url) for _ in range(8)]
     try:
@@ -474,6 +531,28 @@ async def test_twenty_olostep_searches_go_out_together_not_one_every_two_seconds
         await provider_gate(redis, "olostep").before_call()  # type: ignore[union-attr]
     in_flight_key = "sourcing:olostep:rate:olostep:in_flight"
     assert await redis.zcard(in_flight_key) == 0  # the refused call gave its place back
+
+
+async def test_a_turn_past_the_time_left_after_waiting_for_a_place_books_nothing(
+    redis, web_keys, monkeypatch
+):
+    """Waiting for a place used most of the max wait; a turn that would start
+    after what is left is refused, and must not hold a minute-budget slot."""
+    from app.core.olostep_gate import OlostepGateClosed, provider_gate
+
+    _defaults(monkeypatch, *OLOSTEP_PACING)
+    gate_ = provider_gate(redis, "olostep")
+    assert gate_ is not None
+    pace = gate_._pace
+    await pace.reserve()  # type: ignore[union-attr]
+    # The next turn is 300 ms out; only 100 ms of the wait is left.
+    monkeypatch.setattr(gate_, "_pace_wait", 0.1)
+    recent = await redis.lrange(pace.recent_key, 0, -1)  # type: ignore[union-attr]
+    next_free = await redis.get(pace.next_free_key)  # type: ignore[union-attr]
+    with pytest.raises(OlostepGateClosed, match="rate_limited"):
+        await gate_.before_call()
+    assert await redis.lrange(pace.recent_key, 0, -1) == recent  # type: ignore[union-attr]
+    assert await redis.get(pace.next_free_key) == next_free  # type: ignore[union-attr]
 
 
 async def test_olostep_keeps_at_most_six_calls_open(redis, web_keys, monkeypatch):
