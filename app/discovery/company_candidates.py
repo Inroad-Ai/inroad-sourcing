@@ -700,6 +700,10 @@ _WIDE_AREA = re.compile(
 )
 
 
+def names_wide_area(job: NormalizedJob) -> bool:
+    return _WIDE_AREA.search(f"{' '.join(job.locations)} {job.title}") is not None
+
+
 def out_of_reach(job: NormalizedJob, request: DiscoveryRequest) -> bool:
     """The job surely cannot be taken by this person, who is not moving: tied
     to another country, or office work for someone who only works remotely, or
@@ -713,7 +717,7 @@ def out_of_reach(job: NormalizedJob, request: DiscoveryRequest) -> bool:
         return True
     if not remote and request.remote and not request.onsite:
         return job.workplace_type is not None
-    if remote and _WIDE_AREA.search(f"{where} {job.title}"):
+    if remote and names_wide_area(job):
         return False
     countries = {code for code in (job.country, *map(country_code, job.locations)) if code}
     return bool(countries) and home not in countries and not _names(where, request.locations[0])

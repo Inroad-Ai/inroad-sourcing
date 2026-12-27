@@ -185,6 +185,9 @@ class Candidate:
     # caller can pick one that fits where the person can work.
     alternatives: list[NormalizedJob] = field(default_factory=list)
     proof_url: str | None = None
+    # The job as another job site lists it: the board must carry the same one,
+    # and it is shown with that site's link (app/discovery/listed_jobs.py).
+    listings: list[NormalizedJob] = field(default_factory=list)
     # What the company says about visas and relocation beyond this posting
     # (its other postings, its careers page, its Hacker News hiring posts),
     # read for relocation requests only: offered | not_offered | not_stated.

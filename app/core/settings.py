@@ -289,6 +289,9 @@ class Settings(BaseSettings):
     # Free live job searches (app/services/live_job_search.py): Workable's public
     # job search and NHS Jobs. No key. Off: neither is asked.
     live_job_search_enabled: bool = True
+    # Himalayas' remote jobs beside them, only those also open on the
+    # employer's own job board. Shown with Himalayas' link, as its terms ask.
+    himalayas_job_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     # People evidence. All off, and

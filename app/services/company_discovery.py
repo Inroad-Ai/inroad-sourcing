@@ -294,10 +294,9 @@ class CompanyDiscoveryService:
         with self.timings.stage("live_jobs") as timing:
             candidates = await task
             timing["count"] = len(candidates)
-        # A company the index already answered with keeps that answer.
-        return [
-            c for c in candidates if c.domain not in excluded and f"domain:{c.domain}" not in found
-        ]
+        # A company the index already answered with keeps that answer, and a
+        # board the search found by itself needs no other site's link.
+        return [c for c in candidates if c.domain not in excluded and _key(c) not in found]
 
     async def _open_web_candidates(
         self, queries: list[str], request: DiscoveryRequest
@@ -334,6 +333,13 @@ class CompanyDiscoveryService:
         """Open-web candidates have no board to prove them by, only their
         name: they get their own allowance so board candidates cannot spend it."""
         name = candidate.company_name or ""
+        query = resolution_query(name)
+        if name and await self._cache_get(_search_key(query, "resolve")) is not None:
+            # Already paid for: it takes nothing from the allowance, which
+            # otherwise goes to whichever companies happen to ask first.
+            return name_domains_from_hits(
+                name, await self._cached_search(query, kind="resolve") or []
+            )
         open_web = candidate.source is CandidateSource.OPEN_WEB
         cap = (
             self._policy.max_open_web_name_searches if open_web else self._policy.max_name_searches
@@ -341,7 +347,7 @@ class CompanyDiscoveryService:
         if not name or self._names_searched[open_web] >= cap:
             return []
         self._names_searched[open_web] += 1
-        hits = await self._cached_search(resolution_query(name), kind="resolve")
+        hits = await self._cached_search(query, kind="resolve")
         return name_domains_from_hits(name, hits or [])
 
     async def _cached_search(self, query: str, *, kind: str) -> list[SearchHit] | None:
@@ -374,7 +380,7 @@ class CompanyDiscoveryService:
         return merged
 
     async def _search_once(self, query: str, *, kind: str) -> tuple[list[SearchHit] | None, str]:
-        key = f"sourcing:discovery:{kind}:{hashlib.sha256(query.encode()).hexdigest()}"
+        key = _search_key(query, kind)
         if self._cache is not None:
             cached = await self._cache_get(key)
             if cached is not None:
@@ -439,6 +445,10 @@ def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, b
         for job in (candidate.posting, *candidate.alternatives)
     )
     return True, recent, fit
+
+
+def _search_key(query: str, kind: str) -> str:
+    return f"sourcing:discovery:{kind}:{hashlib.sha256(query.encode()).hexdigest()}"
 
 
 def _key(candidate: Candidate) -> str:

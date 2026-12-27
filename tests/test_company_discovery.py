@@ -895,6 +895,23 @@ async def test_name_searches_are_capped_per_run():
     assert result.rejected["unproven"] == 5
 
 
+async def test_a_name_searched_before_takes_nothing_from_the_allowance():
+    from app.domain.company_discovery import Candidate
+
+    def candidate(name):
+        return Candidate(source=CandidateSource.SEARCH_TITLE, company_name=name)
+
+    cache, one = MemoryCache(), DiscoveryPolicy(max_name_searches=1)
+    answers = {'"Acme"': [SearchHit("https://acme.com/")]}
+    first, _ = _service(answers, cache=cache, policy=one)
+    assert await first._name_domains(candidate("Acme")) == ["acme.com"]
+
+    second, search = _service({}, cache=cache, policy=one)
+    await second._name_domains(candidate("Zeta"))  # the one search allowed
+    assert await second._name_domains(candidate("Acme")) == ["acme.com"]
+    assert len(search.queries) == 1
+
+
 async def test_open_web_candidates_have_their_own_name_search_allowance():
     service, _ = _service({}, calls=20, policy=DiscoveryPolicy(max_name_searches=0))
     from app.domain.company_discovery import Candidate
