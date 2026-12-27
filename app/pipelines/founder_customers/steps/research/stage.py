@@ -226,6 +226,7 @@ class ResearchStage:
             max_quote_chars=self._policy.max_quote_chars,
             max_proofs=self._policy.max_proofs,
             giant_staff=self._policy.giant_staff,
+            customer_types=state.brief.customer_types,
         )
 
     def _batches(self, facts: list[CustomerFacts]) -> list[list[CustomerFacts]]:

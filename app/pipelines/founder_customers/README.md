@@ -40,7 +40,7 @@ the competitor step's note and timing keep their place before step 4's.
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
 | 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
-| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
+| 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities) or that the founder's own site names (a customer story there), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
 | 6. Research and decide | Reads every site and its people at the same time, then one call decides about all of them (two when over 60) | `steps/research/` | 1 or 2 |
 | 7. Ways to reach them | Contact page, join link, profile or phone, from pages step 6 read | `steps/contacts/` | 0 |
 
@@ -102,6 +102,14 @@ place to start reading.
 4. `rules.py` decides. A quote counts only if those exact words were read. A
    kind the founder did not exclude is never removed for its kind. A customer
    the model forgot stays, at the end of the list.
+5. The model also says which customer type each one IS, or "none". A "none"
+   is removed as `not_a_fit`, even when the model would keep it (an event
+   caterer is not a software house). A different type of the same kind moves
+   the customer to that type. A size the type states in plain words ("50+
+   staff", "fewer than 50 people", `sizes.py`) removes a company only when the
+   model gives a staff count outside it; an unknown count never removes it.
+   A reason that only repeats one of the type's signs, with nothing read
+   that says it, is not shown.
 
 If the model is unavailable, the list is kept and the result says it was not
 checked.
