@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock
 import httpx
 import openai
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from app.core.settings import settings
+from app.core.settings import Settings, settings
 from app.domain.llm import (
     LLMAuthenticationError,
     LLMBudgetExceededError,
@@ -33,6 +33,7 @@ from app.domain.llm import (
 from app.llm import chat_completion_provider
 from app.llm.groq_provider import GroqProvider
 from app.llm.modelscope_provider import ModelScopeProvider
+from app.llm.openai_provider import OpenAIProvider
 
 pytestmark = pytest.mark.asyncio
 
@@ -160,6 +161,37 @@ async def test_groq_sends_no_extra_body():
     await _call(_provider(GroqProvider, generate))
 
     assert "extra_body" not in generate.await_args.kwargs
+
+
+async def test_openai_sends_max_completion_tokens_and_turns_reasoning_off():
+    generate = AsyncMock(return_value=_completion())
+
+    result = await _call(
+        _provider(OpenAIProvider, generate, model="gpt-6-luna", max_output_tokens=1234)
+    )
+
+    kwargs = generate.await_args.kwargs
+    # gpt-6-luna refuses max_tokens.
+    assert kwargs["max_completion_tokens"] == 1234
+    assert "max_tokens" not in kwargs
+    assert kwargs["reasoning_effort"] == "none"
+    assert kwargs["response_format"] == {"type": "json_object"}
+    assert (result.provider, result.model) == ("openai", "gpt-6-luna")
+
+
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"])
+async def test_openai_refuses_a_retired_model_before_any_request(model):
+    generate = AsyncMock(return_value=_completion())
+
+    with pytest.raises(LLMProviderError):
+        _provider(OpenAIProvider, generate, model=model)
+
+    generate.assert_not_awaited()
+
+
+async def test_settings_refuse_a_retired_openai_model():
+    with pytest.raises(ValidationError, match="OPENAI_MODEL"):
+        Settings(_env_file=None, openai_model="gpt-4o-mini")
 
 
 @pytest.mark.parametrize(("cls", "name"), PROVIDERS)

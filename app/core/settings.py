@@ -14,6 +14,10 @@ from app.domain.people_suppression import Keyring, SuppressionUnavailableError
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
+# The only OpenAI models sourcing runs. gpt-4o and gpt-4.1 shut down in the
+# API on 14 January 2027.
+OPENAI_MODELS = frozenset({"gpt-6-luna"})
+
 
 class PeopleSettingsError(RuntimeError):
     """People settings that must stop the process. Carries no values."""
@@ -53,7 +57,8 @@ class Settings(BaseSettings):
     # app/llm/modelscope_provider.py). Keys are SecretStr, never logged; no
     # model default, same as GEMINI_MODEL - name one your key can use.
     openai_api_key: SecretStr = SecretStr("")
-    openai_model: str = "gpt-4o-mini"
+    # Must be in OPENAI_MODELS. Runs with reasoning off (app/llm/openai_provider.py).
+    openai_model: str = "gpt-6-luna"
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = ""
     modelscope_api_key: SecretStr = SecretStr("")
@@ -334,6 +339,12 @@ class Settings(BaseSettings):
         # Raises ServiceAuthSettingsError (not ValueError) so pydantic cannot
         # wrap it with the input attached.
         parse_trusted_issuers(self.service_auth_trusted_issuers)
+        return self
+
+    @model_validator(mode="after")
+    def _openai_model_is_supported(self) -> Settings:
+        if self.openai_model not in OPENAI_MODELS:
+            raise ValueError(f"OPENAI_MODEL must be one of {sorted(OPENAI_MODELS)}")
         return self
 
     @model_validator(mode="after")
