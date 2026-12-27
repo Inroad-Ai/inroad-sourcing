@@ -239,6 +239,28 @@ def test_own_product_competitors_excluded_companies_and_non_companies_are_remove
     assert removed == {"own_product": 1, "competitors": 1, "excluded": 1, "not_companies": 1}
 
 
+def test_a_company_named_on_the_founders_own_site_is_already_a_customer():
+    candidates = merge(
+        [
+            lead(domain="amd.example", url="https://labsprint.example/customers/amd"),
+            lead(domain="acme.io"),
+        ],
+        max_proofs=3,
+    )
+
+    kept, removed = remove_not_customers(
+        candidates,
+        own_domain="labsprint.example",
+        own_name="LabSprint",
+        competitor_domains=[],
+        competitor_names=[],
+        excluded_names=[],
+    )
+
+    assert [c.domain for c in kept] == ["acme.io"]
+    assert removed == {"already_found": 1}
+
+
 def test_the_why_line_says_what_is_known_not_how_it_was_found():
     [candidate] = merge(
         [lead(), lead(source=COMPETITOR_CUSTOMERS, match="Vanta", kind=CUSTOMER_OF)],
