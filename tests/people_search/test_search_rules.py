@@ -205,6 +205,20 @@ def test_pages_that_name_someone_with_the_role_are_read_first():
     ]
 
 
+def test_pages_already_being_read_count_in_the_rules():
+    taken = [
+        _hit("https://a.io/1", "Climate founders speak"),
+        _hit("https://a.io/2", "Water startups grow"),
+    ]
+    hits = [
+        *taken,
+        _hit("https://a.io/3", "Third page of one site"),
+        _hit("https://b.io/1", "Climate founders speak"),
+        _hit("https://c.io/1", "Solar engineers interviewed"),
+    ]
+    assert [h.url for h in best_pages(hits, [], 5, taken)] == ["https://c.io/1"]
+
+
 def test_the_same_page_with_and_without_www_is_one_page():
     assert page_key("https://www.ealing.news/a/") == page_key("http://ealing.news/a")
     assert page_key("https://ealing.news/a?p=1") != page_key("https://ealing.news/a?p=2")

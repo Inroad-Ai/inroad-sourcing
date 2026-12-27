@@ -10,7 +10,7 @@ import pytest
 
 from app.pipelines.people_search.jobs import find_people as job
 from app.pipelines.people_search.steps.gates.stage import GatesStage
-from tests.people_search.fakes import PEOPLE, OlostepFake
+from tests.people_search.fakes import OlostepFake
 from tests.people_search.test_job import _pending, sessions, use  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
@@ -34,7 +34,7 @@ def _break_after_the_pages(monkeypatch, how: str) -> None:
     "how,note", [("deadline", job.OUT_OF_TIME_NOTE), ("error", job.STEP_FAILED_NOTE)]
 )
 async def test_people_already_found_are_returned(sessions, monkeypatch, how, note):  # noqa: F811
-    use(monkeypatch, OlostepFake(), {"people": [p | {"page": 2} for p in PEOPLE]})
+    use(monkeypatch, OlostepFake(), {"find_pages": True})
     _break_after_the_pages(monkeypatch, how)
     search = await _pending(sessions)
 
@@ -44,7 +44,8 @@ async def test_people_already_found_are_returned(sessions, monkeypatch, how, not
     assert (search.status, search.error_code) == ("completed", None)
     assert [p["name"] for p in search.result["people"]] == ["Ayesha Khan", "Bilal Ahmed"]
     assert note in search.result["notes"]
-    assert search.result["usage"]["llm_calls"] == 2
+    # The plan, the first page alone, then the other page.
+    assert search.result["usage"]["llm_calls"] == 3
 
 
 async def test_with_nobody_found_the_time_limit_still_fails_the_search(
@@ -62,7 +63,7 @@ async def test_with_nobody_found_the_time_limit_still_fails_the_search(
 
 
 async def test_a_run_still_going_past_the_backstop_is_salvaged(sessions, monkeypatch):  # noqa: F811
-    use(monkeypatch, OlostepFake(), {"people": [p | {"page": 2} for p in PEOPLE]})
+    use(monkeypatch, OlostepFake(), {"find_pages": True})
     short = replace(job.DEFAULT_PEOPLE_SEARCH_POLICY, deadline_seconds=3.0)
     monkeypatch.setattr(job, "DEFAULT_PEOPLE_SEARCH_POLICY", short)
     monkeypatch.setattr(job, "BACKSTOP_SECONDS", 0.1)
