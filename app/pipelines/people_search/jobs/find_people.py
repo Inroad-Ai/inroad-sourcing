@@ -39,7 +39,7 @@ from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
-from app.services import web_pool
+from app.services import people_api, web_pool
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,12 @@ class Closable(Protocol):
 
 def _sessions():
     return async_session_factory()
+
+
+async def _unsuppressed(named: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """The names no removal request matches. Fails closed: see unsuppressed_names."""
+    async with _sessions() as db:
+        return await people_api.unsuppressed_names(db, named)
 
 
 def _llm(budget: LLMCallBudget) -> StructuredLLMProvider | None:
@@ -123,6 +129,7 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         search=search,
         pages=pages,
         policy=policy,
+        names_check=_unsuppressed,
         github=github,
         plan_llm=plan_llm,
     )

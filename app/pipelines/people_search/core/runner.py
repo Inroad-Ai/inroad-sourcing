@@ -64,7 +64,7 @@ class PeopleSearchPipeline:
             if on_partial is None or preview is None or not state.people:
                 return
             try:
-                await on_partial(preview(state))
+                await on_partial(await preview(state))
             except Exception:  # noqa: BLE001 - a preview never fails a search
                 logger.warning("people_search.partial_failed")
 

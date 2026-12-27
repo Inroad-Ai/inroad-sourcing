@@ -7,6 +7,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+from pydantic import SecretStr
 
 from app.core.settings import settings
 from app.domain.llm import LLMCallBudget, LLMProviderError
@@ -15,6 +16,7 @@ from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.jobs import find_people as job
 from app.pipelines.people_search.schemas.plan import SearchPlan
+from tests.people_helpers import TEST_KEY_V1, b64
 from tests.people_search.fakes import PEOPLE, PLAN, FakeModel, OlostepFake
 from tests.test_research_ownership import API, as_, client, pool  # noqa: F401
 
@@ -31,6 +33,9 @@ def sessions(db_session, monkeypatch):
 
     monkeypatch.setattr(job, "async_session_factory", factory)
     monkeypatch.setattr(settings, "people_search_enabled", True)
+    # Names are checked against removal requests; without keys none would pass.
+    keys = SecretStr(f"1:active:{b64(TEST_KEY_V1)}")
+    monkeypatch.setattr(settings, "people_suppression_keys", keys)
     return db_session
 
 

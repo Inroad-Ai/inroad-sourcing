@@ -174,7 +174,7 @@ async def test_preview_keeps_the_same_people_without_touching_the_state():
         people=[person(), person(name="Hira Noor", title="Cook"), person()],
     )
     stage = GatesStage(PeopleSearchPolicy())
-    shown = stage.preview(state)
+    shown = await stage.preview(state)
     assert [p.name for p in shown] == ["Ayesha Khan"]
     assert len(state.people) == 3
     assert not state.removed
