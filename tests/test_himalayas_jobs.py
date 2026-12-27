@@ -16,7 +16,13 @@ import pytest
 from app.ats.normalize import build_job
 from app.discovery import live_jobs
 from app.discovery.listed_jobs import as_listed, boards_named, same_job
-from app.domain.company_discovery import Candidate, CandidateSource, DiscoveryRequest, RejectReason
+from app.domain.company_discovery import (
+    Candidate,
+    CandidateSource,
+    DiscoveryRequest,
+    RejectReason,
+    Resolution,
+)
 from app.domain.job_board import (
     DEFAULT_JOB_BOARD_POLICY,
     BoardRef,
@@ -31,6 +37,7 @@ from app.services.candidate_proof import CandidateProof
 from app.services.employer_boards import EmployerBoards
 from app.services.live_job_search import LiveJobSearch
 from tests.mock_transport import StreamingMockTransport, streaming_response
+from tests.test_company_discovery import _service
 
 TEXT = " ".join(f"word{n}" for n in range(80))
 OTHER_TEXT = " ".join(f"other{n}" for n in range(80))
@@ -311,3 +318,39 @@ async def test_an_employer_whose_site_is_not_shown_is_left_out():
 async def test_a_job_the_employer_no_longer_lists_is_closed():
     jobs = [_own(text=OTHER_TEXT, links=["https://acme.com/about"])]
     assert await _prove(jobs) is RejectReason.CLOSED
+
+
+@pytest.mark.parametrize(
+    ("own_place", "link"),
+    [("Remote", "himalayas.app"), ("Remote - Worldwide", "boards.greenhouse.io")],
+)
+async def test_the_employers_own_copy_is_used_unless_it_leaves_the_place_open(own_place, link):
+    # The first person's search puts the employer's board in the job index. Its
+    # copy said "Remote", which fits no one: the next person lost the job.
+    own = _own(locations=(own_place,), links=["https://acme.com/about"])
+    indexed = Candidate(
+        source=CandidateSource.INDEX,
+        company_name="Acme",
+        domain="acme.com",
+        resolution=Resolution.KNOWN_BOARD,
+        posting=own,
+        origin="index",
+    )
+    listed = Candidate(
+        source=CandidateSource.ATS_BOARD,
+        company_name="Acme Inc.",
+        ats_provider="greenhouse",
+        ats_token="acme",
+        listings=[_listing()],
+    )
+
+    async def index(request):
+        return [indexed]
+
+    async def live(request):
+        return [listed]
+
+    service, _ = _service({}, index=index, boards=_Boards({ACME: [own]}), live_jobs=live)
+    result = await service.run(REQUEST)
+    (only,) = result.candidates
+    assert urlsplit(only.posting.source_url).hostname == link

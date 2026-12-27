@@ -11,7 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import replace
 
-from app.discovery.company_candidates import names_wide_area
+from app.discovery.company_candidates import states_its_place
 from app.domain.job_board import BoardRef, JobProvider, NormalizedJob, WorkplaceType
 
 # Providers whose boards are named after the company and read in one request.
@@ -60,7 +60,7 @@ def as_listed(
             shown.append(own)
             continue
         job = replace(own, source_url=listed.source_url)
-        if own.country is None and not names_wide_area(own):
+        if not states_its_place(own):
             job = replace(
                 job,
                 locations=listed.locations,

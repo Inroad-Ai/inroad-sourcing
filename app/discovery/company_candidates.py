@@ -700,6 +700,11 @@ _WIDE_AREA = re.compile(
 )
 
 
+def states_its_place(job: NormalizedJob) -> bool:
+    """False for just "Remote": nobody can tell whether it is open to them."""
+    return job.country is not None or names_wide_area(job)
+
+
 def names_wide_area(job: NormalizedJob) -> bool:
     return _WIDE_AREA.search(f"{' '.join(job.locations)} {job.title}") is not None
 
@@ -754,13 +759,15 @@ _OLD_AFTER = timedelta(days=90)
 
 def choice_order(
     job: NormalizedJob, roles: tuple[str, ...], place: float, *, now: datetime | None = None
-) -> tuple[bool, float, float]:
+) -> tuple[bool, float, bool, float]:
     """Sorts a person's possible jobs, best last: one posted long ago only when
-    there is no newer one, then the closest in title and place, then the
-    newest. A job with no date is not taken to be old."""
+    there is no newer one, then the closest in title and place, then one that
+    says where it is open, then the newest. A job with no date is not taken to
+    be old."""
     posted = job.posted_at
     recent = posted is None or (now or datetime.now(UTC)) - posted <= _OLD_AFTER
-    return recent, role_closeness(job.title, roles) + place, posted.timestamp() if posted else 0.0
+    fit = role_closeness(job.title, roles) + place
+    return recent, fit, states_its_place(job), posted.timestamp() if posted else 0.0
 
 
 def _names(text: str, place: str) -> bool:

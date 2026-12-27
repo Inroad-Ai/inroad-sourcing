@@ -294,9 +294,12 @@ class CompanyDiscoveryService:
         with self.timings.stage("live_jobs") as timing:
             candidates = await task
             timing["count"] = len(candidates)
-        # A company the index already answered with keeps that answer, and a
-        # board the search found by itself needs no other site's link.
-        return [c for c in candidates if c.domain not in excluded and _key(c) not in found]
+        # A company the index already answered with keeps that answer. A job
+        # another site lists goes on to be compared: the employer's own copy
+        # may say only "Remote".
+        return [
+            c for c in candidates if c.domain not in excluded and f"domain:{c.domain}" not in found
+        ]
 
     async def _open_web_candidates(
         self, queries: list[str], request: DiscoveryRequest
@@ -435,16 +438,16 @@ class CompanyDiscoveryService:
         self._rejected[reason.value] = self._rejected.get(reason.value, 0) + 1
 
 
-def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, bool, float]:
+def _closeness(candidate: Candidate, request: DiscoveryRequest) -> tuple[bool, bool, float, bool]:
     """(has an open posting, a recent one, how well its best one fits the role
-    and place)."""
+    and place, whether that one says where it is open)."""
     if candidate.posting is None:
-        return False, False, 0.0
-    recent, fit, _posted = max(
+        return False, False, 0.0, False
+    recent, fit, stated, _posted = max(
         choice_order(job, request.roles, place_fit(job, request))
         for job in (candidate.posting, *candidate.alternatives)
     )
-    return True, recent, fit
+    return True, recent, fit, stated
 
 
 def _search_key(query: str, kind: str) -> str:
