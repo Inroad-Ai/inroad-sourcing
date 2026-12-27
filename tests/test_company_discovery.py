@@ -1093,6 +1093,28 @@ async def test_api_is_off_by_default(pool, db_session, monkeypatch):  # noqa: F8
     assert (response.status_code, code(response)) == (503, "discovery_disabled")
 
 
+async def test_ten_people_can_use_all_their_searches_in_one_hour(pool, monkeypatch):  # noqa: F811
+    # inroad-api gives a person 5 searches an hour; each can run twice here.
+    shared = type(settings).model_fields["company_discovery_quota_runs_per_hour"].default
+    monkeypatch.setattr(settings, "company_discovery_enabled", True)
+    monkeypatch.setattr(settings, "company_discovery_quota_runs_per_hour", shared)
+    monkeypatch.setattr(company_discovery_api, "get_redis_pool", lambda: pool)
+
+    async def search(c, who, n: int):
+        body = {"request_id": f"match:{n}", "roles": ["Backend Engineer"]}
+        return await c.post("/v1/company-discovery", json=body, headers=as_(who))
+
+    async with client() as c:
+        accepted = [(await search(c, API, n)).status_code for n in range(10 * 5 * 2)]
+        refused = await search(c, API, 100)
+        other_service = await search(c, INTEL, 100)
+
+    assert set(accepted) == {202}
+    assert (refused.status_code, code(refused)) == (429, "quota_exceeded")
+    assert 0 < refused.json()["error"]["details"]["retry_after_seconds"] <= 3600
+    assert other_service.status_code == 202
+
+
 # --- phase 1 (matching v2) ---------------------------------------------------------
 
 
