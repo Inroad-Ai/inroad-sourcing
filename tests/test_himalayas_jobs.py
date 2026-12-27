@@ -4,6 +4,7 @@ Himalayas' link. Bodies are cut from real answers of 2026-12-27; no network."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import replace
@@ -33,6 +34,7 @@ from app.domain.job_board import (
     WorkplaceType,
 )
 from app.net.fetcher import SafeFetcher
+from app.services import employer_boards
 from app.services.candidate_proof import CandidateProof
 from app.services.employer_boards import EmployerBoards
 from app.services.live_job_search import LiveJobSearch
@@ -200,11 +202,31 @@ async def test_an_employers_board_is_looked_for_once_a_day():
         assert boards.calls == 1
 
 
-@pytest.mark.parametrize(
-    "boards",
-    [_Boards({ACME: [_own(text=OTHER_TEXT)]}), _Boards(otherwise=ScanReason.RATE_LIMITED)],
-)
-async def test_a_board_that_may_answer_later_is_asked_again(boards):
+async def test_a_board_with_other_jobs_is_read_again_only_for_another_job():
+    boards = _Boards({ACME: [_own(text=OTHER_TEXT), _own("Data Engineer", job_id="2")]})
+    finder = EmployerBoards(boards, _Cache())
+    for _ in range(2):
+        assert await finder.find("Acme Inc.", "acme-inc", [_listing()]) is None
+    assert boards.calls == 1
+    assert await finder.find("Acme Inc.", "acme-inc", [_listing(title="Data Engineer")]) == ACME
+
+
+async def test_a_board_too_slow_to_read_is_not_waited_for_twice(monkeypatch):
+    class Slow(_Boards):
+        async def scan_boards(self, refs, prefer=None, search=None):
+            self.calls += 1
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(employer_boards, "_FIND_SECONDS", 0.01)
+    boards = Slow()
+    finder = EmployerBoards(boards, _Cache())
+    for _ in range(2):
+        assert await finder.find("Acme Inc.", "acme-inc", [_listing()]) is None
+    assert boards.calls == 1
+
+
+async def test_a_board_that_may_answer_later_is_asked_again():
+    boards = _Boards(otherwise=ScanReason.RATE_LIMITED)
     finder = EmployerBoards(boards, _Cache())
     for _ in range(2):
         assert await finder.find("Acme Inc.", "acme-inc", [_listing()]) is None
