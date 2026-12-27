@@ -62,6 +62,7 @@ from app.pipelines.founder_customers.steps.companies.sources.web_results import 
 from app.pipelines.founder_customers.steps.investors.portfolios import PortfolioInvestors
 from app.pipelines.founder_customers.steps.one_list.stage import OwnDataBoosts
 from app.pipelines.founder_customers.steps.places.overture import OvertureReader
+from app.pipelines.founder_customers.steps.plan.earlier import EarlierSearches
 from app.pipelines.founder_customers.steps.research.people import PeopleCollector
 from app.pipelines.founder_customers.steps.research.site_reader import SiteReader
 from app.services import web_pool
@@ -278,6 +279,7 @@ def _pipeline(
         people=people,
         investor_search=investor_search,
         portfolios=PortfolioInvestors(_sessions),
+        reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
     return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
 

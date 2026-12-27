@@ -1,7 +1,9 @@
 """Stage 1: one model call turns the brief into a search plan (competitor
 searches; per customer type, job keywords, place categories or web searches).
 Later stages search only what the plan says. If the model is unavailable the
-plan is built from the founder's own words, and the search goes on."""
+plan is built from the founder's own words, and the search goes on. A repeat
+search for an unchanged product reuses the plan of the earlier one
+(core/reuse.py), checked again by today's rules."""
 
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ import logging
 
 from app.domain.llm import LLMError, StructuredLLMProvider
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.reuse import REUSED_FROM, REUSED_PLAN, Reuse
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.steps.plan import prompt as plan_prompt
@@ -24,11 +27,24 @@ FALLBACK_NOTE = (
 class PlanStage:
     name = "plan"
 
-    def __init__(self, llm: StructuredLLMProvider | None, policy: CustomerSearchPolicy) -> None:
+    def __init__(
+        self,
+        llm: StructuredLLMProvider | None,
+        policy: CustomerSearchPolicy,
+        reuse: Reuse | None = None,
+    ) -> None:
         self._llm = llm
         self._policy = policy
+        self._reuse = reuse
 
     async def run(self, state: SearchState) -> None:
+        earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
+        if earlier is not None:
+            state.plan = check_plan(earlier.plan, state.brief, self._policy)
+            state.usage[REUSED_PLAN] = True
+            state.usage[REUSED_FROM] = earlier.search_id
+            state.notes.extend(plan_notes(state.plan, state.brief))
+            return
         plan = await self._model_plan(state)
         if plan is None:
             plan = fallback_plan(state.brief, self._policy)

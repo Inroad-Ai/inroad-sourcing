@@ -25,8 +25,8 @@ the competitor step's note and timing keep their place before step 4's.
 | Step | What it does | Folder | Model calls |
 |---|---|---|---|
 | 1. Save and start | Takes the brief, saves the search, queues the job | `api/`, `jobs/find_customers.py` | 0 |
-| 2. Plan | Writes the words to search for | `steps/plan/` | 1 |
-| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 |
+| 2. Plan | Writes the words to search for | `steps/plan/` | 1 (0 on a repeat search) |
+| 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 (0 on a repeat search) |
 | 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
 | 4b. Places | Overture Maps, one saved copy per city | `steps/places/` | 0 |
@@ -38,6 +38,28 @@ the competitor step's note and timing keep their place before step 4's.
 
 Naming a person is the second half of step 7 and lives in `inroad-api`
 (`services/buyers.py` there). Step 8, their email address, is there too (`services/emails.py`).
+
+## A repeat search
+
+When a founder searches again for the same product, steps 2 and 3 read the
+plan and the competitors back from the latest earlier search instead of
+asking the model and the web again (`core/reuse.py`, read by
+`steps/plan/earlier.py`). Both steps still report started and done, and take
+about 0 ms. Reuse happens only when all of these hold:
+
+- the earlier search belongs to the same caller (`caller_service`);
+- its brief has exactly the same `product`, `customer_types` and `where`.
+  `already_found` and `exclude` may differ: steps 2 and 3 never read them;
+- it completed less than `reuse_plan_days` ago (7, `core/policy.py`);
+- its plan was made by the model, not the fallback, and it found at least one
+  competitor;
+- it did not reuse an earlier search itself, so the 7 days count from when the
+  plan was really made.
+
+The reused plan goes through today's plan rules again. The result's `usage`
+says `reused_from` (the earlier search's id), `reused_plan` and
+`reused_competitors`. Anything in doubt, a database error included, means
+steps 2 and 3 run as usual.
 
 ## What is in each folder
 

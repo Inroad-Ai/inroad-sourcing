@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from app.domain.llm import StructuredLLMProvider
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
+from app.pipelines.founder_customers.core.reuse import Reuse
 from app.pipelines.founder_customers.core.stage import Stage
 from app.pipelines.founder_customers.db.sessions import Sessions
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -47,10 +48,11 @@ def default_stages(
     people: PeopleReader | None = None,
     investor_search: WebSearch | None = None,
     portfolios: PortfolioLists | None = None,
+    reuse: Reuse | None = None,
 ) -> list[Stage]:
     return [
-        PlanStage(llm, policy),
-        CompetitorStage(search, llm, policy),
+        PlanStage(llm, policy, reuse),
+        CompetitorStage(search, llm, policy, reuse),
         GatherStage(
             [
                 CandidateStage(lead_sources, policy),
