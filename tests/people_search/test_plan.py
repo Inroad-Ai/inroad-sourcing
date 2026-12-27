@@ -172,7 +172,7 @@ def test_rounds_widen_the_place_then_the_roles():
         "fintech product managers Pakistan",
         "fintech product speakers Pakistan",
     ]
-    assert round_queries(plan, 2, "Pakistan", POLICY)[0] == "PM Pakistan"
+    assert round_queries(plan, 2, "Pakistan", POLICY)[0] == "PM fintech Pakistan"
 
 
 def test_a_wider_round_without_a_plan_is_refused():
@@ -190,3 +190,23 @@ def test_an_email_anywhere_in_the_request_is_refused():
 def test_no_user_fields_cross():
     with pytest.raises(ValidationError):
         PeopleSearchRequest.model_validate({"request_id": "r:0", "who": "PMs", "user_id": "u"})
+
+
+def test_the_widest_round_keeps_the_subject_in_every_search():
+    plan = SearchPlan(
+        role_synonyms=["Managing director", "Chief executive", "General manager"],
+        topics=["climate tech"],
+        places=["Karachi", "Pakistan"],
+        queries=["climate tech founder interview Karachi", "climate tech speakers Karachi"],
+    )
+    queries = round_queries(plan, 2, "Pakistan", POLICY)
+    assert len(queries) == POLICY.searches_for(2)
+    assert all("climate tech" in q.lower() for q in queries)
+    assert "Managing director climate tech Pakistan" in queries
+    assert "climate tech founder interview Pakistan" in queries
+
+
+def test_the_widest_round_without_a_topic_still_keeps_an_original_search():
+    plan = SearchPlan(role_synonyms=["a1", "a2", "a3", "a4"], queries=["fintech speakers"])
+    queries = round_queries(plan, 2, None, POLICY)
+    assert "fintech speakers" in queries and len(queries) == POLICY.searches_for(2)

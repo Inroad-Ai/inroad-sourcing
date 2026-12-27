@@ -154,7 +154,13 @@ class PagesStage:
             answer = await ask(
                 self._llm,
                 system_prompt=system,
-                source_data=page_prompt.source_data(looking_for, pages, max_bytes=room),
+                source_data=page_prompt.source_data(
+                    looking_for,
+                    pages,
+                    max_bytes=room,
+                    topics=state.plan.topics if state.plan else (),
+                    why=state.brief.why,
+                ),
                 schema=PagePeople,
                 rate_limit_wait=self._policy.rate_limit_wait_seconds,
             )

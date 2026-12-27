@@ -59,6 +59,15 @@ class PersonLinks(BaseModel):
     website: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    # A public contact page of the organization that named them, or of their own site.
+    contact: str | None = None
+
+
+class OpenToTalk(BaseModel):
+    """A page's own sentence saying the person is happy to be contacted."""
+
+    quote: str
+    url: str
 
 
 class FoundPerson(BaseModel):
@@ -71,6 +80,8 @@ class FoundPerson(BaseModel):
     email: str | None = None
     # More about the person than the quote holds: a GitHub bio and repositories.
     context: str | None = None
+    # None means not known, never "no".
+    open_to_talk: OpenToTalk | None = None
     links: PersonLinks = Field(default_factory=PersonLinks)
     sources: list[PersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)
