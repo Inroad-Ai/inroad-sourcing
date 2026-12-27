@@ -157,7 +157,9 @@ def test_collection_refusal_needs_both_flags():
 
 def test_quota_and_capacity_limits_are_bounded():
     s = make()
-    assert s.people_quota_run_requests_per_hour == 10
+    assert s.people_quota_run_requests_per_hour == 100
+    assert s.research_quota_run_requests_per_hour == 100
+    assert s.signal_quota_run_requests_per_hour == 100
     assert s.people_quota_status_requests_per_minute == 60
     assert s.people_quota_read_requests_per_minute == 30
     assert s.people_max_live_runs == 2

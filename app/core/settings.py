@@ -310,7 +310,9 @@ class Settings(BaseSettings):
     people_read_callers: list[str] = Field(default_factory=list)
     # Per-caller request quotas (gate P4), keyed by the authenticated
     # service. Fixed windows in Redis; Redis unavailable refuses (503).
-    people_quota_run_requests_per_hour: int = Field(default=10, ge=1, le=1000)
+    # For everyone together: one "meet people" search reads up to 5 company
+    # team pages a round, so 10 an hour was two searches for all users.
+    people_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     people_quota_status_requests_per_minute: int = Field(default=60, ge=1, le=6000)
     people_quota_read_requests_per_minute: int = Field(default=30, ge=1, le=6000)
     # Runs pending or running at once, across all callers. Each run is one
@@ -324,13 +326,16 @@ class Settings(BaseSettings):
     # Research callers, same rules as the people allow-lists above.
     research_collect_callers: list[str] = Field(default_factory=list)
     research_read_callers: list[str] = Field(default_factory=list)
-    research_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    # For everyone together. inroad-api gives each person 10 an hour, so 10
+    # people can use all of theirs.
+    research_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     research_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
     # Company-signal callers, same rules again. Signal reads are shared public
     # data, but only an authenticated, listed service may read them.
     signal_collect_callers: list[str] = Field(default_factory=list)
     signal_read_callers: list[str] = Field(default_factory=list)
-    signal_quota_run_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+    # For everyone together, one per company researched, so as many as above.
+    signal_quota_run_requests_per_hour: int = Field(default=100, ge=1, le=1000)
     signal_quota_status_requests_per_minute: int = Field(default=120, ge=1, le=6000)
     signal_quota_read_requests_per_minute: int = Field(default=60, ge=1, le=6000)
 
