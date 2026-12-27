@@ -76,6 +76,10 @@ class ScanContext:
     # When set (company discovery's searched roles), only jobs whose title
     # it accepts have their detail read.
     prefer: Callable[[str], bool] | None = None
+    # When set, a provider with a search of its own lists only what matches
+    # it: on a board of thousands, a full walk stops before the right job.
+    # Such a listing is partial, so its adapter never calls it complete.
+    search: str | None = None
 
 
 # Key under which an adapter's detail read is attached to its listing entry

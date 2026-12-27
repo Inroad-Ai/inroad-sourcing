@@ -144,7 +144,7 @@ class Settings(BaseSettings):
     # the Olostep key above, never one of inroad-api's. The research caller
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
-    company_discovery_max_calls_per_run: int = Field(default=8, ge=1, le=20)
+    company_discovery_max_calls_per_run: int = Field(default=10, ge=1, le=20)
     company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
 
     # Customer search for the founder journey (app/pipelines/founder_customers/):
@@ -278,6 +278,9 @@ class Settings(BaseSettings):
     # every discovery run also searches the job index widely (7 days, any
     # role or skill term) and the register leads. Off: ATS queries only.
     runtime_search_enabled: bool = True
+    # Free live job searches (app/services/live_job_search.py): Workable's public
+    # job search and NHS Jobs. No key. Off: neither is asked.
+    live_job_search_enabled: bool = True
     runtime_search_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     # People evidence. All off, and

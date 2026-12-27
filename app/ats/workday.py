@@ -57,6 +57,7 @@ from app.ats.normalize import (
 from app.domain.job_board import BoardRef, JobProvider, NormalizedJob, ScanReason, ScanStats
 
 MAX_PAGE_SIZE = 20
+_MAX_SEARCH_PAGES = 3
 _JSON = ("application/json",)
 # "3 Locations" is a count, not a place.
 _LOCATION_COUNT = re.compile(r"^\d+\s+Locations?$", re.I)
@@ -87,7 +88,8 @@ class WorkdayAdapter(JobBoardAdapter):
         entries: list[Any] = []
         declared_total: int | None = None
         for page in range(policy.max_pages_per_board):
-            query = {"appliedFacets": {}, "limit": size, "offset": len(entries), "searchText": ""}
+            query = {"appliedFacets": {}, "limit": size, "offset": len(entries)}
+            query["searchText"] = ctx.search or ""
             try:
                 payload = await self._post_json(url, query, ref, ctx, stats)
                 postings = entries_at(payload, "jobPostings")
@@ -99,12 +101,14 @@ class WorkdayAdapter(JobBoardAdapter):
             if page == 0:
                 declared_total = _total(payload)
             if not postings:
-                return _listing(entries, declared_total, end_proven=True)
+                return _listing(entries, declared_total, end_proven=not ctx.search)
             entries.extend(_with_posting_url(ref, posting) for posting in postings)
             if declared_total is not None and len(entries) >= declared_total:
-                return _listing(entries, declared_total, end_proven=True)
+                return _listing(entries, declared_total, end_proven=not ctx.search)
             if len(entries) > policy.max_jobs_per_board:
                 break
+            if ctx.search and page + 1 >= _MAX_SEARCH_PAGES:
+                break  # closest matches come first
         return _listing(entries, declared_total, end_proven=False)
 
     def _entry_id(self, entry: dict[str, Any]) -> str | None:
