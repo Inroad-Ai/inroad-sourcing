@@ -1,6 +1,8 @@
-"""Local places. The plan's categories are looked up in our copy of the
-founder's city; a city, or a category, we don't have yet is read from
-Overture Maps first and saved for the next search."""
+"""Local places, and companies that are customers because of their trade
+(accounting firms, schools): places become customers, companies become leads
+that the one list step merges with the other searches'. The plan's categories
+are looked up in our copy of the founder's city; a city, or a category, we
+don't have yet is read from Overture Maps first and saved for the next search."""
 
 from __future__ import annotations
 
@@ -18,7 +20,12 @@ from app.pipelines.founder_customers.core.removed import REMOVED_CHAIN, REMOVED_
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.db import places as places_db
 from app.pipelines.founder_customers.db.sessions import Sessions
-from app.pipelines.founder_customers.steps.places.rules import drop_reasons, share, to_customer
+from app.pipelines.founder_customers.steps.places.rules import (
+    drop_reasons,
+    share,
+    to_customer,
+    to_lead,
+)
 from app.pipelines.founder_customers.steps.places.types import OvertureError, PlaceReader
 
 logger = logging.getLogger(__name__)
@@ -31,10 +38,12 @@ SAVED_ONLY_NOTE = (
     'New place data for "{city}" could not be read this time, so saved places were used.'
 )
 NONE_FOUND_NOTE = 'No local place of the right kind was found in "{city}".'
+CITIES_NOTE = "You named no city, so local businesses were looked for in {cities}."
 # Rows read for each one shown, so the name rules have places to drop.
 SPARE_ROWS = 5
 
 PlaceTypes = list[tuple[str, list[str]]]
+Picked = list[tuple[str, places_db.PlaceRow]]
 
 
 class PlaceStage:
@@ -50,43 +59,86 @@ class PlaceStage:
     async def run(self, state: SearchState) -> None:
         entries = state.plan.customer_types if state.plan is not None else []
         planned = {entry.id: entry.place_categories for entry in entries}
-        types = [
-            (t.id, planned[t.id])
-            for t in state.brief.customer_types
-            if t.kind == "place" and planned.get(t.id)
-        ]
-        if not types or (state.plan is not None and not state.plan.is_on(searches.PLACES)):
+        types, trades = (
+            [
+                (t.id, planned[t.id])
+                for t in state.brief.customer_types
+                if t.kind == kind and planned.get(t.id)
+            ]
+            for kind in ("place", "company")
+        )
+        if not (types or trades) or (
+            state.plan is not None and not state.plan.is_on(searches.PLACES)
+        ):
             return
         if self._reader is None or self._sessions is None:
             state.notes.append(TURNED_OFF_NOTE)
             return
-        cities = state.brief.where.cities[: self._policy.max_place_cities]
+        named = state.brief.where.cities
+        cities = (named or (state.plan.cities if state.plan else []))[
+            : self._policy.max_place_cities
+        ]
         if not cities:
             state.notes.append(NO_CITY_NOTE)
             return
+        if not named:
+            state.notes.append(CITIES_NOTE.format(cities=" and ".join(cities)))
+        answers = await asyncio.gather(
+            *(self._city(state, city, types, trades, len(cities)) for city in cities),
+            return_exceptions=True,
+        )
         rank = 0
-        for city in cities:
-            try:
-                found = await self._city(state, city, types, self._policy.max_places // len(cities))
-            except (TimeoutError, OvertureError, SQLAlchemyError) as exc:
+        for city, answer in zip(cities, answers, strict=True):
+            if isinstance(answer, BaseException):
+                if not isinstance(answer, TimeoutError | OvertureError | SQLAlchemyError):
+                    raise answer
                 logger.warning(
-                    "customer_search.places_failed", extra={"extra_fields": exception_fields(exc)}
+                    "customer_search.places_failed",
+                    extra={"extra_fields": exception_fields(answer)},
                 )
                 state.notes.append(FAILED_NOTE.format(city=city))
                 continue
+            found, companies = answer
             for type_id, row in found:
                 rank += 1
                 state.customers.append(to_customer(type_id, row, city=city, rank=rank))
+            state.leads += [to_lead(type_id, row, city=city) for type_id, row in companies]
 
     async def _city(
-        self, state: SearchState, city: str, types: PlaceTypes, limit: int
-    ) -> list[tuple[str, places_db.PlaceRow]]:
-        assert self._sessions is not None
-        wanted = sorted({c for _, categories in types for c in categories})
+        self, state: SearchState, city: str, types: PlaceTypes, trades: PlaceTypes, cities: int
+    ) -> tuple[Picked, Picked]:
+        """The places, and the companies of a trade."""
+        wanted = sorted({c for _, categories in types + trades for c in categories})
         area_id = await self._ready(state, city, wanted)
         if area_id is None:
             state.notes.append(CITY_UNKNOWN_NOTE.format(city=city))
+            return [], []
+        places = await self._pick(state, city, area_id, types, self._policy.max_places // cities)
+        companies = await self._pick(
+            state, city, area_id, trades, self._policy.max_trade_companies // cities, with_site=True
+        )
+        # The one list step counts the leads it is given.
+        state.candidates_seen -= len(companies)
+        if not places and not companies:
+            state.notes.append(NONE_FOUND_NOTE.format(city=city))
+        return places, companies
+
+    async def _pick(
+        self,
+        state: SearchState,
+        city: str,
+        area_id: UUID,
+        types: PlaceTypes,
+        limit: int,
+        *,
+        with_site: bool = False,
+    ) -> Picked:
+        """The best of each type in turn. `with_site`: a company's size and
+        people are read from its website, so one without can't be checked."""
+        assert self._sessions is not None
+        if not types:
             return []
+        wanted = sorted({c for _, categories in types for c in categories})
         exclude = state.brief.exclude
         drop_chains = "chains" in exclude.kinds
         async with self._sessions() as db:
@@ -116,12 +168,13 @@ class PlaceStage:
             drop_government="government" in exclude.kinds,
         )
         state.removed.update(dropped.values())
-        picked = share(
-            [(type_id, [r for r in rows if r.id not in dropped]) for type_id, rows in lists], limit
+        return share(
+            [
+                (type_id, [r for r in rows if r.id not in dropped and (r.site or not with_site)])
+                for type_id, rows in lists
+            ],
+            limit,
         )
-        if not picked:
-            state.notes.append(NONE_FOUND_NOTE.format(city=city))
-        return picked
 
     async def _ready(self, state: SearchState, city: str, wanted: list[str]) -> UUID | None:
         """The city's copy with every wanted category in it, or None when

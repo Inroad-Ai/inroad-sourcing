@@ -32,6 +32,7 @@ COMPETITOR_CUSTOMERS = "competitor_customers"
 GITHUB = "github"
 YC = "yc"
 BETALIST = "betalist"
+OVERTURE = "overture"
 # The group of our own-data searches, as it appears in notes.
 OWN_DATA = "own_data"
 
@@ -44,6 +45,7 @@ SOURCE_NAMES = {
     GITHUB: "GitHub",
     YC: "the YC directory",
     BETALIST: "BetaList",
+    OVERTURE: "the local places map",
     OWN_DATA: "our saved job posts, Hacker News posts and YC/BetaList companies",
 }
 
@@ -55,8 +57,18 @@ ROLE_WORD = "role_word"  # hiring a job that shares only a word about the work w
 NAMED = "named"  # named by a web result
 CUSTOMER_OF = "customer_of"  # on a competitor's customer page: already buys
 TECH = "tech"  # uses a technology (GitHub)
+TRADE = "trade"  # listed on the map as a business of the customer's trade
 
-MATCH_POINTS = {CUSTOMER_OF: 4, COMPETITOR: 4, NEED: 2, ROLE: 2, ROLE_WORD: 1, NAMED: 2, TECH: 1}
+MATCH_POINTS = {
+    CUSTOMER_OF: 4,
+    COMPETITOR: 4,
+    NEED: 2,
+    ROLE: 2,
+    ROLE_WORD: 1,
+    NAMED: 2,
+    TECH: 1,
+    TRADE: 2,
+}
 SOURCE_POINTS = 3
 # GitHub finds companies by the technology they use, which says little about
 # a need, so it counts for less than the other sources.
@@ -85,6 +97,9 @@ class Lead:
     match: str
     match_kind: str
     proof: LeadProof | None = None
+    # What the map lists for it.
+    address: str | None = None
+    phone: str | None = None
 
 
 @dataclass
@@ -100,6 +115,8 @@ class Candidate:
     funded: bool = False
     in_portfolio: bool = False
     company_words: bool = False
+    address: str | None = None
+    phone: str | None = None
     # (source, exact query or word) for every lead, in the order found.
     found_with: list[tuple[str, str]] = field(default_factory=list)
 
@@ -127,6 +144,8 @@ def _add(candidate: Candidate, lead: Lead, max_proofs: int) -> None:
         candidate.found_with.append((lead.source, lead.match))
     if candidate.name is None and lead.name:
         candidate.name = lead.name
+    candidate.address = candidate.address or lead.address
+    candidate.phone = candidate.phone or lead.phone
     proof = lead.proof
     if (
         proof is not None
@@ -178,6 +197,8 @@ def merge_same_site(candidates: Iterable[Candidate], *, max_proofs: int) -> list
             if len(first.proofs) < max_proofs and all(p.url != proof.url for p in first.proofs):
                 first.proofs.append(proof)
         first.name = first.name or candidate.name
+        first.address = first.address or candidate.address
+        first.phone = first.phone or candidate.phone
     return list(found.values())
 
 
@@ -245,7 +266,8 @@ def why(candidate: Candidate) -> str:
     as the reason to write now, so how the search found it is left out."""
     shown = [text for kind, text in candidate.matches.values() if kind in _SHOWN][:3]
     customer_of = [text for kind, text in candidate.matches.values() if kind == CUSTOMER_OF]
-    parts = []
+    trade = [text for kind, text in candidate.matches.values() if kind == TRADE]
+    parts = [f"{text}." for text in trade[:1]]
     if customer_of:
         parts.append("Listed as a customer of " + ", ".join(customer_of[:2]) + ".")
     if shown:

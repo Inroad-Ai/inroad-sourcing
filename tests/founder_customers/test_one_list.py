@@ -157,7 +157,7 @@ async def test_a_website_search_finds_the_site_before_anything_is_cut_and_reject
 
 async def test_website_searches_are_capped_and_go_best_score_first():
     find = FakeFind({})
-    leads = [named(f"Company{n}") for n in range(8)]
+    leads = [named(f"Company{n}") for n in range(POLICY.max_website_searches + 2)]
     leads += [named("Strong"), lead(source=WEB_SEARCH, name="Strong", domain=None)]
 
     await run(None, leads, website_search=find.web())

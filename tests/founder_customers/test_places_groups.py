@@ -3,6 +3,7 @@ stage that runs every kind together."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -25,13 +26,21 @@ from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.shared.ranking import in_turns
 from app.pipelines.founder_customers.shared.result_items import ResultItem
 from app.pipelines.founder_customers.shared.web_search import WebSearch
+from app.pipelines.founder_customers.steps.companies.leads import Lead
 from app.pipelines.founder_customers.steps.gather import stage as gather
 from app.pipelines.founder_customers.steps.gather.stage import GatherStage
 from app.pipelines.founder_customers.steps.groups import stage as groups
 from app.pipelines.founder_customers.steps.groups.rules import allowed_results, groups_from_picks
 from app.pipelines.founder_customers.steps.groups.stage import GroupStage
+from app.pipelines.founder_customers.steps.one_list.stage import OneListStage
 from app.pipelines.founder_customers.steps.places import stage as places
-from app.pipelines.founder_customers.steps.places.overture import latest_release
+from app.pipelines.founder_customers.steps.places.overture import (
+    PlaceFile,
+    file_links,
+    files_over,
+    latest_release,
+    place_file,
+)
 from app.pipelines.founder_customers.steps.places.stage import PlaceStage
 from app.pipelines.founder_customers.steps.places.types import (
     CityCentre,
@@ -107,9 +116,14 @@ class FakeReader:
 
 @pytest.fixture
 def sessions(db_session):
+    # Two cities are read at the same time, each with a session of its own; here
+    # they share one, so they take turns.
+    turn = asyncio.Lock()
+
     @asynccontextmanager
     async def factory():
-        yield db_session
+        async with turn:
+            yield db_session
 
     return factory
 
@@ -289,6 +303,63 @@ async def test_places_that_cannot_be_searched_leave_a_note(sessions, reader, whe
     assert state.notes == [note]
 
 
+def trade_state(*, cities=(), where=None, **brief_values) -> SearchState:
+    return SearchState(
+        brief=brief(customer_type("diners", "company"), where=where, **brief_values),
+        plan=SearchPlan.model_validate(
+            {
+                "cities": list(cities),
+                "customer_types": [{"id": "diners", "place_categories": ["restaurant"]}],
+            }
+        ),
+    )
+
+
+async def test_a_company_of_a_trade_becomes_a_lead_with_its_website_and_phone(sessions):
+    reader = FakeReader(
+        [
+            place("a", "Grill Ltd"),
+            place("b", "No Website", website=None),
+            place("c", "Shut", status="permanently_closed"),
+        ]
+    )
+    state = trade_state()
+
+    await PlaceStage(reader, sessions, POLICY).run(state)
+
+    assert state.customers == []
+    (found,) = state.leads
+    assert (found.name, found.domain, found.source) == ("Grill Ltd", "a.example", "overture")
+    assert (found.type_id, found.phone) == ("diners", "+1415")
+    assert found.address == "1 Main St, San Francisco"
+    assert found.match == "Restaurant in or near San Francisco"
+    # The one list step counts the lead itself.
+    assert (state.candidates_seen, state.removed["closed"]) == (2, 1)
+
+
+async def test_a_trade_lead_joins_the_same_company_found_on_the_web(sessions):
+    state = trade_state()
+    await PlaceStage(FakeReader([place("a", "Grill Ltd")]), sessions, POLICY).run(state)
+    state.leads.append(Lead("web_search", "diners", "Grill", "a.example", "grills in SF", "named"))
+
+    await OneListStage(None, None, None, POLICY).run(state)
+
+    (grill,) = state.customers
+    assert (grill.kind, grill.found_by) == ("company", ["overture", "web_search"])
+    assert (grill.why, grill.phone) == ("Restaurant in or near San Francisco.", "+1415")
+    assert state.usage["searches"]["places"]["listed"] == 1
+
+
+async def test_with_no_city_named_the_plans_cities_are_searched_and_said(sessions):
+    where = {"scope": "countries", "countries": ["US"]}
+    state = trade_state(cities=["San Francisco"], where=where)
+
+    await PlaceStage(FakeReader([place("a", "Grill Ltd")]), sessions, POLICY).run(state)
+
+    assert len(state.leads) == 1
+    assert state.notes == [places.CITIES_NOTE.format(cities="San Francisco")]
+
+
 async def test_two_types_take_turns_and_never_show_the_same_place(sessions):
     reader = FakeReader([place(str(i), f"Place {i}", confidence=1 - i / 10) for i in range(4)])
     state = SearchState(
@@ -336,6 +407,52 @@ def test_only_a_well_formed_release_is_put_in_the_path():
     for bad in (b"not json", b"{}", json.dumps({"latest": "../x"}).encode()):
         with pytest.raises(OvertureError):
             latest_release(bad)
+
+
+def test_only_the_place_files_that_cover_a_city_are_read():
+    west, east = PlaceFile("w", (-180, -90, 0, 90)), PlaceFile("e", (0, -90, 180, 90))
+
+    assert files_over([west, east], 74.2, 31.4, 74.5, 31.7) == ["e"]
+    assert files_over([west, east], -0.3, 51.3, 0.1, 51.7) == ["w", "e"]
+
+
+def test_a_place_file_is_trusted_only_with_a_known_kind_of_name():
+    def item(name: str) -> bytes:
+        href = f"https://bucket.example/release/{name}"
+        return json.dumps({"bbox": [0, 1, 2, 3], "assets": {"aws": {"href": href}}}).encode()
+
+    name = "part-00003-38f6937b-ac4b-c000.zstd.parquet"
+    assert place_file(item(name)) == PlaceFile(name, (0, 1, 2, 3))
+    for bad in (b"not json", b"{}", b"[]", item("x'); DROP.parquet"), item("*")):
+        with pytest.raises(OvertureError):
+            place_file(bad)
+
+
+def test_file_pages_must_be_the_catalogues_own():
+    def page(href: str) -> bytes:
+        return json.dumps({"links": [{"rel": "root", "href": "x"}, {"rel": "item", "href": href}]})
+
+    ours = "https://stac.overturemaps.org/2026-12-16.0/places/place/00000/00000.json"
+    assert file_links(page(ours), "2026-12-16.0") == [ours]
+    for bad in (page("https://evil.example/a.json"), json.dumps({"links": []}), "{}"):
+        with pytest.raises(OvertureError):
+            file_links(bad, "2026-12-16.0")
+
+
+async def test_two_cities_are_read_and_one_that_fails_costs_only_itself(sessions):
+    class OneCity(FakeReader):
+        async def city(self, name, countries):
+            if name == "Oakland":
+                raise OvertureError("IOException")
+            return SF
+
+    where = {"scope": "cities", "countries": ["US"], "cities": ["Oakland", "San Francisco"]}
+    state = place_state(where=where)
+
+    await PlaceStage(OneCity([place("a", "Diner")]), sessions, POLICY).run(state)
+
+    assert [c.name for c in state.customers] == ["Diner"]
+    assert state.notes == [places.FAILED_NOTE.format(city="Oakland")]
 
 
 # --- groups and people --------------------------------------------------------------------
