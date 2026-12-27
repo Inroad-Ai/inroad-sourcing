@@ -41,6 +41,10 @@ async def gate(*people, kinds=(), roles=("Product Manager",), **brief_values):
     [
         (person(name="Ayesha"), "not_a_name"),
         (person(name="Sales Team"), "not_a_name"),
+        (
+            person(name="Senior Director of Product", title="Senior director of product"),
+            "not_a_name",
+        ),
         (person(name="Info 2026"), "not_a_name"),
         (person(quote="She speaks."), "name_not_in_quote"),
         (person(title=None, org=None), "no_title_or_org"),

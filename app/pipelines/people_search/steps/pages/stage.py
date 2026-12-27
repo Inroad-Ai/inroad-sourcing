@@ -5,6 +5,7 @@ name. Code keeps a person only when the exact name is on the page (rules.py).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -73,21 +74,29 @@ class PagesStage:
 
         # Read and name a few pages at a time, so people show up as the search
         # goes and a stopped search keeps the ones already named.
-        read: list[tuple[Hit, str, datetime]] = []
-        for hit in people_hits:
+        for start in range(0, len(people_hits), per_call):
             if await state.should_stop():
                 break
-            text = await self._pages.read(hit.url)
-            if text:
-                read.append((hit, text, self._clock()))
-            if len(read) == per_call:
-                named = await self._name_batch(state, read)
-                read = []
-                if not named:
-                    break
-        if read and not await state.should_stop():
-            await self._name_batch(state, read)
+            batch = people_hits[start : start + per_call]
+            texts = await asyncio.gather(*(self._read(hit.url) for hit in batch))
+            read = [
+                (hit, text, self._clock()) for hit, text in zip(batch, texts, strict=True) if text
+            ]
+            if not read:
+                continue
+            if await state.should_stop() or not await self._name_batch(state, read):
+                break
         await self._list_companies(state, reads - len(people_hits))
+
+    async def _read(self, url: str) -> str | None:
+        """The page's text, or None when it fails or is too slow."""
+        assert self._pages is not None
+        try:
+            async with asyncio.timeout(self._policy.page_read_seconds):
+                return await self._pages.read(url)
+        except TimeoutError:
+            logger.info("people_search.page_too_slow", extra={"extra_fields": {"url": url}})
+            return None
 
     async def _name_batch(self, state: SearchState, batch: list[tuple[Hit, str, datetime]]) -> bool:
         if not await self._name_people(state, batch):
@@ -164,7 +173,7 @@ class PagesStage:
         for hit in [h for h in state.hits if h.kind == "list"][: max(0, reads_left)]:
             if room <= 0 or await state.should_stop():
                 return
-            text = await self._pages.read(hit.url)
+            text = await self._read(hit.url)
             if not text:
                 continue
             for company in companies_in_list(hit, text, limit=room + len(known)):

@@ -4,6 +4,7 @@ company come from the page or the site."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -297,3 +298,25 @@ def test_a_place_must_be_on_the_page():
     person = to_person(named, hit, EVENT_PAGE, seen_at=READ_AT, max_quote_chars=300)
 
     assert person is not None and person.place is None
+
+
+async def test_a_slow_page_is_skipped_and_the_others_are_read_together():
+    class Pages:
+        reading = most = 0
+
+        async def read(self, url: str) -> str:
+            self.reading += 1
+            self.most = max(self.most, self.reading)
+            try:
+                await asyncio.sleep(60 if "slow" in url else 0.01)
+            finally:
+                self.reading -= 1
+            return EVENT_PAGE
+
+    hits = [Hit(f"https://{n}.pk", f"{n}.pk", "", "", "event") for n in ("slow", "a", "b")]
+    budget, pages = LLMCallBudget(4), Pages()
+    state = SearchState(brief=brief(), hits=hits, roles=["Product Manager"])
+    policy = replace(POLICY, page_read_seconds=0.05)
+    await PagesStage(pages, FakeModel(budget), budget, policy).run(state)
+    assert pages.most == 3
+    assert [p.name for p in state.people] == ["Ayesha Khan", "Bilal Ahmed"]
