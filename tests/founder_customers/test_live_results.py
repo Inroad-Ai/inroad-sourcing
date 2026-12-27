@@ -13,7 +13,7 @@ from app.pipelines.founder_customers.core import live
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.runner import CustomerSearchPipeline
 from app.pipelines.founder_customers.core.state import SearchState
-from app.pipelines.founder_customers.schemas.customer_search import FoundCustomer
+from app.pipelines.founder_customers.schemas.customer_search import FoundCustomer, Proof
 from app.pipelines.founder_customers.schemas.verdicts import Verdict, Verdicts
 from app.pipelines.founder_customers.steps.research.stage import ResearchStage
 from tests.founder_customers.test_research import FakeSites, brief, customer, page
@@ -129,6 +129,19 @@ async def test_a_first_wave_with_nothing_kept_shows_nothing():
 
     assert shown.lists == []
     assert [c.name for c in state.customers] == ["Company9", "Company10"]
+
+
+async def test_customers_shown_early_drop_name_only_proof_as_the_final_list_does():
+    customers = many(12)
+    logo = Proof(quote="Company1 logo", url="https://rival.example/customers")
+    real = Proof(quote="Hiring a Docker engineer", url="https://jobs.example/1")
+    customers[0] = customers[0].model_copy(update={"proof": [logo, real]})
+
+    state, shown = await research(customers, Judge())
+
+    [early] = shown.lists
+    assert [p.quote for p in early[0].proof] == ["Hiring a Docker engineer"]
+    assert [p.quote for p in state.customers[0].proof] == ["Hiring a Docker engineer"]
 
 
 # --- the runner -----------------------------------------------------------------------------
