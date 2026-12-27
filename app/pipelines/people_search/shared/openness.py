@@ -22,7 +22,9 @@ _UNSURE = re.compile(
     re.IGNORECASE,
 )
 _CONTACT_DETAIL = re.compile(r"@|\d[\d\s().-]{6,}\d")
-_SENTENCES = re.compile(r"(?<![A-Z]\.)(?<!\b[DM]r\.)(?<!\bMs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+")
+_SENTENCES = re.compile(
+    r"(?<!\b[A-Z]\.)(?<!\b[DM]r\.)(?<!\bMs\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])\s+"
+)
 
 
 def sentences(line: str) -> list[str]:

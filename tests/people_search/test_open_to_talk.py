@@ -135,3 +135,9 @@ def test_merged_repeats_keep_the_open_sentence():
     second = FoundPerson(name="Ayesha Khan", open_to_talk=OpenToTalk(quote="q", url="u"))
     gate_rules.merge(first, second)
     assert first.open_to_talk == second.open_to_talk
+
+
+def test_an_abbreviation_ending_a_sentence_does_not_glue_it_to_the_next():
+    line = "Ayesha Khan is happy to mentor."
+    kept = found(f"Ayesha Khan worked at IBM. {line}", line)
+    assert kept is not None and kept.quote == line
