@@ -145,7 +145,10 @@ class Settings(BaseSettings):
     # allow-lists and scopes apply.
     company_discovery_enabled: bool = False
     company_discovery_max_calls_per_run: int = Field(default=10, ge=1, le=20)
-    company_discovery_quota_runs_per_hour: int = Field(default=20, ge=1, le=500)
+    # For everyone together. inroad-api gives each person 5 job searches an
+    # hour, and one that finds nothing runs a second time with related roles,
+    # so 10 people can use all of theirs. A run makes at most 10 Olostep calls.
+    company_discovery_quota_runs_per_hour: int = Field(default=100, ge=1, le=500)
 
     # Customer search for the founder journey (app/pipelines/founder_customers/):
     # competitors, then customers, for a product brief from inroad-api. Off
