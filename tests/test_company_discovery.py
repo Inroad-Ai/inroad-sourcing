@@ -286,6 +286,7 @@ def _service(
     index=None,
     record=None,
     policy=None,
+    live_jobs=None,
 ):
     budget = OlostepCallBudget(calls)
     search = FakeSearch(budget, answers)
@@ -301,6 +302,7 @@ def _service(
         pages=pages or FakePages(),
         record=record,
         index=index,
+        live_jobs=live_jobs,
         cache=cache,
         # The wide-board searches have their own tests below.
         policy=policy or NO_WIDE,
@@ -893,6 +895,23 @@ async def test_name_searches_are_capped_per_run():
     result = await service.run(DiscoveryRequest(roles=ROLES))
     assert result.usage.resolution_searches == 2
     assert result.rejected["unproven"] == 5
+
+
+async def test_a_name_searched_before_takes_nothing_from_the_allowance():
+    from app.domain.company_discovery import Candidate
+
+    def candidate(name):
+        return Candidate(source=CandidateSource.SEARCH_TITLE, company_name=name)
+
+    cache, one = MemoryCache(), DiscoveryPolicy(max_name_searches=1)
+    answers = {'"Acme"': [SearchHit("https://acme.com/")]}
+    first, _ = _service(answers, cache=cache, policy=one)
+    assert await first._name_domains(candidate("Acme")) == ["acme.com"]
+
+    second, search = _service({}, cache=cache, policy=one)
+    await second._name_domains(candidate("Zeta"))  # the one search allowed
+    assert await second._name_domains(candidate("Acme")) == ["acme.com"]
+    assert len(search.queries) == 1
 
 
 async def test_open_web_candidates_have_their_own_name_search_allowance():

@@ -51,6 +51,7 @@ from app.services.company_discovery import (
     DiscoveryProviderUnavailable,
     result_to_dict,
 )
+from app.services.employer_boards import EmployerBoards
 from app.services.job_index import index_candidates
 from app.services.job_ingestion import JobIngestionService
 from app.services.live_job_search import LiveJobSearch, LiveSearch
@@ -168,10 +169,11 @@ def _open_web_reader(budget: LLMCallBudget) -> OpenWebReader | None:
     )
 
 
-def _live_jobs(fetcher: SafeFetcher) -> LiveSearch | None:
+def _live_jobs(fetcher: SafeFetcher, cache: RedisOlostepCache | None) -> LiveSearch | None:
     if not settings.live_job_search_enabled:
         return None
-    return LiveJobSearch(fetcher, PROOF_POLICY).search
+    boards = EmployerBoards(_scanner(), cache) if settings.himalayas_job_search_enabled else None
+    return LiveJobSearch(fetcher, PROOF_POLICY, boards=boards, cache=cache).search
 
 
 def _scanner() -> JobIngestionService:
@@ -219,6 +221,7 @@ def build_service(
     """The discovery service with its real lookups. Also used by
     app/pipelines/founder_customers, which records no board scans and has no
     discovery run to hold."""
+    cache = RedisOlostepCache(redis) if redis is not None else None
     return CompanyDiscoveryService(
         search=client,
         budget=budget,
@@ -231,8 +234,8 @@ def build_service(
         uk_sponsor=_uk_sponsor,
         open_web=open_web,
         runtime_search=_runtime_search(),
-        live_jobs=_live_jobs(page_fetcher),
-        cache=RedisOlostepCache(redis) if redis is not None else None,
+        live_jobs=_live_jobs(page_fetcher, cache),
+        cache=cache,
     )
 
 

@@ -6,8 +6,13 @@ request URLs and parses bodies.
   website its company set on its own Workable account.
 - NHS Jobs' public vacancy search (jobs.nhs.uk), offered for other sites to
   reuse. The listing names the employer; the advert page links its website.
+- Himalayas' public jobs API (himalayas.app/api): remote jobs by the country
+  they are open to. It names the employer but not its website, so each job
+  still has to be found on the employer's own board. Its terms: show its own
+  link for the job, unchanged, name Himalayas, and pass the jobs to no other
+  site.
 
-No key for either. Checked live on 2026-12-27; robots.txt allows both."""
+No key for any. Checked live on 2026-12-27; robots.txt allows all three."""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -30,11 +36,14 @@ from app.utils.countries import country_code
 WORKABLE_HOST = "jobs.workable.com"
 NHS_HOST = "www.jobs.nhs.uk"
 NHS_ADVERT_HOST = "beta.jobs.nhs.uk"
+HIMALAYAS_HOST = "himalayas.app"
 MAX_WORKABLE_SEARCHES = 6
 # Its answers hold 20 jobs; the next 20 are read for the first searches only.
 MAX_WORKABLE_SECOND_PAGES = 3
 MAX_NHS_ROLES = 3
 _NHS_PAGES = (1, 2)  # 10 jobs each
+MAX_HIMALAYAS_ROLES = 3
+_HIMALAYAS_PAGES = (1, 2)  # 20 jobs each
 
 _WORKPLACES = {
     "remote": WorkplaceType.REMOTE,
@@ -50,7 +59,10 @@ class LiveJob:
     job: NormalizedJob
     company: str
     # None when the listing does not give it (NHS Jobs: on the advert page).
+    # None too when only the employer's own board can show it (Himalayas).
     domain: str | None
+    # The site's own short name for the employer (Himalayas).
+    slug: str | None = None
 
 
 class LiveJobsParseError(ValueError):
@@ -107,6 +119,66 @@ def nhs_urls(request: DiscoveryRequest) -> list[str]:
         for page in _NHS_PAGES
         for role in request.roles[:MAX_NHS_ROLES]
     ]
+
+
+def himalayas_urls(request: DiscoveryRequest) -> list[str]:
+    """Remote jobs only. `country` also brings the jobs open worldwide."""
+    if not request.remote:
+        return []
+    home = country_code(request.locations[-1]) if request.locations else None
+    place = {"country": home} if home else {"worldwide": "true"}
+    return [
+        f"https://{HIMALAYAS_HOST}/jobs/api/search?{urlencode({'q': role, **place, 'page': page})}"
+        for page in _HIMALAYAS_PAGES
+        for role in request.roles[:MAX_HIMALAYAS_ROLES]
+    ]
+
+
+def parse_himalayas(body: bytes, *, home: str | None = None) -> list[LiveJob]:
+    """`home`: the country searched for, kept first among the many a job may
+    be open to."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise LiveJobsParseError("unexpected Himalayas body") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+        raise LiveJobsParseError("unexpected Himalayas body")
+    return [found for raw in payload["jobs"] if (found := _himalayas_job(raw, home)) is not None]
+
+
+def _himalayas_job(raw: Any, home: str | None) -> LiveJob | None:
+    if not isinstance(raw, dict):
+        return None
+    company, slug, url = (raw.get(k) for k in ("companyName", "companySlug", "applicationLink"))
+    if not (isinstance(company, str) and isinstance(slug, str) and isinstance(url, str)):
+        return None
+    if not (company.strip() and slug):
+        return None
+    if urlsplit(url).hostname != HIMALAYAS_HOST:
+        return None
+    expires = _moment(raw.get("expiryDate"))
+    if expires is not None and expires <= datetime.now(UTC):
+        return None
+    given = raw.get("locationRestrictions")
+    countries = [c for c in given if isinstance(c, str)] if isinstance(given, list) else []
+    countries.sort(key=lambda name: home is None or country_code(name) != home)
+    job = build_job(
+        external_id=str(raw.get("guid") or url),
+        title=raw.get("title"),
+        source_url=url,
+        locations=countries or ["Worldwide"],
+        workplace=WorkplaceType.REMOTE,
+        posted_at=_moment(raw.get("pubDate")),
+        description=raw.get("description"),
+    )
+    return LiveJob(job, company.strip(), None, slug) if job else None
+
+
+def _moment(value: Any) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(value, UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def parse_workable(body: bytes) -> list[LiveJob]:
