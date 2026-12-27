@@ -34,6 +34,7 @@ from app.pipelines.people_search.core.runner import (
     plan_to_dict,
     result_to_dict,
 )
+from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
@@ -44,6 +45,10 @@ from app.services import people_api, web_pool
 logger = logging.getLogger(__name__)
 
 JOB_NAME = PEOPLE_SEARCH_JOB_NAME
+# Checking what a cut-off search found, within the job's own timeout.
+SALVAGE_SECONDS = 20
+OUT_OF_TIME_NOTE = "The search ran out of time, so these are the people found so far."
+STEP_FAILED_NOTE = "A step of the search failed, so these are the people found so far."
 JOB_TIMEOUT_SECONDS = int(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds) + 60
 CLAIM_TTL = timedelta(seconds=JOB_TIMEOUT_SECONDS + 60)
 SWEEP_INTERVAL_MINUTES = 5
@@ -139,6 +144,17 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
     return pipeline, closables
 
 
+async def _salvage(pipeline: PeopleSearchPipeline, note: str) -> SearchState | None:
+    """What a cut-off search had found, or None. A removal check that fails
+    here shows nobody."""
+    try:
+        async with asyncio.timeout(SALVAGE_SECONDS):
+            return await pipeline.salvage(note)
+    except Exception:  # noqa: BLE001 - the search then fails as it would have
+        logger.warning("people_search.salvage_failed")
+        return None
+
+
 async def find_people(ctx: dict[str, Any], search_id: str) -> None:
     search_uuid = UUID(search_id)
     async with _sessions() as db:
@@ -175,6 +191,7 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
     async def stop_requested() -> bool:
         return redis is not None and await cancel.requested(redis, search_id)
 
+    state: SearchState | None
     try:
         async with asyncio.timeout(DEFAULT_PEOPLE_SEARCH_POLICY.deadline_seconds):
             state = await pipeline.run(
@@ -184,12 +201,16 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
                 stop_requested=stop_requested,
             )
     except TimeoutError:
-        await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
-        return
+        state = await _salvage(pipeline, OUT_OF_TIME_NOTE)
+        if state is None:
+            await fail(PeopleSearchErrorCode.DEADLINE_EXCEEDED)
+            return
     except Exception:
         logger.exception("people_search.failed", extra={"extra_fields": {"search": search_id}})
-        await fail(PeopleSearchErrorCode.UNEXPECTED_ERROR)
-        raise
+        state = await _salvage(pipeline, STEP_FAILED_NOTE)
+        if state is None:
+            await fail(PeopleSearchErrorCode.UNEXPECTED_ERROR)
+            raise
     finally:
         for closable in closables:
             try:

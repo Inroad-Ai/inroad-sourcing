@@ -40,6 +40,8 @@ class PeopleSearchPipeline:
         self._llm_budget = llm_budget
         self._plan_budget = plan_budget
         self._meters = list(meters)
+        # The running search, kept so a cut-off run can still give what it found.
+        self._state: SearchState | None = None
 
     async def run(
         self,
@@ -49,6 +51,7 @@ class PeopleSearchPipeline:
         stop_requested: Callable[[], Awaitable[bool]] | None = None,
     ) -> SearchState:
         state = SearchState(brief=brief, plan=brief.plan, stop_requested=stop_requested)
+        self._state = state
 
         async def report(event: dict[str, Any]) -> None:
             if on_progress is None:
@@ -94,10 +97,28 @@ class PeopleSearchPipeline:
                 await share_partial()
         if state.cancelled:
             state.notes.append(STOPPED_NOTE)
+        self._count_usage(state)
+        return state
+
+    async def salvage(self, note: str) -> SearchState | None:
+        """After a run that was cut off: the people it had found, through the
+        same checks as any answer, with `note`. No search, read or model call.
+        None when there is nobody to show."""
+        state = self._state
+        gates = next((s for s in self._stages if s.name == "gates"), None)
+        if state is None or gates is None or not state.people:
+            return None
+        await gates.run(state)
+        if not state.people:
+            return None
+        state.notes.append(note)
+        self._count_usage(state)
+        return state
+
+    def _count_usage(self, state: SearchState) -> None:
         state.usage.update(_usage(self._llm_budget, self._meters))
         if self._plan_budget is not None:
             state.usage["llm_calls"] += self._plan_budget.calls
-        return state
 
 
 def _usage(budget: LLMCallBudget | None, meters: Sequence[UsageMeter]) -> dict[str, int]:

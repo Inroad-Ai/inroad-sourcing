@@ -1,0 +1,60 @@
+"""The time limit or a broken step after people were found: they are returned,
+checked like any answer, with a plain note. With nobody found, it still fails."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+
+import pytest
+
+from app.pipelines.people_search.jobs import find_people as job
+from tests.people_search.fakes import PEOPLE, OlostepFake
+from tests.people_search.test_job import _pending, sessions, use  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+
+def _break_after_the_pages(monkeypatch, how: str) -> None:
+    """GitHub runs right after the pages: it hangs past the limit or blows up."""
+
+    async def run(self, state):
+        if how == "deadline":
+            await asyncio.sleep(3600)
+        raise RuntimeError("broken step")
+
+    monkeypatch.setattr(job.GithubStage, "run", run)
+    if how == "deadline":
+        short = replace(job.DEFAULT_PEOPLE_SEARCH_POLICY, deadline_seconds=3.0)
+        monkeypatch.setattr(job, "DEFAULT_PEOPLE_SEARCH_POLICY", short)
+
+
+@pytest.mark.parametrize(
+    "how,note", [("deadline", job.OUT_OF_TIME_NOTE), ("error", job.STEP_FAILED_NOTE)]
+)
+async def test_people_already_found_are_returned(sessions, monkeypatch, how, note):  # noqa: F811
+    use(monkeypatch, OlostepFake(), {"people": [p | {"page": 2} for p in PEOPLE]})
+    _break_after_the_pages(monkeypatch, how)
+    search = await _pending(sessions)
+
+    await job.find_people({}, str(search.id))
+
+    await sessions.refresh(search)
+    assert (search.status, search.error_code) == ("completed", None)
+    assert [p["name"] for p in search.result["people"]] == ["Ayesha Khan", "Bilal Ahmed"]
+    assert note in search.result["notes"]
+    assert search.result["usage"]["llm_calls"] == 2
+
+
+async def test_with_nobody_found_the_time_limit_still_fails_the_search(
+    sessions,  # noqa: F811
+    monkeypatch,
+):
+    use(monkeypatch, OlostepFake(search=lambda query: []))
+    _break_after_the_pages(monkeypatch, "deadline")
+    search = await _pending(sessions)
+
+    await job.find_people({}, str(search.id))
+
+    await sessions.refresh(search)
+    assert (search.status, search.error_code) == ("failed", "deadline_exceeded")
