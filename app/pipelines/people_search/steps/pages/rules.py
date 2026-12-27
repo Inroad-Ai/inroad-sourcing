@@ -72,7 +72,7 @@ def readable(text: str) -> str:
     return " ".join(_strip_markup(text).split())
 
 
-def _lines(text: str) -> str:
+def plain_lines(text: str) -> str:
     """readable(), but keeping line breaks as sentence ends."""
     lines = (" ".join(line.split()) for line in _strip_markup(text).splitlines())
     return "\n".join(line for line in lines if line)
@@ -103,7 +103,7 @@ def quote_for(name: str, text: str, max_chars: int, others: Sequence[str] = ()) 
     name and 140 after, cut at word boundaries with "...". When the sentence
     names others too, only this person's clause. None when the name is not
     on the page."""
-    page = _lines(text)
+    page = plain_lines(text)
     at = page.find(name)
     if at == -1:
         return None

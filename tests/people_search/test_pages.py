@@ -320,3 +320,37 @@ async def test_a_slow_page_is_skipped_and_the_others_are_read_together():
     await PagesStage(pages, FakeModel(budget), budget, policy).run(state)
     assert pages.most == 3
     assert [p.name for p in state.people] == ["Ayesha Khan", "Bilal Ahmed"]
+
+
+async def test_a_slow_page_does_not_hold_up_the_pages_after_it():
+    named: list[int] = []
+
+    class Pages:
+        async def read(self, url: str) -> str:
+            await asyncio.sleep(0.3 if "slow" in url else 0.01)
+            return EVENT_PAGE
+
+    async def share():
+        named.append(len(model.calls))
+
+    hits = [
+        Hit(f"https://{n}.pk", f"{n}.pk", f"{n} night", "", "event")
+        for n in ("slow", "alpha", "beta", "gamma")
+    ]
+    budget = LLMCallBudget(4)
+    model = FakeModel(budget)
+    state = SearchState(brief=brief(), hits=hits, roles=["Product Manager"], share=share)
+    await PagesStage(Pages(), model, budget, POLICY).run(state)
+
+    assert named == [1, 2]
+    assert "slow.pk" not in model.calls[0][2] and "slow.pk" in model.calls[1][2]
+
+
+async def test_the_model_gets_the_words_of_a_page_not_its_menus_markup():
+    url = "https://lu.ma/x"
+    page = "![logo](https://cdn.x/y.png)\n" * 900 + EVENT_PAGE
+    model = FakeModel()
+    await _run(model, [Hit(url, "lu.ma", "Night", "", "event")], pages={url: page})
+    sent = model.calls[0][2]
+    assert "Ayesha Khan" in sent and "cdn.x" not in sent
+    assert "Product managers" in sent  # what was asked for, in the user's words

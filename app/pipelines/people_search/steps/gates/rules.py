@@ -40,7 +40,9 @@ def real_name(person: FoundPerson) -> str | None:
     if any(p.lower().strip(".") in NOT_NAME_WORDS for p in parts):
         return "not_a_name"
     # A page that gives only a role: "Senior Director of Product", Runna.
-    if norm_name(person.name) == norm_name(person.title or ""):
+    # Or part of it: "Principal Product Manager", "... (Data Platform)".
+    named = set(words(person.name))
+    if named <= set(words(person.title)) and named & FUNCTION_WORDS:
         return "not_a_name"
     return None
 
@@ -69,15 +71,21 @@ LEAD_WORDS = frozenset({"head", "lead", "director", "vp", "chief"})
 _NOT_CURRENT = re.compile(r"\b(former|formerly|previously|retired)\b|\bex-", re.IGNORECASE)
 
 
+def _with_joined(title: list[str]) -> set[str]:
+    """The title's words, and each two side by side as one: "head teacher"
+    and "headteacher" are the same job, as are "co-founder" and "cofounder"."""
+    return {*title, *(a + b for a, b in zip(title, title[1:], strict=False))}
+
+
 def role_fits(title: str | None, roles: list[str]) -> bool:
     """A role fits when all its words are in the title, or when the title
     leads the role's field (head, lead, director, vp, chief). Case-insensitive;
     modifier words are not required. The API's team_pages.title_fits is the
     same rule."""
-    have = set(words(title))
+    have = _with_joined(words(title))
     for role in roles:
         wanted = [w for w in words(role) if w not in STOP_WORDS and w not in MODIFIERS]
-        if wanted and all(w in have for w in wanted):
+        if wanted and (all(w in have for w in wanted) or "".join(wanted) in have):
             return True
         field = [w for w in wanted if w not in FUNCTION_WORDS]
         if field and all(w in have for w in field) and have & LEAD_WORDS:
@@ -89,8 +97,31 @@ def current_role(person: FoundPerson) -> str | None:
     return "not_current" if _NOT_CURRENT.search(person.title or "") else None
 
 
-def role_fit(person: FoundPerson, roles: list[str]) -> str | None:
-    return None if not roles or role_fits(person.title, roles) else "role_does_not_fit"
+# The founder of a restaurant is a "restaurant owner".
+OWNER_WORDS = frozenset({"owner", "founder", "cofounder", "proprietor", "restaurateur"})
+
+
+def profession_fits(title: str | None, roles: list[str], page: str) -> bool:
+    """A "Nurse Practice Educator" on an intensive care page is an ICU nurse:
+    the title names the profession, and the page names its field. Never for
+    words such as "manager", which are no profession by themselves."""
+    have, about = _with_joined(words(title)), _with_joined(words(page))
+    for role in roles:
+        *field, profession = [w for w in words(role) if w not in STOP_WORDS] or [""]
+        if not field or not all(w in about for w in field):
+            continue
+        if profession in OWNER_WORDS and have & OWNER_WORDS:
+            return True
+        if profession in have and not {*field, profession} & FUNCTION_WORDS:
+            return True
+    return False
+
+
+def role_fit(person: FoundPerson, roles: list[str], page: str = "") -> str | None:
+    """`page` is what the search said about the person's page."""
+    if not roles or role_fits(person.title, roles) or profession_fits(person.title, roles, page):
+        return None
+    return "role_does_not_fit"
 
 
 def not_skipped(person: FoundPerson, skip_names: set[str], skip_domains: set[str]) -> str | None:
@@ -128,6 +159,16 @@ def dedup_key(person: FoundPerson) -> str:
         or ""
     )
     return f"{norm_name(person.name)}|{tie}"
+
+
+def same_person(one: FoundPerson, other: FoundPerson) -> bool:
+    """The same name with a company missing on one side, or written shorter:
+    "Kate Spade" and "Kate Spade New York"."""
+    if norm_name(one.name) != norm_name(other.name):
+        return False
+    a, b = words(one.org), words(other.org)
+    shorter, longer = sorted((a, b), key=len)
+    return longer[: len(shorter)] == shorter
 
 
 def merge(into: FoundPerson, other: FoundPerson) -> None:
