@@ -11,8 +11,9 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, replace
+from functools import partial
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -35,9 +36,21 @@ CONCURRENT_SITES = 12
 CACHE_TTL_SECONDS = 24 * 3600
 
 
+# Told what was read for one number as soon as it is, before the others end.
+OnSite = Callable[[int, list[PageText]], None]
+
+
+def _pages_of(task: asyncio.Task[list[PageText]]) -> list[PageText]:
+    return [] if task.cancelled() or task.exception() else task.result()
+
+
+def _tell(on_read: OnSite, number: int, task: asyncio.Task[list[PageText]]) -> None:
+    on_read(number, _pages_of(task))
+
+
 class Sites(Protocol):
     async def read_all(
-        self, urls: Mapping[int, str], *, seconds: float
+        self, urls: Mapping[int, str], *, seconds: float, on_read: OnSite | None = None
     ) -> dict[int, list[PageText]]: ...
 
     def usage(self) -> dict[str, int]: ...
@@ -68,10 +81,10 @@ class SiteReader:
         }
 
     async def read_all(
-        self, urls: Mapping[int, str], *, seconds: float
+        self, urls: Mapping[int, str], *, seconds: float, on_read: OnSite | None = None
     ) -> dict[int, list[PageText]]:
         """The pages read for each number, within `seconds` for all of them:
-        a slow site costs only itself."""
+        a slow site costs only itself. Sites start in the order given."""
         self._pages.reset()
         gate = asyncio.Semaphore(CONCURRENT_SITES)
 
@@ -80,6 +93,9 @@ class SiteReader:
                 return await self._site(url)
 
         tasks = {number: asyncio.create_task(one(url)) for number, url in urls.items()}
+        if on_read is not None:
+            for number, task in tasks.items():
+                task.add_done_callback(partial(_tell, on_read, number))
         if not tasks:
             return {}
         try:
@@ -90,7 +106,7 @@ class SiteReader:
         await asyncio.gather(*tasks.values(), return_exceptions=True)
         found: dict[int, list[PageText]] = {}
         for number, task in tasks.items():
-            pages = [] if task.cancelled() or task.exception() else task.result()
+            pages = _pages_of(task)
             if pages:
                 found[number] = pages
         self.read += len(found)

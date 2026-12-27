@@ -295,7 +295,8 @@ def _pipeline(
         portfolios=PortfolioInvestors(_sessions),
         reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
-    return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
+    pipeline = CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters, policy=policy)
+    return pipeline, closables
 
 
 async def find_customers(ctx: dict[str, Any], search_id: str) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
@@ -84,6 +85,7 @@ class OwnDataLeads:
     async def find(self, context: LeadContext) -> list[Lead]:
         if not context.types or not context.plan.is_on(SAVED_DATA):
             return []
+        await self._show_early(context)
         # Every search here may name a competitor; wait before a session is open.
         await context.competitors()
         found: list[Lead] = []
@@ -98,6 +100,31 @@ class OwnDataLeads:
                 extra={"extra_fields": {"source": self.name, **exception_fields(exc)}},
             )
         return found
+
+    async def _show_early(self, context: LeadContext) -> None:
+        """While the competitors are still being found, the searches that need
+        no competitor name run once for the early list. The real pass runs them
+        again with the names, so the result is the same as without this."""
+        if context.show_early is None or context.competitors_known():
+            return
+        unnamed = replace(context, competitors=_no_competitors)
+        found: list[Lead] = []
+        try:
+            async with self._sessions() as db:
+                for search in self._searches:
+                    if context.competitors_known():
+                        return  # the real pass can run now
+                    found += await search.find(db, unnamed)
+                    await context.show_early(list(found))
+        except Exception as exc:  # noqa: BLE001 - the real pass reports a failure
+            logger.warning(
+                "customer_search.early_source_failed",
+                extra={"extra_fields": {"source": self.name, **exception_fields(exc)}},
+            )
+
+
+async def _no_competitors() -> list[FoundCompetitor]:
+    return []
 
 
 class JobPostLeads:

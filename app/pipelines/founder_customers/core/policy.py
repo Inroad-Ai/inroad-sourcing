@@ -125,6 +125,14 @@ class CustomerSearchPolicy:
     # as people_at_once, so their people are read in one round. Used only when
     # the rest still fit one call: never more than two calls, as above. 0 is off.
     first_wave: int = 8
+    # While sources are still searching, this many of their finds are shown,
+    # marked as being checked (core/early.py). 0 is off.
+    early_list_size: int = 10
+    # A slow site does not hold up the first wave: after this long it is made
+    # of the best customers already read, and the slow ones are read on and
+    # decided with the rest. Never fewer than this many, so the call is worth it.
+    first_wave_read_seconds: float = 8.0
+    first_wave_min: int = 3
     max_rendered_reads: int = 25  # Olostep, for pages our fetcher can't read
     max_chars_per_customer: int = 900
     decide_max_input: int = 90_000  # bytes, about 25,000 tokens
