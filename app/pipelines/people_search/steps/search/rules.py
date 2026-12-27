@@ -251,6 +251,58 @@ def _words_of_the_site(title: str, host: str) -> str | None:
     return None
 
 
+# Pages that list a site's own staff, whatever their title says. "about" and
+# "company" often describe somebody else; "people" and "founders" can be a
+# magazine's or an investor's.
+_OWN_TEAM_SEGMENTS = frozenset(
+    {"team", "our-team", "meet-the-team", "staff", "our-staff", "our-people", "leadership",
+     "management"}
+)  # fmt: skip
+# "Our staff", "Meet the team": the page is about the organization named next.
+_TEAM_TITLE = re.compile(
+    r"^(?:(?:our|the|meet|meet our|meet the)\s+)?(?:\w+\s+)?"
+    r"(?:team|staff|people|leadership|management|founders)$",
+    re.IGNORECASE,
+)
+MIN_SITE_NAME_CHARS = 4
+MAX_EMPLOYER_CHARS = 80
+
+
+def own_team_company(hit: Hit, page: str) -> str | None:
+    """Who the people of a team page work for, when the page's entry for them
+    does not say: the organization its title names ("Our staff - Leeds
+    Hospital"), else the site's own name, as the page writes it when it does.
+    None for other pages, and when many people share the site."""
+    if is_platform_host(hit.host) or not _OWN_TEAM_SEGMENTS & set(_segments(hit.url)):
+        return None
+    parts = [p.strip() for p in _TITLE_SPLIT.split(hit.title) if p.strip()]
+    if (
+        len(parts) == 2
+        and _TEAM_TITLE.match(parts[0])
+        and not _TEAM_TITLE.match(parts[1])
+        and len(parts[1]) <= MAX_EMPLOYER_CHARS
+        and not parts[1].endswith("...")
+    ):
+        return parts[1]
+    label = main_label(hit.host)
+    return _site_name_on(page, _squash(label)) or label.capitalize()
+
+
+def _site_name_on(page: str, label: str) -> str | None:
+    if len(label) < MIN_SITE_NAME_CHARS:
+        return None
+    words = page.split()
+    for start in range(len(words)):
+        joined = ""
+        for end in range(start, min(start + MAX_COMPANY_WORDS, len(words))):
+            joined += _squash(words[end])
+            if joined == label:
+                return " ".join(words[start : end + 1]).strip(" ,.:;'\"()|\u00a9")
+            if not label.startswith(joined):
+                break
+    return None
+
+
 def page_key(url: str) -> str:
     """The same page with and without "www." or a closing slash."""
     parts = urlsplit(url)

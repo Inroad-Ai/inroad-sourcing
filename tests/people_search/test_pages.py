@@ -8,6 +8,8 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 
+import pytest
+
 from app.domain.llm import LLMCallBudget
 from app.domain.olostep import OlostepCallBudget
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
@@ -27,6 +29,7 @@ from app.pipelines.people_search.steps.pages.rules import (
     to_person,
 )
 from app.pipelines.people_search.steps.pages.stage import MODEL_FAILED_NOTE, PagesStage
+from app.pipelines.people_search.steps.search.rules import host_of
 from tests.people_search.fakes import (
     EVENT_PAGE,
     EVENT_URL,
@@ -388,3 +391,56 @@ async def test_the_model_gets_the_words_of_a_page_not_its_menus_markup():
     sent = model.calls[0][2]
     assert "Ayesha Khan" in sent and "cdn.x" not in sent
     assert "Product managers" in sent  # what was asked for, in the user's words
+
+
+TEAM_URL = "https://www.acmegrid.org/team/department/product"
+TEAM_TEXT = "# Product\n\nAcme Grid builds maps.\n\n- **Hina Raza** Product Manager"
+
+
+def _on_team_page(url: str, text: str, title: str = "Product", org: str | None = None):
+    hit = Hit(url, host_of(url), title, "", "article")
+    named = NamedPerson(name="Hina Raza", title="Product Manager", org=org, page=1)
+    return to_person(named, hit, text, seen_at=READ_AT, max_quote_chars=300)
+
+
+def test_a_team_page_whose_title_leaves_out_the_company_still_gives_it():
+    person = _on_team_page(TEAM_URL, TEAM_TEXT)
+
+    assert person is not None
+    assert (person.org, person.org_domain) == ("Acme Grid", "acmegrid.org")
+
+
+def test_a_team_page_that_never_writes_its_own_name_gives_the_sites():
+    person = _on_team_page(TEAM_URL, TEAM_TEXT.replace("Acme Grid", "The team"))
+
+    assert person is not None
+    assert (person.org, person.org_domain) == ("Acmegrid", "acmegrid.org")
+
+
+def test_a_team_page_takes_the_employer_its_title_names():
+    url = "https://www.leedsh.nhs.uk/services/icu/our-staff"
+
+    person = _on_team_page(url, TEAM_TEXT, "Our staff \u2014 Leeds City Hospital NHS Trust")
+
+    assert person is not None and person.org == "Leeds City Hospital NHS Trust"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://acmegrid.org/about",
+        "https://acmegrid.org/people/hina-raza",  # a magazine's profile of her
+        "https://acmegrid.org/founders",  # an investor's list
+        "https://sessionize.com/team/x",
+    ],
+)
+def test_other_pages_never_make_the_site_the_company(url):
+    person = _on_team_page(url, TEAM_TEXT)
+
+    assert person is not None and person.org is None
+
+
+def test_a_company_the_page_states_is_kept_on_a_team_page():
+    person = _on_team_page(TEAM_URL, TEAM_TEXT + " at Payfast", org="Payfast")
+
+    assert person is not None and person.org == "Payfast"

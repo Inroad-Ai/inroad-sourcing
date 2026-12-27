@@ -26,6 +26,7 @@ from app.pipelines.people_search.steps.search.rules import (
     is_platform_host,
     is_stop_host,
     main_label,
+    own_team_company,
 )
 
 # [![alt](img)](target), then ![alt](img), then [words](target "title").
@@ -342,6 +343,8 @@ def to_person(
     else:
         org = checked_org(org, hit.title, page)
         domain = org_domain(org, text, hit.url)
+        if org is None and (company := own_team_company(hit, page)):
+            org, domain = company, hit.host
     links = person_links(name, text, hit.url)
     links.contact = contact_link(hit, text, links.website)
     return FoundPerson(
