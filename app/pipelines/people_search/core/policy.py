@@ -14,7 +14,10 @@ MAX_ROUND = 2
 
 @dataclass(frozen=True)
 class PeopleSearchPolicy:
+    # Searching ends here; the people found by then are checked and kept.
     deadline_seconds: float = 180.0
+    # One page that is slow to load never holds up the others for longer.
+    page_read_seconds: float = 25.0
     # Model requests for the whole search, provider retries included.
     max_llm_calls: int = 8
     # Olostep per round. Round 0 searches widest; rounds 1 and 2 widen.

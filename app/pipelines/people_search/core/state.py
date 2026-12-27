@@ -47,6 +47,8 @@ class SearchState:
     needs_detail: bool = False
     # The caller asked to stop: no further searches, reads or model calls.
     cancelled: bool = False
+    # The time limit was reached: what was found so far is the result.
+    out_of_time: bool = False
     stop_requested: Callable[[], Awaitable[bool]] | None = None
     share: Callable[[], Awaitable[None]] | None = None
 

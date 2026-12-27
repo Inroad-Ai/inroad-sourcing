@@ -44,7 +44,9 @@ sent. At most 4 model calls to read pages, plus 2 for the plan; no page is
 read when no call is left to look at it. Team page reads come out of the
 same read budget: at most 3 in round 0 and 1 in a wider round. GitHub: at
 most 24 requests a round (2 searches, 10 profiles, 10 repository reads).
-180 seconds for the whole search.
+180 seconds for the whole search. At the limit, the people found so far are
+checked and kept. The searches run together, pages are read a few at a time, and
+a page that takes over 25 seconds is skipped.
 
 ## What a result never holds
 

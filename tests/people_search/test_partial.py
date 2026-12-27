@@ -3,11 +3,13 @@ kept in Redis, and read back only until the search finishes."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.pipelines.people_search.core import partial
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
-from app.pipelines.people_search.core.runner import PeopleSearchPipeline
+from app.pipelines.people_search.core.runner import OUT_OF_TIME_NOTE, PeopleSearchPipeline
 from app.pipelines.people_search.core.state import SearchState
 from app.pipelines.people_search.schemas.plan import SearchPlan
 from app.pipelines.people_search.steps.gates.stage import GatesStage
@@ -79,3 +81,32 @@ async def test_partial_people_round_trip_through_redis():
     assert await partial.read(redis, "s1") == []
     await partial.write(redis, "s1", [person()])
     assert [p.name for p in await partial.read(redis, "s1")] == ["Ayesha Khan"]
+
+
+class Slow:
+    """Finds someone, then never ends on its own."""
+
+    name = "pages"
+
+    async def run(self, state: SearchState) -> None:
+        state.people.append(person())
+        await asyncio.sleep(60)
+
+
+async def test_people_found_before_the_time_limit_are_checked_and_kept():
+    later = Stage("github", [person(name="Bilal Ahmed", org="Abhi")])
+    stages = [Roles(), Slow(), later, GatesStage(PeopleSearchPolicy())]
+    state = await PeopleSearchPipeline(stages).run(brief(), deadline_seconds=0.05)
+    assert [p.name for p in state.people] == ["Ayesha Khan"]
+    assert state.out_of_time and OUT_OF_TIME_NOTE in state.notes
+
+
+async def test_a_timeout_inside_a_stage_is_not_the_time_limit():
+    class Broken:
+        name = "pages"
+
+        async def run(self, state: SearchState) -> None:
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        await PeopleSearchPipeline([Roles(), Broken()]).run(brief(), deadline_seconds=60)

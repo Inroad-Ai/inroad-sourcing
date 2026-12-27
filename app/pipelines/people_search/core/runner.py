@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -19,6 +20,7 @@ PartialReport = Callable[[list[FoundPerson]], Awaitable[None]]
 # Stages after which the people found so far are worth showing.
 PARTIAL_AFTER = {"pages", "github"}
 STOPPED_NOTE = "The search was stopped early."
+OUT_OF_TIME_NOTE = "The search reached its time limit and kept what it had found."
 
 
 class UsageMeter(Protocol):
@@ -47,7 +49,13 @@ class PeopleSearchPipeline:
         on_progress: ProgressReport | None = None,
         on_partial: PartialReport | None = None,
         stop_requested: Callable[[], Awaitable[bool]] | None = None,
+        deadline_seconds: float | None = None,
     ) -> SearchState:
+        """Past `deadline_seconds` the running stage is cut off, and the people
+        found so far still go through the checks."""
+        ends_at = None
+        if deadline_seconds is not None:
+            ends_at = asyncio.get_running_loop().time() + deadline_seconds
         state = SearchState(brief=brief, plan=brief.plan, stop_requested=stop_requested)
 
         async def report(event: dict[str, Any]) -> None:
@@ -73,12 +81,20 @@ class PeopleSearchPipeline:
             if state.stopped:
                 break
             # A stopped search still checks what it found, which costs nothing.
-            if stage.name != "gates" and await state.should_stop():
+            checks = stage.name == "gates"
+            if not checks and (state.out_of_time or await state.should_stop()):
                 continue
             label = progress.LABELS.get(stage.name, stage.name)
             await report({"stage": stage.name, "state": "started", "label": label})
             started = time.perf_counter()
-            await stage.run(state)
+            limit = asyncio.timeout_at(None if checks else ends_at)
+            try:
+                async with limit:
+                    await stage.run(state)
+            except TimeoutError:
+                if not limit.expired():
+                    raise
+                state.out_of_time = True
             state.timings.append(
                 {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
             )
@@ -94,6 +110,8 @@ class PeopleSearchPipeline:
                 await share_partial()
         if state.cancelled:
             state.notes.append(STOPPED_NOTE)
+        if state.out_of_time:
+            state.notes.append(OUT_OF_TIME_NOTE)
         state.usage.update(_usage(self._llm_budget, self._meters))
         if self._plan_budget is not None:
             state.usage["llm_calls"] += self._plan_budget.calls

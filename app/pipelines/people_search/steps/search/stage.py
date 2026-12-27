@@ -4,6 +4,8 @@ and articles go to the page stage."""
 
 from __future__ import annotations
 
+import asyncio
+
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.state import Hit, SearchState
 from app.pipelines.people_search.shared.founder_helpers import WebSearch
@@ -35,10 +37,11 @@ class SearchStage:
             return
         queries = round_queries(state.plan, state.brief.round, state.place, self._policy)
         seen: set[str] = set()
-        for query in queries:
-            if await state.should_stop():
-                break
-            for result in await self._search.search(query):
+        if await state.should_stop():
+            return
+        # Together, since one after another they take most of a minute.
+        for results in await asyncio.gather(*(self._search.search(q) for q in queries)):
+            for result in results:
                 if result.url in seen:
                     continue
                 seen.add(result.url)

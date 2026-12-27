@@ -39,6 +39,9 @@ def real_name(person: FoundPerson) -> str | None:
         return "not_a_name"
     if any(p.lower().strip(".") in NOT_NAME_WORDS for p in parts):
         return "not_a_name"
+    # A page that gives only a role: "Senior Director of Product", Runna.
+    if norm_name(person.name) == norm_name(person.title or ""):
+        return "not_a_name"
     return None
 
 
