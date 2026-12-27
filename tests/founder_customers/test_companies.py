@@ -679,6 +679,23 @@ async def test_an_organisation_whose_site_is_not_its_own_is_not_a_company():
     assert await github_leads(repo("delta-qa-com", "https://gooddeal-shop.example")) == []
 
 
+@pytest.mark.parametrize(
+    ("login", "homepage"),
+    [
+        ("awesome-stripe", "https://stripe.com"),
+        ("ace", "https://facebook.com"),
+        ("react-native-community", "https://reactnative.dev"),
+    ],
+)
+async def test_an_organisation_whose_name_only_contains_the_sites_is_not_its_owner(login, homepage):
+    assert await github_leads(repo(login, homepage)) == []
+
+
+async def test_an_organisation_with_the_sites_exact_name_owns_it():
+    [found] = await github_leads(repo("React-Native", "https://reactnative.dev"))
+    assert found.domain == "reactnative.dev"
+
+
 async def test_a_github_company_without_a_name_is_shown_by_its_website():
     state = state_with_plan()
     sources = [FakeSource(GITHUB, await github_leads(repo("argos-ci", "https://argos-ci.com")))]

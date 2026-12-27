@@ -27,17 +27,22 @@ STARS = "10..5000"
 TERMS_PER_SEARCH = 2
 # Shorter keys ("ai", "hq") are in too many names to show the site is theirs.
 MIN_KEY_CHARS = 3
+# What an organisation adds to its company's name on GitHub ("alumnium-hq" for
+# alumnium.ai, "codeceptjs" for codecept.io). Nothing else may differ.
+ORG_SUFFIXES = ("hq", "js", "io", "app", "inc", "labs", "dev", "team", "official")
 
 
 def owns_site(login: str, host: str) -> bool:
-    """The organisation and its homepage name the same company ("argos-ci"
-    and argos-ci.com, "codeceptjs" and codecept.io). Any other homepage is a
-    project's or someone else's, so the organisation is not taken for a company."""
+    """The organisation and its homepage name the same company: the same name
+    once case and dashes are gone, or that name and a suffix GitHub orgs add.
+    A name that only contains the site's ("awesome-stripe" and stripe.com,
+    "ace" and facebook.com) is a project's or someone else's, so the
+    organisation is not taken for a company."""
     key = name_key(login)
     stem = name_key((domain_of(host) or "").split(".", 1)[0])
     if len(key) < MIN_KEY_CHARS or len(stem) < MIN_KEY_CHARS:
         return False
-    return stem in key or key in stem
+    return key == stem or any(key == stem + suffix for suffix in ORG_SUFFIXES)
 
 
 def shown_name(login: str) -> str | None:
