@@ -70,6 +70,11 @@ class SubIndustryCounts(BaseModel):
     companies: int
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
+    # Of these companies, how many we know a start year for (the honest
+    # denominator), and how many started this year or last year. Both read
+    # from our own data, so they are a real count, never "not known yet".
+    known_year: int = 0
+    started_recent: int = 0
 
 
 class Counts(BaseModel):
@@ -78,6 +83,10 @@ class Counts(BaseModel):
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
     by_sub_industry: list[SubIndustryCounts]
+    # Across the whole industry: companies with a known start year, and
+    # companies that started this year or last year.
+    known_year: int = 0
+    started_recent: int = 0
     sources_note: str
     read_on: date
 
