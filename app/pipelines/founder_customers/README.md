@@ -114,14 +114,54 @@ place to start reading.
 If the model is unavailable, the list is kept and the result says it was not
 checked.
 
-The best 8 (`first_wave`) are read and decided first, while the rest are
-still being read. The ones kept are shown at once, with their ways to reach
+Every site and company is read in one go, best ranked first. The best 8
+(`first_wave`) are decided first, as soon as they are read. After 8 seconds
+(`first_wave_read_seconds`) the wave stops waiting: the best ranked customers
+already read (site and people) take the places of the slow ones, at least
+`first_wave_min` (3) of them. A slow one is not dropped and not judged half
+read: its reads carry on and it is decided with the rest. The rest are asked
+as soon as they are read, without waiting for the first answer. Because both
+waves are read at once, the shared window is twice `research_seconds` and
+`people_seconds`. The final list is in ranked order whichever wave a
+customer was in.
+
+The ones the first wave keeps are shown at once, with their ways to reach
 them (`core/live.py`, in Redis per search and attempt). While the search is
 `running`, the status read returns them as `customers`; when it completes,
 the final list over every customer replaces them. A list that fits one call
 with room for the first wave makes two calls instead of one; a list that
 already needs two calls has no first wave. Saving the early list never fails
-a search.
+a search. `result.timings` has `first_wave_read` (research start until the
+first wave was read) and `first_wave` (until it was decided and shown).
+
+## The early list
+
+While step 4 is still searching, a running search already shows customers
+(`core/early.py`). They carry `checking: true`: found by a search, not yet
+researched or decided. A row is built only from what the source gave (name,
+website if known, kind, which search found it, the source's own words), with no
+model call and no extra request. The founder's own product, competitors known
+by then, `already_found`, excluded names and customers named on the founder's
+own site are left out, and a competitor learned later leaves the list.
+
+- Each company source, then places and groups, adds its finds as it answers.
+  Up to `early_list_size` (10, `core/policy.py`; 0 turns it off) rows, one
+  source taking at most half.
+- Nothing waits for the competitors that does not need their names: the map's
+  places and companies of a trade are shown as each city is read, and saved
+  data first runs its need phrases and job titles (run again with the
+  competitor names for the result). A row that turns out to be a competitor
+  leaves the list. Web results, competitors' customer pages and job boards
+  cannot show early: they need a model call or the competitors.
+- A row stays once shown. Rows are ordered by the listed order of their source,
+  not by which answered first.
+- After step 5 only shortlisted rows stay, filled up from the shortlist.
+- When step 6 decides, decided customers come first (`checking: false`), the
+  rejected ones disappear and the rest stay as checking.
+
+The stored result never holds a checking row. `timings` gains
+`{"stage": "first_live", "ms": ..., "first_live_seconds": ...}`: how long
+after the search started the first customer was shown.
 
 ## Rules that decide what a customer is shown
 

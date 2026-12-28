@@ -8,7 +8,10 @@ import asyncio
 import logging
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
+from functools import partial
 
+from app.pipelines.founder_customers.core import early
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.steps.companies.leads import SOURCE_NAMES, Lead
@@ -58,17 +61,24 @@ class CandidateStage:
             policy=self._policy,
             plan=state.plan,
             web_turn=state.web_turn,
+            competitors_known=state.competitors_known.is_set,
         )
-        found = await asyncio.gather(*(self._find(source, context) for source in self._sources))
+        found = await asyncio.gather(
+            *(self._find(slot, source, context, state) for slot, source in enumerate(self._sources))
+        )
         leads: list[Lead] = [lead for batch in found for lead in batch]
         state.leads += leads
         state.usage["leads_by_source"] = dict(Counter(lead.source for lead in leads))
         self._notes(state)
 
-    async def _find(self, source: LeadSource, context: LeadContext) -> list[Lead]:
+    async def _find(
+        self, slot: int, source: LeadSource, context: LeadContext, state: SearchState
+    ) -> list[Lead]:
         """A source that breaks costs only its own leads, never the search."""
+        if state.early.size > 0:
+            context = replace(context, show_early=partial(early.add_leads, state, slot))
         try:
-            return await source.find(context)
+            leads = await source.find(context)
         except Exception as exc:  # noqa: BLE001
             source.failed = True
             logger.warning(
@@ -76,6 +86,8 @@ class CandidateStage:
                 extra={"extra_fields": {"source": source.name, "error": type(exc).__name__}},
             )
             return []
+        await early.add_leads(state, slot, leads)
+        return leads
 
     def _notes(self, state: SearchState) -> None:
         failed = [s.name for s in self._sources if s.failed]

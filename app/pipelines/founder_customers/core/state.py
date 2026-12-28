@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.pipelines.founder_customers.core.early import EarlyList
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCompetitor,
@@ -63,6 +64,8 @@ class SearchState:
     usage: dict[str, Any] = field(default_factory=dict)
     timings: list[dict[str, Any]] = field(default_factory=list)
     preview: Preview = no_preview
+    # What is shown before research decides; off unless the runner turns it on.
+    early: EarlyList = field(default_factory=EarlyList)
 
     async def known_competitors(self) -> list[FoundCompetitor]:
         await self.competitors_known.wait()

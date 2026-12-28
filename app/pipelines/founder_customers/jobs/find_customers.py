@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import timedelta
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 from uuid import UUID
 
 from app.core.database import async_session_factory
@@ -25,7 +26,7 @@ from app.llm.factory import structured_provider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
 from app.net.web_access import WebAccess
-from app.pipelines.founder_customers.core import live, progress
+from app.pipelines.founder_customers.core import cancel, live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     CUSTOMER_SEARCH_MAX_ATTEMPTS,
@@ -79,6 +80,10 @@ JOB_TIMEOUT_SECONDS = int(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds) + 60
 CLAIM_TTL = timedelta(seconds=JOB_TIMEOUT_SECONDS + 60)
 SWEEP_INTERVAL_MINUTES = 5
 PENDING_ABANDONED_AFTER = timedelta(minutes=30)
+# How often a running search looks for a request to stop.
+STOP_POLL_SECONDS = 2.0
+
+_T = TypeVar("_T")
 
 
 class Closable(Protocol):
@@ -295,7 +300,35 @@ def _pipeline(
         portfolios=PortfolioInvestors(_sessions),
         reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
-    return CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters), closables
+    pipeline = CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters, policy=policy)
+    return pipeline, closables
+
+
+async def _stop_requested(redis: Any, search_id: str) -> bool:
+    if redis is None:
+        return False
+    try:
+        return await cancel.requested(redis, search_id)
+    except Exception:  # noqa: BLE001 - not knowing is not a reason to stop
+        logger.warning("customer_search.stop_unreadable")
+        return False
+
+
+async def _unless_stopped(redis: Any, search_id: str, run: Awaitable[_T]) -> _T | None:
+    """What `run` returns, or None when the caller asked the search to stop;
+    the work is then cancelled, so no further call is paid for."""
+    work = asyncio.ensure_future(run)
+    try:
+        while True:
+            done, _ = await asyncio.wait({work}, timeout=STOP_POLL_SECONDS)
+            if done:
+                return work.result()
+            if await _stop_requested(redis, search_id):
+                return None
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
 
 
 async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
@@ -321,6 +354,9 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
 
     brief = CustomerSearchBrief.model_validate(claim.brief)
     redis = ctx.get("redis")
+    if await _stop_requested(redis, search_id):
+        await fail(CustomerSearchErrorCode.STOPPED)
+        return
     pipeline, closables = _pipeline(redis, search_id)
 
     async def report(event: dict[str, Any]) -> None:
@@ -333,7 +369,9 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
 
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
-            state = await pipeline.run(brief, on_progress=report, on_customers=show)
+            state = await _unless_stopped(
+                redis, search_id, pipeline.run(brief, on_progress=report, on_customers=show)
+            )
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)
         return
@@ -347,6 +385,11 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
                 await closable.aclose()
             except Exception:  # noqa: BLE001 - closing never fails the search
                 logger.warning("customer_search.close_failed")
+
+    if state is None:
+        await fail(CustomerSearchErrorCode.STOPPED)
+        logger.info("customer_search.stopped", extra={"extra_fields": {"search": search_id}})
+        return
 
     async with _sessions() as db:
         result = result_to_dict(state)

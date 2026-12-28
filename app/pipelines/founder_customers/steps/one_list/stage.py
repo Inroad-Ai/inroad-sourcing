@@ -17,17 +17,12 @@ from typing import Protocol
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.logging import exception_fields
-from app.pipelines.founder_customers.core import searches
+from app.pipelines.founder_customers.core import early, searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.removed import REMOVED_ALREADY_FOUND
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.db import company_leads as leads_db
 from app.pipelines.founder_customers.db.sessions import Sessions
-from app.pipelines.founder_customers.schemas.customer_search import (
-    FoundCustomer,
-    FoundWith,
-    Proof,
-)
 from app.pipelines.founder_customers.shared.ranking import in_turns
 from app.pipelines.founder_customers.shared.text import domain_of, name_key
 from app.pipelines.founder_customers.shared.web_search import WebSearch
@@ -36,7 +31,7 @@ from app.pipelines.founder_customers.steps.companies.leads import (
     merge,
     merge_same_site,
     remove_not_customers,
-    why,
+    to_customer,
     with_website,
 )
 from app.pipelines.founder_customers.steps.companies.sources.base import CompanyType
@@ -90,25 +85,6 @@ class OwnDataBoosts:
             candidate.company_words = candidate.domain in described
 
 
-def to_customer(candidate: Candidate, rank: int, *, max_found_with: int) -> FoundCustomer:
-    return FoundCustomer(
-        kind="company",
-        name=candidate.name or candidate.domain or candidate.key,
-        url=f"https://{candidate.domain}" if candidate.domain else None,
-        customer_type=candidate.customer_type,
-        why=why(candidate),
-        rank=rank,
-        proof=[Proof(quote=p.quote, url=p.url, date=p.date) for p in candidate.proofs],
-        found_by=sorted(candidate.sources),
-        found_with=[
-            FoundWith(source=source, query=query)
-            for source, query in candidate.found_with[:max_found_with]
-        ],
-        address=candidate.address,
-        phone=candidate.phone,
-    )
-
-
 class OneListStage:
     name = "one_list"
 
@@ -128,6 +104,7 @@ class OneListStage:
         self._drop_already_found(state)
         types = company_types(state)
         if not types:
+            await early.shortlisted(state)
             return
         found = merge(state.leads, max_proofs=self._policy.max_proofs)
         state.candidates_seen += len(found)
@@ -156,6 +133,7 @@ class OneListStage:
         )
         if not best:
             state.notes.append(NONE_FOUND_NOTE)
+        await early.shortlisted(state)
 
     def _drop_already_found(self, state: SearchState) -> None:
         """Places and communities came in before this step; one the founder

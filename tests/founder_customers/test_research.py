@@ -77,9 +77,13 @@ class FakeSites:
         self.pages = pages
         self.calls: list[list[str]] = []
 
-    async def read_all(self, urls, *, seconds):
+    async def read_all(self, urls, *, seconds, on_read=None):
         self.calls.append(list(urls.values()))
-        return {n: [self.pages[url]] for n, url in urls.items() if url in self.pages}
+        found = {n: [self.pages[url]] for n, url in urls.items() if url in self.pages}
+        if on_read is not None:
+            for number in urls:
+                on_read(number, found.get(number, []))
+        return found
 
     def usage(self):
         return {}
@@ -441,6 +445,24 @@ async def test_the_home_and_about_pages_are_read():
     assert reader.usage()["sites_read"] == 1
 
 
+async def test_each_site_is_reported_as_it_is_read():
+    site = Site(pages={"/": HOME, "": HOME})
+    fetcher = SafeFetcher(READ_POLICY, transport=StreamingMockTransport(site.handle))
+    reader = SiteReader(OwnPages(fetcher))
+    told: dict[int, int] = {}
+
+    def on_read(number, pages):
+        told[number] = len(pages)
+
+    try:
+        urls = {1: "https://acme.example", 2: "https://acme.example/gone"}
+        await reader.read_all(urls, seconds=10, on_read=on_read)
+    finally:
+        await reader.aclose()
+
+    assert told == {1: 1, 2: 0}
+
+
 async def test_robots_txt_is_respected_and_olostep_does_not_go_around_it():
     site, rendered = Site(robots="User-agent: *\nDisallow: /", pages={"/": HOME}), FakeRendered("x")
     found, reader = await read(site, rendered=rendered)
@@ -767,3 +789,16 @@ def test_a_company_whose_site_was_not_read_ranks_after_those_that_were():
     )
 
     assert [c.name for c in kept] == ["Read", "Unread"]
+
+
+def test_the_staff_estimate_reaches_the_customer_only_for_a_business():
+    def kept_staff(kind: str, staff: int) -> int:
+        kept, _, _ = verdict_on(
+            Verdict(number=1, keep=True, fit="possible", staff=staff),
+            customer("Acme", kind=kind),
+        )
+        return kept[0].staff
+
+    assert kept_staff("company", 40) == 40
+    assert kept_staff("company", 0) == 0
+    assert kept_staff("community", 40) == 0

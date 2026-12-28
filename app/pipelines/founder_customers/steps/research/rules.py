@@ -405,6 +405,8 @@ def decide(
             own_why,
             rule.signs if rule else (),
         )
+        if customer.kind in ("company", "place") and verdict.staff > 0:
+            customer = customer.model_copy(update={"staff": verdict.staff})
         if fit == POSSIBLE and customer.kind == "company" and not facts.lines:
             fit = UNCHECKED  # nothing was read: after the ones that were
         kept.append((fit, customer.rank, customer))
