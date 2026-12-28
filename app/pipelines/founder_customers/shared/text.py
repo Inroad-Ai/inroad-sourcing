@@ -53,3 +53,13 @@ def clean_terms(terms: Iterable[str], *, limit: int, max_chars: int) -> list[str
         if len(kept) == limit:
             break
     return kept
+
+
+# Shorter names would match the start of unrelated ones.
+MIN_PREFIX_CHARS = 5
+
+
+def is_named(key: str, names: set[str]) -> bool:
+    """A place often adds its branch to the name ("Starbucks Soho"), so a name
+    also matches as the start of one."""
+    return any(key == n or (len(n) >= MIN_PREFIX_CHARS and key.startswith(n)) for n in names)

@@ -13,11 +13,9 @@ from app.pipelines.founder_customers.core.removed import (
 )
 from app.pipelines.founder_customers.db.places import PlaceRow
 from app.pipelines.founder_customers.schemas.customer_search import FoundCustomer
-from app.pipelines.founder_customers.shared.text import name_key
+from app.pipelines.founder_customers.shared.text import is_named, name_key
 from app.pipelines.founder_customers.steps.companies.leads import OVERTURE, TRADE, Lead
 
-# Shorter names would match the start of unrelated ones.
-MIN_PREFIX_CHARS = 5
 _GOVERNMENT = re.compile(r"\b(government|govt|municipal)\b", re.IGNORECASE)
 
 
@@ -28,20 +26,16 @@ def drop_reasons(
     competitor_names: Iterable[str],
     drop_government: bool,
 ) -> dict[str, str]:
-    """Place id -> why it is not a customer. A place often adds its branch to
-    the name ("Starbucks Soho"), so a name also matches as the start of one."""
+    """Place id -> why it is not a customer."""
     excluded = {name_key(n) for n in excluded_names} - {""}
     competitors = {name_key(n) for n in competitor_names} - {""}
-
-    def named(key: str, names: set[str]) -> bool:
-        return any(key == n or (len(n) >= MIN_PREFIX_CHARS and key.startswith(n)) for n in names)
 
     reasons: dict[str, str] = {}
     for row in rows:
         key = name_key(row.name)
-        if named(key, excluded):
+        if is_named(key, excluded):
             reasons[row.id] = REMOVED_EXCLUDED
-        elif named(key, competitors):
+        elif is_named(key, competitors):
             reasons[row.id] = REMOVED_COMPETITOR
         elif drop_government and _GOVERNMENT.search(row.name):
             reasons[row.id] = REMOVED_GOVERNMENT

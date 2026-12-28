@@ -1,17 +1,20 @@
 """Step 6: research and decide. Every shortlisted customer's own website is
-read once, in code, all at the same time. Then one model call gets all of
-them together and says for each: keep or remove, and why. Code checks every
-quote before it is shown. If the model is unavailable the list stays as it
-was, and the result says so."""
+read once, in code, all at the same time. Then one model call gets them
+together and says for each: keep or remove, and why. The best ones already
+read are decided first and shown while the others are still being read. Code
+checks every quote before it is shown. If the model is unavailable the list
+stays as it was, and the result says so."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
+import time
 from collections import Counter
 
 from app.domain.llm import LLMError, StructuredLLMProvider
+from app.pipelines.founder_customers.core import early
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.removed import REMOVED_OVER_LIMIT
 from app.pipelines.founder_customers.core.state import SearchState
@@ -31,6 +34,7 @@ from app.pipelines.founder_customers.steps.research.page_text import PageText
 from app.pipelines.founder_customers.steps.research.people import (
     PEOPLE_OFF_NOTE,
     CompanyStaff,
+    OnCompany,
     PeopleReader,
 )
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
@@ -40,7 +44,7 @@ from app.pipelines.founder_customers.steps.research.rules import (
     with_people,
     with_real_proof,
 )
-from app.pipelines.founder_customers.steps.research.site_reader import Sites
+from app.pipelines.founder_customers.steps.research.site_reader import OnSite, Sites
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,13 @@ NOT_CHECKED_NOTE = (
 )
 SOME_NOT_CHECKED_NOTE = "{count} customers were not checked, so they come last."
 NONE_LEFT_NOTE = "Customers were found, but none of them fits the product."
+
+# Who one call showed the model, and what it said (None when it failed).
+Asked = tuple[list[CustomerFacts], list[Verdict] | None]
+
+
+def _timing(name: str, started: float) -> dict[str, object]:
+    return {"stage": name, "ms": round((time.perf_counter() - started) * 1000)}
 
 
 def wanted_words(brief: CustomerSearchBrief, plan: SearchPlan | None) -> dict[str, set[str]]:
@@ -85,6 +96,35 @@ def with_site_name(customer: FoundCustomer, pages: list[PageText]) -> FoundCusto
     return customer
 
 
+class Arrivals:
+    """What has been read so far, and which customers have everything they
+    were going to get: their site and their people, read or given up on."""
+
+    def __init__(self, numbers: list[int], sites: set[int], people: set[int]) -> None:
+        self.pages: dict[int, list[PageText]] = {}
+        self.staff: dict[int, CompanyStaff] = {}
+        self._numbers = numbers
+        self._sites = set(sites)
+        self._people = set(people)
+        self.changed = asyncio.Event()
+
+    def site(self, number: int, pages: list[PageText]) -> None:
+        if pages:
+            self.pages[number] = pages
+        self._sites.discard(number)
+        self.changed.set()
+
+    def company(self, number: int, staff: CompanyStaff | None) -> None:
+        if staff is not None:
+            self.staff[number] = staff
+        self._people.discard(number)
+        self.changed.set()
+
+    def ready(self) -> list[int]:
+        """Best ranked first."""
+        return [n for n in self._numbers if n not in self._sites and n not in self._people]
+
+
 class ResearchStage:
     name = "research"
 
@@ -111,25 +151,13 @@ class ResearchStage:
         if self._people is not None and not self._people.available:
             state.notes.append(PEOPLE_OFF_NOTE)
         numbered = dict(enumerate(state.customers, start=1))
-        first, rest = self._waves(numbered)
-        first_facts, pages = await self._facts(first, state)
-        if rest:
-            # The first wave is decided and shown while the rest are read.
-            first_asked, (rest_facts, rest_pages) = await asyncio.gather(
-                self._ask_and_show(first_facts, pages, state), self._facts(rest, state)
-            )
-            pages |= rest_pages
-            rest_asked = await asyncio.gather(
-                *(self._ask(batch, state) for batch in self._batches(rest_facts))
-            )
-            asked = [first_asked, *rest_asked]
-            facts = first_facts + rest_facts
+        if self._has_first_wave(len(numbered)):
+            facts, pages, asked = await self._in_waves(numbered, state)
         else:
-            facts = first_facts
-            asked = list(
-                await asyncio.gather(*(self._ask(batch, state) for batch in self._batches(facts)))
-            )
-        sent = [f for batch_sent, _ in asked for f in batch_sent]
+            pages, staff = await asyncio.gather(self._read(numbered), self._read_people(numbered))
+            facts = self._facts(numbered, pages, staff, state)
+            asked = await self._ask_all(facts, state)
+        sent = sorted((f for batch_sent, _ in asked for f in batch_sent), key=lambda f: f.number)
         answered = [verdicts for _, verdicts in asked if verdicts is not None]
         sent_numbers = {f.number for f in sent}
         unsent = [f.customer for f in facts if f.number not in sent_numbers]
@@ -150,24 +178,104 @@ class ResearchStage:
             state.notes.append(NONE_LEFT_NOTE)
         self._finish(state, kept)
 
-    def _waves(
-        self, numbered: dict[int, FoundCustomer]
-    ) -> tuple[dict[int, FoundCustomer], dict[int, FoundCustomer]]:
-        """The best `first_wave` customers, and the rest. One wave when the
-        list is small, or when the rest would need two calls of their own."""
+    def _has_first_wave(self, count: int) -> bool:
+        """Not when the list is small, or when the rest would need two calls
+        of their own."""
         size = self._policy.first_wave
-        rest_count = len(numbered) - size
-        if size <= 0 or rest_count <= 0 or rest_count > self._policy.decide_batch:
-            return numbered, {}
-        first = {n: c for n, c in numbered.items() if n <= size}
-        return first, {n: c for n, c in numbered.items() if n > size}
+        return size > 0 and 0 < count - size <= self._policy.decide_batch
 
-    async def _facts(
-        self, wave: dict[int, FoundCustomer], state: SearchState
-    ) -> tuple[list[CustomerFacts], dict[int, list[PageText]]]:
-        """Reads one wave's sites and people, and what the model is shown."""
-        pages, staff = await asyncio.gather(self._read(wave), self._read_people(wave))
-        state.pages |= {wave[n].url or "": read for n, read in pages.items()}
+    async def _in_waves(
+        self, numbered: dict[int, FoundCustomer], state: SearchState
+    ) -> tuple[list[CustomerFacts], dict[int, list[PageText]], list[Asked]]:
+        """Every site and company is read in one go, best ranked first. The
+        first wave is decided and shown as soon as it is read, and the rest as
+        soon as they are, without waiting for the first answer."""
+        started = time.perf_counter()
+        arrivals = Arrivals(
+            list(numbered),
+            sites=set(self._urls(numbered)) if self._sites is not None else set(),
+            people=set(self._domains(numbered)),
+        )
+        # Both waves share one window, so it is as long as two were.
+        reading = asyncio.ensure_future(
+            asyncio.gather(
+                self._read(numbered, arrivals.site, windows=2),
+                self._read_people(numbered, arrivals.company, windows=2),
+            )
+        )
+        first_asking: asyncio.Task[Asked] | None = None
+        try:
+            numbers = await self._first_wave(len(numbered), arrivals, reading)
+            state.timings.append(_timing("first_wave_read", started))
+            first = {n: numbered[n] for n in numbers}
+            first_facts = self._facts(first, arrivals.pages, arrivals.staff, state)
+            pages = {n: arrivals.pages[n] for n in numbers if n in arrivals.pages}
+
+            async def show_first() -> Asked:
+                asked = await self._ask_and_show(first_facts, pages, state)
+                state.timings.append(_timing("first_wave", started))
+                return asked
+
+            first_asking = asyncio.create_task(show_first())
+            all_pages, staff = await reading
+            rest = {n: c for n, c in numbered.items() if n not in first}
+            rest_facts = self._facts(rest, all_pages, staff, state)
+            rest_asked = await self._ask_all(rest_facts, state)
+            asked = [await first_asking, *rest_asked]
+        finally:
+            # A search stopped half way leaves no read or call running.
+            unfinished: list[asyncio.Future] = [reading]
+            if first_asking is not None:
+                unfinished.append(first_asking)
+            for task in unfinished:
+                task.cancel()
+            await asyncio.gather(*unfinished, return_exceptions=True)
+        # Ranked order, whichever wave a customer ended up in.
+        facts = sorted([*first_facts, *rest_facts], key=lambda f: f.number)
+        return facts, pages | all_pages, asked
+
+    async def _first_wave(
+        self, count: int, arrivals: Arrivals, reading: asyncio.Future
+    ) -> list[int]:
+        """The best `first_wave` customers, once all of them are read. After
+        `first_wave_read_seconds`, the best that are read take their places,
+        so one slow site holds nobody up."""
+        size = self._policy.first_wave
+        top = set(range(1, size + 1))
+        # Enough to be worth a call, and to leave the rest one call.
+        enough = max(min(self._policy.first_wave_min, size), count - self._policy.decide_batch)
+        loop = asyncio.get_running_loop()
+        limit = loop.time() + self._policy.first_wave_read_seconds
+        while not reading.done():
+            arrivals.changed.clear()
+            ready = arrivals.ready()
+            left = limit - loop.time()
+            if top <= set(ready) or (left <= 0 and len(ready) >= enough):
+                return ready[:size]
+            changed = asyncio.create_task(arrivals.changed.wait())
+            try:
+                await asyncio.wait(
+                    [changed, reading],
+                    timeout=left if left > 0 else None,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                changed.cancel()
+        # Everything that was going to be read has been.
+        pages, staff = reading.result()
+        arrivals.pages.update(pages)
+        arrivals.staff.update(staff)
+        return list(range(1, size + 1))
+
+    def _facts(
+        self,
+        wave: dict[int, FoundCustomer],
+        pages: dict[int, list[PageText]],
+        staff: dict[int, CompanyStaff],
+        state: SearchState,
+    ) -> list[CustomerFacts]:
+        """What the model is shown about one wave."""
+        state.pages |= {wave[n].url or "": read for n, read in pages.items() if n in wave}
         words = wanted_words(state.brief, state.plan)
         buyers = buyers_by_type(state.brief, state.plan)
         facts = []
@@ -195,7 +303,12 @@ class ResearchStage:
                     shared_inbox=bool(company and company.shared_inbox),
                 )
             )
-        return facts, pages
+        return facts
+
+    async def _ask_all(self, facts: list[CustomerFacts], state: SearchState) -> list[Asked]:
+        return list(
+            await asyncio.gather(*(self._ask(batch, state) for batch in self._batches(facts)))
+        )
 
     async def _ask_and_show(
         self, batch: list[CustomerFacts], pages: dict[int, list[PageText]], state: SearchState
@@ -205,8 +318,7 @@ class ResearchStage:
         sent, verdicts = await self._ask(batch, state)
         if verdicts is not None:
             kept, _, _ = self._decide(sent, verdicts, pages, state)
-            if kept:
-                await state.preview(self._shown(kept))
+            await early.decided(state, [f.customer for f in sent], self._shown(kept))
         return sent, verdicts
 
     def _decide(
@@ -266,23 +378,48 @@ class ResearchStage:
             return sent, None
         return sent, answer.customers
 
-    async def _read(self, numbered: dict[int, FoundCustomer]) -> dict[int, list[PageText]]:
-        if self._sites is None:
-            return {}
-        urls = {number: c.url for number, c in numbered.items() if c.url}
-        return await self._sites.read_all(urls, seconds=self._policy.research_seconds)
+    @staticmethod
+    def _urls(numbered: dict[int, FoundCustomer]) -> dict[int, str]:
+        return {number: c.url for number, c in numbered.items() if c.url}
 
-    async def _read_people(self, numbered: dict[int, FoundCustomer]) -> dict[int, CompanyStaff]:
-        """The people of every company and place with its own website. Nothing
-        here fails the search."""
+    def _domains(self, numbered: dict[int, FoundCustomer]) -> dict[int, str]:
+        """Every company and place with its own website, when people are on."""
         if self._people is None or not self._people.available:
             return {}
-        domains = {
+        return {
             number: domain
             for number, c in numbered.items()
             if c.kind in ("company", "place") and (domain := domain_of(c.url))
         }
-        return await self._people.read_all(domains, seconds=self._policy.people_seconds)
+
+    async def _read(
+        self,
+        numbered: dict[int, FoundCustomer],
+        on_read: OnSite | None = None,
+        windows: int = 1,
+    ) -> dict[int, list[PageText]]:
+        if self._sites is None:
+            return {}
+        return await self._sites.read_all(
+            self._urls(numbered),
+            seconds=self._policy.research_seconds * windows,
+            on_read=on_read,
+        )
+
+    async def _read_people(
+        self,
+        numbered: dict[int, FoundCustomer],
+        on_read: OnCompany | None = None,
+        windows: int = 1,
+    ) -> dict[int, CompanyStaff]:
+        """Nothing here fails the search."""
+        if self._people is None or not self._people.available:
+            return {}
+        return await self._people.read_all(
+            self._domains(numbered),
+            seconds=self._policy.people_seconds * windows,
+            on_read=on_read,
+        )
 
     def _shown(self, customers: list[FoundCustomer]) -> list[FoundCustomer]:
         """What the founder sees, both mid-search and at the end: only real
