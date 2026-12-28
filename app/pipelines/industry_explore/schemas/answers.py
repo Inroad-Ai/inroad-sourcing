@@ -16,6 +16,11 @@ class SortLabel(BaseModel):
     quote: str | None = Field(
         default=None, description="Exact words copied from its text that prove the industry"
     )
+    charge: str | None = Field(
+        default=None,
+        description="Exact words from its text saying how it charges (a price, "
+        "per seat, per patient, a free plan), or null when the text does not say",
+    )
 
 
 class SortAnswer(BaseModel):

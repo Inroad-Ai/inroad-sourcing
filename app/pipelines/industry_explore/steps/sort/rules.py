@@ -62,6 +62,7 @@ def labels_from(
             "one_line": None,
             "quote": None,
             "quote_url": None,
+            "charge": None,
         }
         industry = allowed.get(label.industry or "")
         if label.industry is None:
@@ -71,6 +72,13 @@ def labels_from(
         else:
             verdict = "accepted"
             sub = label.sub_industry if label.sub_industry in industry.sub_slugs() else None
+            # Kept only when its words are in the company's own text, the same
+            # proof the industry quote needs.
+            charge = (
+                cut(label.charge, policy.max_quote_chars)
+                if label.charge and quote_found(label.charge, item.text)
+                else None
+            )
             base |= {
                 "industry_slug": industry.slug,
                 "sub_industry": sub,
@@ -78,6 +86,7 @@ def labels_from(
                 "one_line": clip(label.one_line, policy.max_one_line_chars) or None,
                 "quote": cut(label.quote or "", policy.max_quote_chars),
                 "quote_url": item.url,
+                "charge": charge,
             }
         counts[verdict] += 1
         rows.append({**base, "verdict": verdict})

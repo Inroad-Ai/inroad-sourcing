@@ -16,7 +16,12 @@ from app.pipelines.industry_explore.schemas.package import (
     SoftwareRole,
     SubIndustryCounts,
 )
-from app.pipelines.industry_explore.steps.count.rules import is_software_role, role_words
+from app.pipelines.industry_explore.steps.count.rules import (
+    is_software_role,
+    known_year,
+    role_words,
+    started_recent,
+)
 
 POSTS_PER_COMPANY = 20
 
@@ -68,6 +73,7 @@ class CountStage:
         def total(field: str, known: bool, members: list[Company]) -> int | None:
             return sum(getattr(c, field) for c in members) if known else None
 
+        this_year = now.year
         by_sub = []
         for sub in state.industry.sub_industries:
             members = [c for c in state.companies if c.sub_industry == sub.slug]
@@ -78,6 +84,8 @@ class CountStage:
                     companies=len(members),
                     funding_rounds_12m=total("funding_rounds_12m", funding_known, members),
                     hiring_posts_90d=total("hiring_posts_90d", jobs_known, members),
+                    known_year=known_year(members),
+                    started_recent=started_recent(members, this_year=this_year),
                 )
             )
         state.counts = Counts(
@@ -85,6 +93,8 @@ class CountStage:
             funding_rounds_12m=total("funding_rounds_12m", funding_known, state.companies),
             hiring_posts_90d=total("hiring_posts_90d", jobs_known, state.companies),
             by_sub_industry=by_sub,
+            known_year=known_year(state.companies),
+            started_recent=started_recent(state.companies, this_year=this_year),
             sources_note=(
                 "Counts cover the companies Inroad knows in this industry, not every "
                 "company in the world: company lists, investor portfolio pages and "

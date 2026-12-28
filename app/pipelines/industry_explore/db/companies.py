@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Text, cast, func, literal, or_, select, update
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.portfolio import PortfolioEntry
 from app.models.register_discovery import RegisterDiscovery
+from app.pipelines.industry_explore.core import facts
 from app.pipelines.industry_explore.models.industry_company import IndustryCompanyRaw, IndustryLabel
 
 
@@ -146,6 +147,32 @@ async def stored(db: AsyncSession, *, domains: Sequence[str]) -> dict[str, Indus
         select(IndustryCompanyRaw).where(IndustryCompanyRaw.domain.in_(domains))
     )
     return {row.domain: row for row in rows}
+
+
+async def company_facts(
+    db: AsyncSession, *, domains: Sequence[str]
+) -> dict[str, facts.CompanyFacts]:
+    """The founding year, team size and country for each domain, read from its
+    register leads newest first (core/facts.company_facts). Domains with no
+    lead that carries a fact are left out of the result."""
+    if not domains:
+        return {}
+    rows = await db.execute(
+        select(
+            RegisterDiscovery.domain,
+            RegisterDiscovery.raw_data,
+            RegisterDiscovery.country,
+        )
+        .where(RegisterDiscovery.domain.in_(list(domains)))
+        .order_by(RegisterDiscovery.domain, RegisterDiscovery.discovered_at.desc())
+    )
+    leads: dict[str, list[facts.RawLead]] = {}
+    for domain, data, country in rows:
+        leads.setdefault(domain, []).append(facts.RawLead(raw_data=data or {}, country=country))
+    this_year = date.today().year
+    return {
+        domain: facts.company_facts(rows, this_year=this_year) for domain, rows in leads.items()
+    }
 
 
 # Rows per insert: 9 columns each stays far under the 32,767 bind limit.

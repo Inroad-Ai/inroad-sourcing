@@ -9,6 +9,10 @@ from collections.abc import Iterable
 
 from app.discovery.posting_skills import posting_skills
 from app.pipelines.industry_explore.db.activity import PostRow
+from app.pipelines.industry_explore.schemas.package import Company
+
+# A company counts as "new" if it started this year or the year before.
+RECENT_YEARS = 2
 
 _SOFTWARE = re.compile(
     r"\b(software|developer|devops|sre|site reliability|data (engineer|scientist)|"
@@ -35,3 +39,20 @@ def role_words(posts: Iterable[PostRow]) -> list[str]:
             titles.append(post.title)
     words = [name for name, _ in skills.most_common(MAX_ROLE_WORDS)]
     return (words + titles)[:MAX_ROLE_WORDS]
+
+
+def known_year(companies: Iterable[Company]) -> int:
+    """How many companies have a start year: the denominator for "new this
+    year", so the page never divides by a number it does not know."""
+    return sum(1 for company in companies if company.founded_year is not None)
+
+
+def started_recent(companies: Iterable[Company], *, this_year: int) -> int:
+    """Companies that started this year or last year. A company with no known
+    start year is never counted as new."""
+    floor = this_year - (RECENT_YEARS - 1)
+    return sum(
+        1
+        for company in companies
+        if company.founded_year is not None and company.founded_year >= floor
+    )
