@@ -11,7 +11,9 @@ import logging
 
 from app.core.logging import exception_fields
 from app.domain.llm import LLMBudgetExceededError, LLMError
+from app.pipelines.industry_explore.core import facts
 from app.pipelines.industry_explore.core.state import RefreshState
+from app.pipelines.industry_explore.db import activity
 from app.pipelines.industry_explore.db import companies as companies_db
 from app.pipelines.industry_explore.db import definitions as definitions_db
 from app.pipelines.industry_explore.db.sessions import Sessions
@@ -150,16 +152,27 @@ class SortStage:
     async def _load_accepted(self, state: RefreshState) -> None:
         async with self._sessions() as db:
             pairs = await companies_db.accepted(db, industry_slug=state.industry.slug)
-        state.companies = [
-            Company(
-                domain=company.domain,
-                name=company.name,
-                sub_industry=label.sub_industry,
-                problem=label.problem,
-                one_line=label.one_line,
-                quote=label.quote or "",
-                quote_url=label.quote_url,
-                sources=[SourceRef.model_validate(s) for s in company.sources],
-            )
-            for label, company in pairs
-        ]
+            companies = [
+                Company(
+                    domain=company.domain,
+                    name=company.name,
+                    sub_industry=label.sub_industry,
+                    problem=label.problem,
+                    one_line=label.one_line,
+                    quote=label.quote or "",
+                    quote_url=label.quote_url,
+                    sources=[SourceRef.model_validate(s) for s in company.sources],
+                )
+                for label, company in pairs
+            ]
+            domains = [company.domain for company in companies]
+            fact_by_domain = await companies_db.company_facts(db, domains=domains)
+            rounds_by_domain = await activity.all_rounds(db, domains=domains)
+        for company in companies:
+            found = fact_by_domain.get(company.domain)
+            if found is not None:
+                company.founded_year = found.founded_year
+                company.team_size = found.team_size
+                company.country = found.country
+            company.latest_funding = facts.latest_funding(rounds_by_domain.get(company.domain, []))
+        state.companies = companies

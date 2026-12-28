@@ -25,6 +25,18 @@ class SourceRef(BaseModel):
     url: str | None = None
 
 
+class LatestFunding(BaseModel):
+    """A company's most recent public funding round. The amount is null when
+    the round is known but its size is not."""
+
+    amount_usd: int | None = None
+    announced_on: date
+    stage: str | None = None
+    # True when this is the only round we know of ("First money in July"),
+    # false when an earlier one exists ("Raised in May").
+    is_first: bool = False
+
+
 class Company(BaseModel):
     domain: str
     name: str
@@ -44,6 +56,12 @@ class Company(BaseModel):
     software_posts: list[SoftwareRole] = Field(default_factory=list, exclude=True)
     funding_rounds_12m: int = 0
     hiring_posts_90d: int = 0
+    # The card facts (core/facts.py), read from register leads and the funding
+    # index. Each is null when no source carries it, never a guess.
+    founded_year: int | None = None
+    team_size: int | None = None
+    country: str | None = None
+    latest_funding: LatestFunding | None = None
 
 
 class SubIndustryCounts(BaseModel):
