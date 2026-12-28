@@ -50,9 +50,13 @@ class FakeReader:
     def __init__(self, found: dict[int, CompanyStaff], available: bool = True) -> None:
         self.found, self.available, self.asked = found, available, []
 
-    async def read_all(self, domains, *, seconds):
+    async def read_all(self, domains, *, seconds, on_read=None):
         self.asked.append(dict(domains))
-        return {n: s for n, s in self.found.items() if n in domains}
+        found = {n: s for n, s in self.found.items() if n in domains}
+        if on_read is not None:
+            for number in domains:
+                on_read(number, found.get(number))
+        return found
 
     def usage(self):
         return {}
@@ -278,6 +282,26 @@ async def test_a_slow_company_costs_only_itself(monkeypatch):
     found = await reader.read_all({1: "slow.example", 2: "fast.example"}, seconds=0.2)
 
     assert list(found) == [2]
+
+
+async def test_every_company_is_reported_as_soon_as_it_is_done(monkeypatch):
+    reader, _ = collector(
+        monkeypatch,
+        answers={"fast.example": response("CTO"), "slow.example": response("CEO")},
+        slow={"slow.example"},
+    )
+    told: dict[int, bool] = {}
+
+    def on_read(number, company):
+        told[number] = company is not None
+
+    await reader.read_all(
+        {1: "slow.example", 2: "fast.example", 3: "github.com"}, seconds=0.2, on_read=on_read
+    )
+
+    # A shared site is left out, and one given up on is still reported.
+    assert told == {1: False, 2: True, 3: False}
+    assert list(told)[0] == 3
 
 
 async def test_shared_sites_are_not_looked_up(monkeypatch):

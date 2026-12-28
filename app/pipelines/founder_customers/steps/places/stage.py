@@ -14,12 +14,13 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.logging import exception_fields
-from app.pipelines.founder_customers.core import searches
+from app.pipelines.founder_customers.core import early, searches
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.removed import REMOVED_CHAIN, REMOVED_CLOSED
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.db import places as places_db
 from app.pipelines.founder_customers.db.sessions import Sessions
+from app.pipelines.founder_customers.schemas.customer_search import FoundCompetitor
 from app.pipelines.founder_customers.steps.places.rules import (
     drop_reasons,
     share,
@@ -44,6 +45,7 @@ SPARE_ROWS = 5
 
 PlaceTypes = list[tuple[str, list[str]]]
 Picked = list[tuple[str, places_db.PlaceRow]]
+Rows = list[tuple[str, list[places_db.PlaceRow]]]
 
 
 class PlaceStage:
@@ -84,7 +86,10 @@ class PlaceStage:
         if not named:
             state.notes.append(CITIES_NOTE.format(cities=" and ".join(cities)))
         answers = await asyncio.gather(
-            *(self._city(state, city, types, trades, len(cities)) for city in cities),
+            *(
+                self._city(state, index, city, types, trades, len(cities))
+                for index, city in enumerate(cities)
+            ),
             return_exceptions=True,
         )
         rank = 0
@@ -105,7 +110,13 @@ class PlaceStage:
             state.leads += [to_lead(type_id, row, city=city) for type_id, row in companies]
 
     async def _city(
-        self, state: SearchState, city: str, types: PlaceTypes, trades: PlaceTypes, cities: int
+        self,
+        state: SearchState,
+        index: int,
+        city: str,
+        types: PlaceTypes,
+        trades: PlaceTypes,
+        cities: int,
     ) -> tuple[Picked, Picked]:
         """The places, and the companies of a trade."""
         wanted = sorted({c for _, categories in types + trades for c in categories})
@@ -113,9 +124,23 @@ class PlaceStage:
         if area_id is None:
             state.notes.append(CITY_UNKNOWN_NOTE.format(city=city))
             return [], []
-        places = await self._pick(state, city, area_id, types, self._policy.max_places // cities)
-        companies = await self._pick(
-            state, city, area_id, trades, self._policy.max_trade_companies // cities, with_site=True
+        place_limit = self._policy.max_places // cities
+        trade_limit = self._policy.max_trade_companies // cities
+        place_rows = await self._rows(state, city, area_id, types, place_limit)
+        trade_rows = await self._rows(state, city, area_id, trades, trade_limit)
+        # Shown while the competitors are still being found: the list below is
+        # filtered by them, and the early list drops one that turns out to be one.
+        await self._show_early(
+            state,
+            index,
+            city,
+            self._choose(state, place_rows, place_limit, state.competitors),
+            self._choose(state, trade_rows, trade_limit, state.competitors, with_site=True),
+        )
+        competitors = await state.known_competitors() if types or trades else []
+        places = self._choose(state, place_rows, place_limit, competitors, count=True)
+        companies = self._choose(
+            state, trade_rows, trade_limit, competitors, with_site=True, count=True
         )
         # The one list step counts the leads it is given.
         state.candidates_seen -= len(companies)
@@ -123,24 +148,15 @@ class PlaceStage:
             state.notes.append(NONE_FOUND_NOTE.format(city=city))
         return places, companies
 
-    async def _pick(
-        self,
-        state: SearchState,
-        city: str,
-        area_id: UUID,
-        types: PlaceTypes,
-        limit: int,
-        *,
-        with_site: bool = False,
-    ) -> Picked:
-        """The best of each type in turn. `with_site`: a company's size and
-        people are read from its website, so one without can't be checked."""
+    async def _rows(
+        self, state: SearchState, city: str, area_id: UUID, types: PlaceTypes, limit: int
+    ) -> Rows:
+        """The city's best rows of each type, and what it holds, counted."""
         assert self._sessions is not None
         if not types:
             return []
         wanted = sorted({c for _, categories in types for c in categories})
-        exclude = state.brief.exclude
-        drop_chains = "chains" in exclude.kinds
+        drop_chains = "chains" in state.brief.exclude.kinds
         async with self._sessions() as db:
             counts = await places_db.count(db, area_id=area_id, categories=wanted)
             lists = [
@@ -161,19 +177,49 @@ class PlaceStage:
         state.removed[REMOVED_CLOSED] += counts.closed
         if drop_chains:
             state.removed[REMOVED_CHAIN] += counts.chains
+        return lists
+
+    def _choose(
+        self,
+        state: SearchState,
+        lists: Rows,
+        limit: int,
+        competitors: list[FoundCompetitor],
+        *,
+        with_site: bool = False,
+        count: bool = False,
+    ) -> Picked:
+        """The best of each type in turn. `with_site`: a company's size and
+        people are read from its website, so one without can't be checked.
+        `count`: record what was removed, for the final list only."""
+        exclude = state.brief.exclude
         dropped = drop_reasons(
             (row for _, rows in lists for row in rows),
             excluded_names=exclude.companies,
-            competitor_names=[c.name for c in await state.known_competitors()],
+            competitor_names=[c.name for c in competitors],
             drop_government="government" in exclude.kinds,
         )
-        state.removed.update(dropped.values())
+        if count:
+            state.removed.update(dropped.values())
         return share(
             [
                 (type_id, [r for r in rows if r.id not in dropped and (r.site or not with_site)])
                 for type_id, rows in lists
             ],
             limit,
+        )
+
+    async def _show_early(
+        self, state: SearchState, index: int, city: str, places: Picked, companies: Picked
+    ) -> None:
+        await early.places_read(
+            state,
+            index,
+            [
+                to_customer(type_id, row, city=city, rank=rank)
+                for rank, (type_id, row) in enumerate(places, start=1)
+            ],
+            [to_lead(type_id, row, city=city) for type_id, row in companies],
         )
 
     async def _ready(self, state: SearchState, city: str, wanted: list[str]) -> UUID | None:

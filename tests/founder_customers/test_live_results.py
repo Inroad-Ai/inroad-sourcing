@@ -5,6 +5,7 @@ them never fails a search."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -95,7 +96,7 @@ async def test_the_best_few_are_decided_and_shown_before_the_rest():
     state, shown = await research(customers, judge, sites=sites)
 
     assert judge.asked == [list(range(1, 9)), list(range(9, 13))]
-    assert len(sites.calls) == 2 and len(sites.calls[0]) == POLICY.first_wave
+    assert len(sites.calls) == 1 and len(sites.calls[0]) == 12
     [early] = shown.lists
     assert [c.name for c in early] == [f"Company{i}" for i in (1, 3, 4, 5, 6, 7, 8)]
     assert [c.rank for c in early] == list(range(1, 8))
@@ -142,6 +143,108 @@ async def test_customers_shown_early_drop_name_only_proof_as_the_final_list_does
     [early] = shown.lists
     assert [p.quote for p in early[0].proof] == ["Hiring a Docker engineer"]
     assert [p.quote for p in state.customers[0].proof] == ["Hiring a Docker engineer"]
+
+
+# --- slow sites do not hold up the first wave -----------------------------------------------
+
+
+class SlowSites(FakeSites):
+    """Reads every site at once, except the slow ones, which wait for `release`."""
+
+    def __init__(self, customers, slow: set[int]) -> None:
+        super().__init__({c.url: page("We run Docker.", c.url) for c in customers})
+        self.slow = slow
+        self.release = asyncio.Event()
+
+    async def read_all(self, urls, *, seconds, on_read=None):
+        self.calls.append(list(urls.values()))
+        found = {n: [self.pages[url]] for n, url in urls.items()}
+        for number in urls:
+            if number not in self.slow:
+                on_read(number, found[number])
+        await self.release.wait()
+        for number in self.slow:
+            on_read(number, found[number])
+        return found
+
+
+class ReleasingJudge(Judge):
+    """Lets the slow sites finish once it has been asked about the first wave."""
+
+    def __init__(self, sites: SlowSites) -> None:
+        super().__init__()
+        self.sites = sites
+        self.blocks: list[str] = []
+
+    async def generate_structured(self, *, system_prompt, source_data, schema):
+        self.blocks.append(source_data)
+        self.sites.release.set()
+        return await super().generate_structured(
+            system_prompt=system_prompt, source_data=source_data, schema=schema
+        )
+
+
+async def test_a_slow_site_moves_to_the_later_wave_and_is_still_read():
+    customers = many(12)
+    sites = SlowSites(customers, slow={2})
+    judge = ReleasingJudge(sites)
+    policy = CustomerSearchPolicy(first_wave_read_seconds=0.01)
+
+    state, shown = await research(customers, judge, policy=policy, sites=sites)
+
+    # The next best customer that was ready takes the slow one's place.
+    assert judge.asked == [[1, 3, 4, 5, 6, 7, 8, 9], [2, 10, 11, 12]]
+    assert "PAGE: not read" not in judge.blocks[1]
+    [early] = shown.lists
+    assert "Company2" not in [c.name for c in early]
+    # The final list is in the same order as when every site was quick.
+    assert [c.name for c in state.customers] == [f"Company{i}" for i in range(1, 13)]
+    assert state.usage["customers_checked"] == 12
+
+
+async def test_the_first_wave_waits_for_enough_sites_to_be_read():
+    customers = many(12)
+    sites = SlowSites(customers, slow=set(range(3, 13)))
+    judge = ReleasingJudge(sites)
+    policy = CustomerSearchPolicy(first_wave_read_seconds=0.01, first_wave_min=3)
+
+    async def release_later() -> None:
+        # Only two are ready at the limit, so the wave waits for more.
+        await asyncio.sleep(0.05)
+        assert judge.asked == []
+        sites.release.set()
+
+    (state, _), _ = await asyncio.gather(
+        research(customers, judge, policy=policy, sites=sites), release_later()
+    )
+
+    assert judge.asked[0] == list(range(1, 9))
+    assert len(state.customers) == 12
+
+
+async def test_the_rest_are_asked_while_the_first_wave_is_still_being_decided():
+    customers = many(12)
+    second_asked = asyncio.Event()
+
+    class SlowFirstAnswer(Judge):
+        async def generate_structured(self, *, system_prompt, source_data, schema):
+            if "CUSTOMER 1 " in source_data:
+                await asyncio.wait_for(second_asked.wait(), timeout=2)
+            else:
+                second_asked.set()
+            return await super().generate_structured(
+                system_prompt=system_prompt, source_data=source_data, schema=schema
+            )
+
+    state, shown = await research(customers, SlowFirstAnswer())
+
+    assert len(state.customers) == 12 and len(shown.lists) == 1
+
+
+async def test_each_wave_is_timed():
+    state, _ = await research(many(12), Judge())
+    assert [t["stage"] for t in state.timings] == ["first_wave_read", "first_wave"]
+    assert all(t["ms"] >= 0 for t in state.timings)
 
 
 # --- the runner -----------------------------------------------------------------------------
