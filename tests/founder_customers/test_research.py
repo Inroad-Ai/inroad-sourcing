@@ -789,3 +789,16 @@ def test_a_company_whose_site_was_not_read_ranks_after_those_that_were():
     )
 
     assert [c.name for c in kept] == ["Read", "Unread"]
+
+
+def test_the_staff_estimate_reaches_the_customer_only_for_a_business():
+    def kept_staff(kind: str, staff: int) -> int:
+        kept, _, _ = verdict_on(
+            Verdict(number=1, keep=True, fit="possible", staff=staff),
+            customer("Acme", kind=kind),
+        )
+        return kept[0].staff
+
+    assert kept_staff("company", 40) == 40
+    assert kept_staff("company", 0) == 0
+    assert kept_staff("community", 40) == 0
