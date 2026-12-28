@@ -6,6 +6,7 @@ from app.domain.llm import LLMCallBudget, StructuredLLMProvider
 from app.pipelines.people_search.core.policy import PeopleSearchPolicy
 from app.pipelines.people_search.core.stage import Stage
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
+from app.pipelines.people_search.steps.employer.stage import EmployerStage
 from app.pipelines.people_search.steps.gates.removed import NamesCheck
 from app.pipelines.people_search.steps.gates.stage import GatesStage
 from app.pipelines.people_search.steps.github.stage import GithubStage
@@ -24,6 +25,7 @@ def default_stages(
     names_check: NamesCheck,
     github: GithubStage | None = None,
     plan_llm: StructuredLLMProvider | None = None,
+    employer: EmployerStage | None = None,
 ) -> list[Stage]:
     """`plan_llm` is the plan's own provider, on its own budget; without one
     the plan shares `llm`."""
@@ -35,4 +37,6 @@ def default_stages(
     if github is not None:
         stages.append(github)
     stages.append(GatesStage(policy, names_check))
+    if employer is not None:
+        stages.append(employer)
     return stages

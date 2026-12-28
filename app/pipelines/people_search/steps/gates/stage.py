@@ -89,11 +89,15 @@ class GatesStage:
                 continue
             checked[key] = person
 
+        # Everyone wanted is from one employer: enough to choose from after some left.
+        per_org_limit = (
+            self._policy.max_employer_checks if brief.employer else self._policy.max_per_org
+        )
         per_org: Counter[str] = Counter()
         kept: list[FoundPerson] = []
         for person in checked.values():
             org = (person.org_domain or person.org or "").lower().strip()
-            if org and per_org[org] >= self._policy.max_per_org:
+            if org and per_org[org] >= per_org_limit:
                 removed["too_many_from_org"] += 1
                 continue
             if len(kept) == self._policy.max_people_per_round:

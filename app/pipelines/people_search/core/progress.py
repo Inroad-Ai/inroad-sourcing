@@ -19,6 +19,7 @@ LABELS = {
     "pages": "Reading pages",
     "github": "Looking for developers on GitHub",
     "gates": "Checking people",
+    "employer": "Checking they still work there",
 }
 
 
