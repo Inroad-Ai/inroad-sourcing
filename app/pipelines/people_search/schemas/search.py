@@ -20,6 +20,15 @@ ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 SourceKind = Literal["company_site", "event", "article", "list", "github"]
 
 
+class Employer(BaseModel):
+    """The one company the people searched for must still work at."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: ShortText
+    domain: ShortText
+
+
 class PeopleSearchBrief(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -31,6 +40,8 @@ class PeopleSearchBrief(BaseModel):
     skip_domains: list[ShortText] = Field(default_factory=list, max_length=50)
     round: int = Field(default=0, ge=0, le=2)
     plan: SearchPlan | None = None
+    # Set: each person found is looked up once more, and dropped when they left it.
+    employer: Employer | None = None
 
     @model_validator(mode="after")
     def _check(self) -> PeopleSearchBrief:
@@ -82,6 +93,8 @@ class FoundPerson(BaseModel):
     context: str | None = None
     # None means not known, never "no".
     open_to_talk: OpenToTalk | None = None
+    # Only for a search with an employer: whether a page shows them there now.
+    at_employer: Literal["current", "unclear"] | None = None
     links: PersonLinks = Field(default_factory=PersonLinks)
     sources: list[PersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)

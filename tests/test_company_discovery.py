@@ -881,6 +881,16 @@ async def test_policy_bounds_query_searches_and_proofs():
     assert len(boards.scanned) == 3
 
 
+async def test_a_deep_request_proves_and_returns_more():
+    hits = [SearchHit(f"https://jobs.ashbyhq.com/co{i}", f"Co{i}") for i in range(8)]
+    policy = DiscoveryPolicy(max_candidates_to_prove=3, max_candidates_to_prove_deep=6)
+    for asked, scanned in ((2, 3), (15, 3), (60, 6)):
+        boards = FakeBoards({f"co{i}": [_job("1", "Backend Engineer")] for i in range(8)})
+        service, _ = _service({'"Backend Engineer"': hits}, boards=boards, policy=policy)
+        await service.run(DiscoveryRequest(roles=ROLES, max_candidates=asked))
+        assert len(boards.scanned) == scanned
+
+
 async def test_name_searches_are_capped_per_run():
     hits = [
         SearchHit(f"https://jobs.lever.co/co{i}", f"Co{i}corp - Backend Engineer") for i in range(5)

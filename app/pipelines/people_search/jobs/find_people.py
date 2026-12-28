@@ -40,6 +40,7 @@ from app.pipelines.people_search.core.steps import default_stages
 from app.pipelines.people_search.db import people_search as search_db
 from app.pipelines.people_search.schemas.search import FoundPerson, PeopleSearchBrief
 from app.pipelines.people_search.shared.founder_helpers import PageReads, WebSearch
+from app.pipelines.people_search.steps.employer.stage import EmployerStage
 from app.pipelines.people_search.steps.github.stage import FETCH_POLICY, GithubStage
 from app.services import people_api, web_pool
 
@@ -100,7 +101,9 @@ def _github_fetcher() -> SafeFetcher | None:
     return SafeFetcher(FETCH_POLICY, extra_headers=headers)
 
 
-def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, list[Closable]]:
+def _pipeline(
+    round_: int, redis: Any = None, *, check_employer: bool = False
+) -> tuple[PeopleSearchPipeline, list[Closable]]:
     """Looked up at call time so tests can swap it. Budgets are per round, so
     credits never pass the round's cap."""
     policy = DEFAULT_PEOPLE_SEARCH_POLICY
@@ -130,6 +133,17 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         closables.append(github_fetcher)
         github = GithubStage(github_fetcher, policy)
         meters.append(github)
+    employer = None
+    if check_employer:
+        check_budget = OlostepCallBudget(policy.max_employer_checks)
+        check_client = _olostep(check_budget, redis)
+        look_up = None
+        if check_client is not None:
+            closables.append(check_client)
+            look_up = WebSearch(check_client, check_budget, cache)
+            meters.append(look_up)
+        check_llm = _llm(LLMCallBudget(policy.max_employer_llm_calls))
+        employer = EmployerStage(look_up, check_llm, policy)
     stages = default_stages(
         llm=llm,
         llm_budget=llm_budget,
@@ -139,6 +153,7 @@ def _pipeline(round_: int, redis: Any = None) -> tuple[PeopleSearchPipeline, lis
         names_check=_unsuppressed,
         github=github,
         plan_llm=plan_llm,
+        employer=employer,
     )
     pipeline = PeopleSearchPipeline(
         stages, llm_budget=llm_budget, meters=meters, plan_budget=plan_budget
@@ -180,7 +195,7 @@ async def find_people(ctx: dict[str, Any], search_id: str) -> None:
 
     brief = PeopleSearchBrief.model_validate(claim.brief)
     redis = ctx.get("redis")
-    pipeline, closables = _pipeline(brief.round, redis)
+    pipeline, closables = _pipeline(brief.round, redis, check_employer=brief.employer is not None)
 
     async def report(event: dict[str, Any]) -> None:
         if redis is not None:
