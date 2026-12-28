@@ -16,6 +16,7 @@ from app.db.funding_rounds import has_active_source
 from app.models.domain_job_board import DomainJobBoard
 from app.models.funding_round import FundingRound
 from app.models.job_posting import JobPosting
+from app.pipelines.industry_explore.core import facts
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,32 @@ async def rounds(db: AsyncSession, *, domains: Sequence[str], since: date) -> li
         .order_by(FundingRound.announced_on.desc())
     )
     return [RoundRow(**row._asdict()) for row in rows]
+
+
+async def all_rounds(
+    db: AsyncSession, *, domains: Sequence[str]
+) -> dict[str, list[facts.RoundFact]]:
+    """Every backed round for each domain, newest first, for the latest-money
+    fact on a company card. Unlike `rounds`, it has no date floor, so a round
+    from any year still counts as the company's money."""
+    if not domains:
+        return {}
+    rows = await db.execute(
+        select(
+            FundingRound.domain,
+            FundingRound.announced_on,
+            FundingRound.amount_usd,
+            FundingRound.stage,
+        )
+        .where(FundingRound.domain.in_(list(domains)), has_active_source())
+        .order_by(FundingRound.domain, FundingRound.announced_on.desc())
+    )
+    found: dict[str, list[facts.RoundFact]] = {}
+    for domain, announced_on, amount_usd, stage in rows:
+        found.setdefault(domain, []).append(
+            facts.RoundFact(announced_on=announced_on, amount_usd=amount_usd, stage=stage)
+        )
+    return found
 
 
 async def recent_posts(

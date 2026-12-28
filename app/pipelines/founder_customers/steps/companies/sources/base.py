@@ -40,6 +40,11 @@ class LeadContext:
     plan: SearchPlan = field(default_factory=SearchPlan)
     # Waits for the competitor searches' turns; a web search source awaits it first.
     web_turn: Callable[[], Awaitable[None]] = field(default=_go_now)
+    # False while the competitor stage still runs.
+    competitors_known: Callable[[], bool] = field(default=lambda: True)
+    # Shows finds before the source has finished (core/early.py); None when the
+    # early list is off.
+    show_early: Callable[[list[Lead]], Awaitable[None]] | None = None
 
 
 class LeadSource(Protocol):

@@ -16,6 +16,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Protocol
 from uuid import UUID
 
@@ -55,6 +56,10 @@ class CompanyStaff:
         return bool(self.staff) or self.shared_inbox
 
 
+# Told about one company as soon as it was looked up, or left out (None).
+OnCompany = Callable[[int, "CompanyStaff | None"], None]
+
+
 class PeopleReader(Protocol):
     """Reads the people of each company by number."""
 
@@ -62,10 +67,18 @@ class PeopleReader(Protocol):
     def available(self) -> bool: ...
 
     async def read_all(
-        self, domains: Mapping[int, str], *, seconds: float
+        self, domains: Mapping[int, str], *, seconds: float, on_read: OnCompany | None = None
     ) -> dict[int, CompanyStaff]: ...
 
     def usage(self) -> dict[str, int]: ...
+
+
+def _staff_from(task: asyncio.Task[CompanyStaff | None]) -> CompanyStaff | None:
+    return None if task.cancelled() or task.exception() else task.result()
+
+
+def _tell(on_read: OnCompany, number: int, task: asyncio.Task[CompanyStaff | None]) -> None:
+    on_read(number, _staff_from(task))
 
 
 def people_enabled() -> bool:
@@ -133,7 +146,7 @@ class PeopleCollector:
         return CompanyPeopleService(session_factory=self._sessions, keyring=load_keyring(settings))
 
     async def read_all(
-        self, domains: Mapping[int, str], *, seconds: float
+        self, domains: Mapping[int, str], *, seconds: float, on_read: OnCompany | None = None
     ) -> dict[int, CompanyStaff]:
         """The people of each company within `seconds` for all, the best
         ranked first, a few at a time. A slow or broken company costs only
@@ -141,12 +154,18 @@ class PeopleCollector:
         gate = asyncio.Semaphore(self._policy.people_at_once)
         wanted = {n: d for n, d in sorted(domains.items()) if self._worth_reading(d)}
         self.skipped += len(domains) - len(wanted)
+        if on_read is not None:
+            for number in domains.keys() - wanted.keys():
+                on_read(number, None)
 
         async def one(domain: str) -> CompanyStaff | None:
             async with gate:
                 return await self._company(domain)
 
         tasks = {number: asyncio.create_task(one(domain)) for number, domain in wanted.items()}
+        if on_read is not None:
+            for number, task in tasks.items():
+                task.add_done_callback(partial(_tell, on_read, number))
         if not tasks:
             return {}
         try:
@@ -157,7 +176,7 @@ class PeopleCollector:
         await asyncio.gather(*tasks.values(), return_exceptions=True)
         found: dict[int, CompanyStaff] = {}
         for number, task in tasks.items():
-            result = None if task.cancelled() or task.exception() else task.result()
+            result = _staff_from(task)
             if result is not None:
                 found[number] = result
         self.companies += len(found)

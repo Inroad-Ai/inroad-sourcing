@@ -132,6 +132,9 @@ class DiscoveryPolicy:
     # Candidates read and proven per run: each costs a board scan, and a
     # name search plus site pages when the board does not name its owner.
     max_candidates_to_prove: int = 24
+    # A request for more than `deep_above` companies has more proven, up to this.
+    deep_above: int = 15
+    max_candidates_to_prove_deep: int = 48
     # Name searches are the dearest proof and the least productive (6 of 8
     # calls per profile, most still unproven, 2026-10-31): the free proofs
     # run first, and only this many names are searched per run.

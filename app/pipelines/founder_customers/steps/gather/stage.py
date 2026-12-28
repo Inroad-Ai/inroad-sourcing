@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import Sequence
 
+from app.pipelines.founder_customers.core import early
 from app.pipelines.founder_customers.core.stage import Stage
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.shared.ranking import in_turns
@@ -39,6 +40,7 @@ class GatherStage:
                 extra={"extra_fields": {"stage": stage.name, "error": type(exc).__name__}},
             )
             state.notes.append(FAILED_NOTE.format(name=stage.name))
+        await early.gathered(state, stage.name)
         state.timings.append(
             {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
         )

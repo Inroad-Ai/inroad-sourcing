@@ -184,7 +184,7 @@ class CompanyDiscoveryService:
         ordered = sorted(
             found.values(),
             key=lambda c: (c.source is not CandidateSource.INDEX, -len(c.evidence)),
-        )[: self._policy.max_candidates_to_prove]
+        )[: self._to_prove(request)]
         # Live jobs come proven, so they take no proof slots.
         outcomes = await self._proof.prove(
             [*ordered, *live],
@@ -220,6 +220,12 @@ class CompanyDiscoveryService:
             warnings=self._warnings,
             timings=self.timings.stages,
         )
+
+    def _to_prove(self, request: DiscoveryRequest) -> int:
+        policy = self._policy
+        if request.max_candidates <= policy.deep_above:
+            return policy.max_candidates_to_prove
+        return min(request.max_candidates, policy.max_candidates_to_prove_deep)
 
     async def _merge_index(
         self, request: DiscoveryRequest, found: dict[str, Candidate], excluded: set[str]

@@ -25,6 +25,18 @@ class SourceRef(BaseModel):
     url: str | None = None
 
 
+class LatestFunding(BaseModel):
+    """A company's most recent public funding round. The amount is null when
+    the round is known but its size is not."""
+
+    amount_usd: int | None = None
+    announced_on: date
+    stage: str | None = None
+    # True when this is the only round we know of ("First money in July"),
+    # false when an earlier one exists ("Raised in May").
+    is_first: bool = False
+
+
 class Company(BaseModel):
     domain: str
     name: str
@@ -35,6 +47,10 @@ class Company(BaseModel):
     one_line: str | None = None
     quote: str
     quote_url: str | None = None
+    # How it charges, in the page's exact words, when the page says it; the
+    # URL is the page the words were read from.
+    charge: str | None = None
+    charge_url: str | None = None
     sources: list[SourceRef] = Field(default_factory=list)
     # Job titles and skills from its open posts (rules, no model): For you
     # and "Where software people fit" are computed from these in inroad-api.
@@ -44,6 +60,12 @@ class Company(BaseModel):
     software_posts: list[SoftwareRole] = Field(default_factory=list, exclude=True)
     funding_rounds_12m: int = 0
     hiring_posts_90d: int = 0
+    # The card facts (core/facts.py), read from register leads and the funding
+    # index. Each is null when no source carries it, never a guess.
+    founded_year: int | None = None
+    team_size: int | None = None
+    country: str | None = None
+    latest_funding: LatestFunding | None = None
 
 
 class SubIndustryCounts(BaseModel):
@@ -52,6 +74,11 @@ class SubIndustryCounts(BaseModel):
     companies: int
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
+    # Of these companies, how many we know a start year for (the honest
+    # denominator), and how many started this year or last year. Both read
+    # from our own data, so they are a real count, never "not known yet".
+    known_year: int = 0
+    started_recent: int = 0
 
 
 class Counts(BaseModel):
@@ -60,6 +87,10 @@ class Counts(BaseModel):
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
     by_sub_industry: list[SubIndustryCounts]
+    # Across the whole industry: companies with a known start year, and
+    # companies that started this year or last year.
+    known_year: int = 0
+    started_recent: int = 0
     sources_note: str
     read_on: date
 

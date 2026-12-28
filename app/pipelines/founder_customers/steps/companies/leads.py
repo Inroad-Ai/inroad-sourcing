@@ -20,6 +20,11 @@ from app.pipelines.founder_customers.core.removed import (
     REMOVED_NOT_COMPANY,
     REMOVED_OWN,
 )
+from app.pipelines.founder_customers.schemas.customer_search import (
+    FoundCustomer,
+    FoundWith,
+    Proof,
+)
 from app.pipelines.founder_customers.shared.site_lists import NOT_COMPETITOR_DOMAINS
 from app.pipelines.founder_customers.shared.text import domain_of, name_key
 
@@ -275,6 +280,25 @@ def why(candidate: Candidate) -> str:
     if candidate.funded:
         parts.append("Raised funding in the last year.")
     return " ".join(parts) or NOTHING_KNOWN
+
+
+def to_customer(candidate: Candidate, rank: int, *, max_found_with: int) -> FoundCustomer:
+    return FoundCustomer(
+        kind="company",
+        name=candidate.name or candidate.domain or candidate.key,
+        url=f"https://{candidate.domain}" if candidate.domain else None,
+        customer_type=candidate.customer_type,
+        why=why(candidate),
+        rank=rank,
+        proof=[Proof(quote=p.quote, url=p.url, date=p.date) for p in candidate.proofs],
+        found_by=sorted(candidate.sources),
+        found_with=[
+            FoundWith(source=source, query=query)
+            for source, query in candidate.found_with[:max_found_with]
+        ],
+        address=candidate.address,
+        phone=candidate.phone,
+    )
 
 
 _STOP_WORDS = frozenset(

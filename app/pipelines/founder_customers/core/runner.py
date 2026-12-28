@@ -7,7 +7,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol
 
 from app.domain.llm import LLMCallBudget
-from app.pipelines.founder_customers.core import progress
+from app.pipelines.founder_customers.core import early, progress
+from app.pipelines.founder_customers.core.policy import (
+    DEFAULT_CUSTOMER_SEARCH_POLICY,
+    CustomerSearchPolicy,
+)
 from app.pipelines.founder_customers.core.stage import Stage
 from app.pipelines.founder_customers.core.state import Preview, SearchState
 from app.pipelines.founder_customers.schemas.customer_search import (
@@ -40,7 +44,9 @@ class CustomerSearchPipeline:
         *,
         llm_budget: LLMCallBudget | None = None,
         meters: Sequence[UsageMeter] = (),
+        policy: CustomerSearchPolicy = DEFAULT_CUSTOMER_SEARCH_POLICY,
     ) -> None:
+        self._early_list_size = policy.early_list_size
         self._stages = list(stages)
         self._llm_budget = llm_budget
         self._meters = list(meters)
@@ -52,8 +58,10 @@ class CustomerSearchPipeline:
         on_customers: CustomersReport | None = None,
     ) -> SearchState:
         state = SearchState(brief=brief)
+        first_live: list[float] = []
         if on_customers is not None:
-            state.preview = _preview(state, on_customers)
+            state.preview = _preview(state, on_customers, time.perf_counter(), first_live)
+            state.early.size = self._early_list_size
         if not self._stages:
             state.notes.append(NO_STAGES_NOTE)
 
@@ -74,6 +82,14 @@ class CustomerSearchPipeline:
             else:
                 await self._stage(stages[i], state, report)
                 i += 1
+        if first_live:
+            state.timings.append(
+                {
+                    "stage": "first_live",
+                    "ms": round(first_live[0] * 1000),
+                    "first_live_seconds": round(first_live[0], 1),
+                }
+            )
         if self._llm_budget is not None:
             state.usage.update(
                 llm_calls=self._llm_budget.calls,
@@ -130,6 +146,7 @@ class CustomerSearchPipeline:
             finally:
                 state.competitors_searched.set()
                 state.competitors_known.set()
+            await early.refresh(state)
 
         tasks = [asyncio.create_task(find()), asyncio.create_task(self._stage(then, state, report))]
         try:
@@ -141,10 +158,16 @@ class CustomerSearchPipeline:
             raise
 
 
-def _preview(state: SearchState, on_customers: CustomersReport) -> Preview:
+def _preview(
+    state: SearchState, on_customers: CustomersReport, started: float, first_live: list[float]
+) -> Preview:
+    """Notes in `first_live` how long the first shown customer took."""
+
     async def show(customers: list[FoundCustomer]) -> None:
         try:
             await on_customers(with_routes(customers, state.pages))
+            if customers and not first_live:
+                first_live.append(time.perf_counter() - started)
         except Exception:  # noqa: BLE001 - showing early customers never fails a search
             logger.warning("customer_search.preview_failed")
 

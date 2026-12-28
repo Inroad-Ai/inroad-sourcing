@@ -174,6 +174,12 @@ class FoundCustomer(BaseModel):
     address: str | None = None
     phone: str | None = None
     contact: ContactRoute = Field(default_factory=ContactRoute)
+    # How many people work there, as the deciding model estimates it, not read
+    # from a page. 0 when unknown.
+    staff: int = 0
+    # Only in the list of a running search: found by a search, not yet
+    # researched or decided (core/early.py). Never true in a stored result.
+    checking: bool = False
 
 
 class CustomerSearchResult(BaseModel):

@@ -24,9 +24,10 @@ def decide(
     held_runs: int = 0,
     release_after_runs: int | None = None,
 ) -> tuple[bool, str | None]:
-    """(publish, hold_reason). With `first_version_min_companies` (an
-    industry a person asked for) a first version goes live by itself once it
-    has that many companies, and waits for more otherwise. A total that was
+    """(publish, hold_reason). With `first_version_min_companies` (the
+    publish step always passes it) a first version goes live by itself once
+    it has that many companies, and is held for more otherwise. Without it,
+    a first version is always held. A total that was
     under `hold_min_total` never holds. `held_runs` is how many refreshes
     since the last published one were held for a fall; with
     `release_after_runs`, the run that would be that many-th hold publishes."""
