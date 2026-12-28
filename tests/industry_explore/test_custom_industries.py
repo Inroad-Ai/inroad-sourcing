@@ -214,6 +214,21 @@ async def test_asking_finds_ours_or_defines_and_builds_once(db_session, stored_i
     assert unknown.state == "unknown"
 
 
+async def test_asking_again_retries_a_failed_first_build_of_ours(
+    db_session, stored_industries, jobs_on
+):
+    row, _ = await refresh_db.create_or_get(
+        db_session, industry_slug="health-tech", run_date=date.today()
+    )
+    row.status = "failed"
+    await db_session.commit()
+    redis = Redis()
+    asked = await industry_requests.request_industry(
+        db_session, words="Health Tech", redis=redis, model=model_step()
+    )
+    assert (asked.status, redis.jobs) == ("existing", [job.JOB_NAME])
+
+
 async def test_non_industries_and_the_daily_cap(db_session, jobs_on, monkeypatch):
     redis, calls = Redis(), []
     no = DESIGN.model_copy(update={"is_industry": False})
