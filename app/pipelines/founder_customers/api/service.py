@@ -15,7 +15,7 @@ from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
-from app.pipelines.founder_customers.core import live, progress
+from app.pipelines.founder_customers.core import cancel, live, progress
 from app.pipelines.founder_customers.core.policy import (
     CUSTOMER_SEARCH_JOB_NAME,
     customer_search_job_id,
@@ -38,6 +38,10 @@ _DISABLED = AppError("customer_search_disabled", "Customer search is turned off.
 _QUOTA_UNAVAILABLE = AppError(
     "quota_unavailable", "Request quotas cannot be checked right now.", status_code=503
 )
+_CANNOT_STOP = AppError(
+    "customer_search_not_stoppable", "The search cannot be stopped right now.", status_code=503
+)
+_UNFINISHED = (ResearchRunStatus.pending, ResearchRunStatus.running)
 
 
 async def enforce_quota(quota: CallerQuota | None, caller: ServiceCaller) -> None:
@@ -94,6 +98,23 @@ async def start_search(
             "extra_fields": {"search": str(search.id), "caller": caller.service, "created": created}
         },
     )
+    return to_result(search)
+
+
+async def cancel_search(
+    db: AsyncSession, *, caller: ServiceCaller, search_id: UUID
+) -> CustomerSearchResult:
+    """Asks a queued or running search to stop, so it spends nothing more. It
+    ends soon after. A finished search is returned as it is."""
+    search = await search_db.get_for_caller(db, caller_service=caller.service, search_id=search_id)
+    if search is None:
+        raise _NOT_FOUND
+    if ResearchRunStatus(search.status) in _UNFINISHED:
+        try:
+            await cancel.request(get_redis_pool(), str(search.id))
+        except Exception:
+            logger.warning("customer_search.cancel_unavailable")
+            raise _CANNOT_STOP from None
     return to_result(search)
 
 

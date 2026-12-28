@@ -158,6 +158,7 @@ class CustomerSearchErrorCode(StrEnum):
     DISPATCH_FAILED = "dispatch_failed"
     DISPATCH_LOST = "dispatch_lost"
     UNEXPECTED_ERROR = "unexpected_error"
+    STOPPED = "stopped"
 
 
 CUSTOMER_SEARCH_ERROR_MESSAGES = {
@@ -167,6 +168,7 @@ CUSTOMER_SEARCH_ERROR_MESSAGES = {
     CustomerSearchErrorCode.DISPATCH_FAILED: "The search could not be queued.",
     CustomerSearchErrorCode.DISPATCH_LOST: "The search was queued but never started.",
     CustomerSearchErrorCode.UNEXPECTED_ERROR: "The search failed unexpectedly.",
+    CustomerSearchErrorCode.STOPPED: "The search was stopped.",
 }
 
 
