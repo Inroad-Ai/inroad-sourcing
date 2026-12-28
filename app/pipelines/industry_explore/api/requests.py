@@ -17,6 +17,7 @@ from app.pipelines.industry_explore.core.industry_list import Industry
 from app.pipelines.industry_explore.core.policy import DEFAULT_POLICY
 from app.pipelines.industry_explore.db import definitions as definitions_db
 from app.pipelines.industry_explore.db import refresh as refresh_db
+from app.pipelines.industry_explore.jobs.refresh_industries import start_one
 from app.pipelines.industry_explore.jobs.seed_industry import start_seed
 from app.pipelines.industry_explore.schemas.answers import DefineAnswer
 from app.pipelines.industry_explore.schemas.package import IndustryRequestOut, IndustryStatusOut
@@ -51,10 +52,23 @@ def define_model() -> ModelStep:
     )
 
 
-async def _existing(redis: Any, slug: str, name: str, *, custom: bool) -> IndustryRequestOut:
+async def _existing(
+    db: AsyncSession, redis: Any, slug: str, name: str, *, custom: bool
+) -> IndustryRequestOut:
     if custom:
         await start_seed(redis, slug)
+    elif await _failed_before_publishing(db, slug):
+        # One of ours is built by the daily refresh, but a person asking again
+        # after its first build failed should not wait a day for the next try.
+        await start_one(redis, slug, retry_failed=True)
     return IndustryRequestOut(status="existing", slug=slug, name=name)
+
+
+async def _failed_before_publishing(db: AsyncSession, slug: str) -> bool:
+    if await refresh_db.latest_published(db, industry_slug=slug) is not None:
+        return False
+    last = await refresh_db.latest(db, industry_slug=slug)
+    return last is not None and last.status == "failed"
 
 
 def _matched(key: str, slug: str, via: str) -> None:
@@ -152,7 +166,7 @@ async def request_industry(
     if isinstance(found, IndustryRequestOut):
         return found
     if isinstance(found, Industry):
-        return await _existing(redis, found.slug, found.name, custom=found.custom)
+        return await _existing(db, redis, found.slug, found.name, custom=found.custom)
     row = await definitions_db.create(db, values=found, max_new_per_day=MAX_NEW_PER_DAY)
     if row is None:
         return IndustryRequestOut(status="daily_limit")
@@ -175,7 +189,7 @@ async def _in_place(
     asked_as = f"{key} in {place.lower()}"
     asked = await definitions_db.by_asked(db, asked_as)
     if asked is not None:
-        return await _existing(redis, asked.slug, asked.name, custom=True)
+        return await _existing(db, redis, asked.slug, asked.name, custom=True)
     known = [i for i in await definitions_db.open_industries(db) if i.location is None]
     base = await _resolve(db, key, known, model, allow_new=allow_new)
     if isinstance(base, IndustryRequestOut):
