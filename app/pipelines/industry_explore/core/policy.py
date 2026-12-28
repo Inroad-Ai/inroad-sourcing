@@ -70,8 +70,8 @@ class IndustryRefreshPolicy:
     # Packages kept per industry: the newest published versions. Older ones
     # keep their row and totals, not the package.
     packages_kept: int = 5
-    # An industry a person asked for goes live with no one approving it, so
-    # its first version needs at least this many sorted, quoted companies.
+    # A first version goes live with no one approving it, so it needs at
+    # least this many sorted, quoted companies (fewer is held).
     custom_first_publish_min_companies: int = 5
     # Seeding a new industry, once: Olostep searches (about 15 credits each)
     # and the most companies one Wikidata query returns.

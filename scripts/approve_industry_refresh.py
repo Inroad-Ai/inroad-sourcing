@@ -1,6 +1,8 @@
-"""Publishes a held industry refresh after a person has read it (the first
-version of an industry always waits for this, and so does a package whose
-totals dropped below half). Usage:
+"""Publishes a held industry refresh after a person has read it. A refresh
+is held in two cases only. Its first version has fewer than 5 companies (it
+publishes by itself once a refresh has 5). Or a total of at least 10 fell
+below half of the last published one (it publishes by itself if the fall is
+still there on the third refresh in a row). Usage:
 
     uv run python scripts/approve_industry_refresh.py <refresh_id>
     uv run python scripts/approve_industry_refresh.py --list

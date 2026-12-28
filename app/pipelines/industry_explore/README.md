@@ -12,18 +12,19 @@ Off unless `INDUSTRY_EXPLORE_ENABLED=true`; every job re-checks it.
 | 3 Sort | Model reads 15-20 companies per call; code accepts only a listed industry with a quote found in the text; one label per company shared by every industry, redone only when its text changes | `steps/sort/` |
 | 4a Count | Companies, funding rounds (12 months) and hiring posts (90 days) per sub-industry; a source never filled is `null` ("not known yet"), not 0; software roles and role words per company | `steps/count/` |
 | 4b Moving | Funding rounds and hiring days for all companies; already collected company news for today's watch list (busiest 30 + 30 in turns); stable keys, date it happened, proof strength | `steps/moving/` |
-| 4c People | Founders named on YC pages (checked against the same suppression and erasure ledger as the site read); investors whose own portfolio page lists companies here; founders and leaders from company sites through `people_api` (suppression and opt-outs apply, watch list only, only while people reads are on). Never a contact channel. Communities come from a hand-picked list | `steps/people/`, `core/hand_picked.py` |
+| 4c People | Founders named on YC pages (checked against the same suppression and erasure ledger as the site read); investors whose own portfolio page lists companies here; founders and leaders from company sites through `people_api` (suppression and opt-outs apply, watch list only, only while people reads are on). Never a contact channel. Communities come from the reviewed list on the industry row | `steps/people/`, `db/definitions.py` |
 | 5 Problems | Only new or changed companies go to the model, with the known problems listed; code checks companies in = companies out; slugs never change; <3 companies = "Other problems"; unclear after one retry = "not known yet"; a fixed "where software people fit" sentence from hiring counts | `steps/problems/` |
 | 6 Primer | Numbered sources only; a sentence with no real source, or a number its sources lack, is dropped; rewritten weekly or when shared problems change; a bad one keeps the last good one | `steps/primer/` |
-| 7 Publish | Package + totals; the first version of an industry waits for a person; later ones are held only if a total of at least 10 drops below half, and a fall still there on the third refresh in a row publishes by itself; only the newest 5 versions (and the newest held one) keep their package | `steps/publish/`, `scripts/approve_industry_refresh.py` |
+| 7 Publish | Package + totals; a first version publishes by itself once it has 5 companies (fewer is held); later ones are held only if a total of at least 10 drops below half, and a fall still there on the third refresh in a row publishes by itself; only the newest 5 versions (and the newest held one) keep their package | `steps/publish/`, `scripts/approve_industry_refresh.py` |
 
 Each model step has its own call budget (`core/steps.py:model_steps`), so
-sorting can never spend what the primer needs. The industry list (the six
-of PDF 10) and its hint words are in `core/industry_list.py`; only climate
-tech is open. A company known only from the company file is shown once its
+sorting can never spend what the primer needs. The industries and their hint
+words are rows in `industry_definitions` (`db/definitions.py`; none is named in
+code, `core/industry_list.py` only holds their shape); the daily refresh covers
+the rows marked open. A company known only from the company file is shown once its
 own site was opened. Course links for "Go deeper" and communities are
-hand-picked per industry in `core/hand_picked.py` (empty until someone picks
-them; an empty list hides that part of the page).
+reviewed by a person and stored on each industry row (empty until someone
+adds them; an empty list hides that part of the page).
 
 An industry a person asks for (`POST /v1/industries/requests`) is matched
 for free first; the model is asked only when a new industry could still be
