@@ -173,6 +173,31 @@ def test_a_cut_quote_is_still_the_same_words():
     assert quote_found(cut(quote, 20), quote)
 
 
+def test_a_charge_line_is_kept_only_when_its_words_are_in_the_text():
+    answer = SortAnswer(
+        labels=[
+            SortLabel(
+                number=1,
+                industry="climate-tech",
+                sub_industry="energy-storage",
+                quote="builds batteries for solar farms",
+                charge="batteries for solar farms",
+            ),
+            SortLabel(
+                number=3,
+                industry="climate-tech",
+                quote="Made sells cloud storage",
+                charge="charges ninety nine a month",  # not in Made's own text
+            ),
+        ]
+    )
+    rows, _ = labels_from(answer, sort_batch(), policy=POLICY, model="m", allowed=core_seed.BY_SLUG)
+    by_domain = {row["domain"]: row for row in rows}
+    assert by_domain["volt.io"]["charge"] == "batteries for solar farms"
+    assert by_domain["made.io"]["verdict"] == "accepted"
+    assert by_domain["made.io"]["charge"] is None
+
+
 # --- step 4: rules -----------------------------------------------------------
 
 

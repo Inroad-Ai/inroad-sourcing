@@ -47,6 +47,10 @@ class Company(BaseModel):
     one_line: str | None = None
     quote: str
     quote_url: str | None = None
+    # How it charges, in the page's exact words, when the page says it; the
+    # URL is the page the words were read from.
+    charge: str | None = None
+    charge_url: str | None = None
     sources: list[SourceRef] = Field(default_factory=list)
     # Job titles and skills from its open posts (rules, no model): For you
     # and "Where software people fit" are computed from these in inroad-api.

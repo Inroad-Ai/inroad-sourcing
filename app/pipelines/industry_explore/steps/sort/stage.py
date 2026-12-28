@@ -161,6 +161,8 @@ class SortStage:
                     one_line=label.one_line,
                     quote=label.quote or "",
                     quote_url=label.quote_url,
+                    charge=label.charge,
+                    charge_url=label.quote_url if label.charge else None,
                     sources=[SourceRef.model_validate(s) for s in company.sources],
                 )
                 for label, company in pairs

@@ -68,6 +68,8 @@ class IndustryLabel(Base):
     one_line: Mapped[str | None] = mapped_column(Text, nullable=True)
     quote: Mapped[str | None] = mapped_column(Text, nullable=True)
     quote_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The company's own words on how it charges, when its page says it.
+    charge: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str | None] = mapped_column(Text, nullable=True)
     labeled_at: Mapped[datetime] = mapped_column(
