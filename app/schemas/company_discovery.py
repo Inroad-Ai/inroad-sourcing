@@ -46,7 +46,8 @@ class CompanyDiscoveryRequest(BaseModel):
     onsite: bool = False
     relocation: bool = False
     relocation_places: list[str] = Field(default_factory=list, max_length=8)
-    max_candidates: int = Field(default=10, ge=1, le=15)
+    # More for a caller who has seen the best ones already.
+    max_candidates: int = Field(default=10, ge=1, le=60)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
     @field_validator("roles")

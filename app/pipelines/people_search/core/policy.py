@@ -61,6 +61,11 @@ class PeopleSearchPolicy:
     max_github_searches: int = 2
     max_github_profiles: int = 10
     max_context_chars: int = 1000
+    # A search about one employer: people looked up by name, one search each,
+    # and one model call each, on budgets of their own.
+    max_employer_checks: int = 5
+    max_results_per_check: int = 10
+    max_employer_llm_calls: int = 8
 
     def __post_init__(self) -> None:
         for searches, reads, cap in (
