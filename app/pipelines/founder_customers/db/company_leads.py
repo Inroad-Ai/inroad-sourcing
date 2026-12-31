@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from uuid import UUID
 
 from sqlalchemy import Text, cast, func, literal, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.funding_rounds import has_active_source
+from app.db.funding_rounds import has_active_source, sources_for
 from app.domain.signal_lifecycle import SignalLifecycleStatus
 from app.models.company_signal import CompanySignal
 from app.models.domain_job_board import DomainJobBoard
@@ -26,6 +27,7 @@ from app.models.register_discovery import RegisterDiscovery
 from app.models.signal_evidence import SignalEvidence
 from app.models.signal_source_item import SignalSourceItem
 from app.models.signal_source_revision import SignalSourceRevision
+from app.pipelines.founder_customers.schemas.customer_search import FoundFunding
 
 HN_HIRING = "hn_hiring"
 HIRING_ANNOUNCEMENT = "hiring_announcement"
@@ -200,17 +202,58 @@ async def described_as(db: AsyncSession, *, domains: list[str], words: list[str]
     return {d for (d,) in await db.execute(statement) if d}
 
 
-async def funded(db: AsyncSession, *, domains: list[str], since: date) -> set[str]:
-    """Of `domains`, those with a funding round since `since` that an active
-    report still backs (the funding index's own rule)."""
+async def latest_rounds(db: AsyncSession, *, domains: list[str]) -> dict[str, FoundFunding]:
+    """The newest funding round of each of `domains` that an active report
+    still backs (the funding index's own rule), with that report's page."""
     if not domains:
-        return set()
-    statement = select(FundingRound.domain).where(
-        FundingRound.domain.in_(domains),
-        FundingRound.announced_on >= since,
-        has_active_source(),
+        return {}
+    statement = (
+        select(
+            FundingRound.id,
+            FundingRound.domain,
+            FundingRound.stage,
+            FundingRound.amount_usd,
+            FundingRound.announced_on,
+        )
+        .where(FundingRound.domain.in_(domains), has_active_source())
+        .distinct(FundingRound.domain)
+        .order_by(FundingRound.domain, FundingRound.announced_on.desc(), FundingRound.id.desc())
     )
-    return {d for (d,) in await db.execute(statement)}
+    rows = (await db.execute(statement)).all()
+    pages: dict[UUID, str] = {}
+    for source in await sources_for(db, round_ids=[row.id for row in rows]):
+        if source.url:
+            pages.setdefault(source.round_id, source.url)
+    return {
+        row.domain: FoundFunding(
+            stage=row.stage,
+            amount_usd=row.amount_usd,
+            reported_on=row.announced_on,
+            url=pages.get(row.id),
+        )
+        for row in rows
+    }
+
+
+async def tags(db: AsyncSession, *, domains: list[str]) -> dict[str, list[str]]:
+    """What YC or BetaList files each of `domains` under, in their words."""
+    if not domains:
+        return {}
+    data = RegisterDiscovery.raw_data
+    statement = (
+        select(RegisterDiscovery.domain, data["tags"])
+        .where(
+            RegisterDiscovery.source.in_(REGISTER_SOURCES),
+            RegisterDiscovery.domain.in_(domains),
+        )
+        .order_by(RegisterDiscovery.discovered_at.desc())
+    )
+    found: dict[str, list[str]] = {}
+    for domain, listed in await db.execute(statement):
+        words = [t.strip() for t in listed or [] if isinstance(t, str) and t.strip()]
+        if domain and words:
+            found.setdefault(domain, list(dict.fromkeys(words)))
+    return found
 
 
 async def in_portfolios(db: AsyncSession, *, domains: list[str]) -> set[str]:

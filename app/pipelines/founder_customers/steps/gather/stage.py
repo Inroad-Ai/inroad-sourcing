@@ -41,6 +41,7 @@ class GatherStage:
             )
             state.notes.append(FAILED_NOTE.format(name=stage.name))
         await early.gathered(state, stage.name)
+        await state.market_preview()
         state.timings.append(
             {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
         )

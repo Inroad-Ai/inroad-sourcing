@@ -55,7 +55,8 @@ class LinkReader(Protocol):
 
 class OwnDataBoosts:
     """Funding in the window, a place in an investor's portfolio, and a
-    YC/BetaList description with the company words: each adds to a score."""
+    YC/BetaList description with the company words: each adds to a score. The
+    round and the directory tags also go to the founder."""
 
     def __init__(self, sessions: Sessions) -> None:
         self._sessions = sessions
@@ -71,7 +72,8 @@ class OwnDataBoosts:
         since = (datetime.now(UTC) - timedelta(days=policy.funding_window_days)).date()
         try:
             async with self._sessions() as db:
-                funded = await leads_db.funded(db, domains=domains, since=since)
+                rounds = await leads_db.latest_rounds(db, domains=domains)
+                tags = await leads_db.tags(db, domains=domains)
                 listed = await leads_db.in_portfolios(db, domains=domains)
                 described = await leads_db.described_as(db, domains=domains, words=words)
         except SQLAlchemyError as exc:
@@ -80,7 +82,9 @@ class OwnDataBoosts:
             )
             return
         for candidate in candidates:
-            candidate.funded = candidate.domain in funded
+            candidate.funding = rounds.get(candidate.domain or "")
+            candidate.tags = tags.get(candidate.domain or "", [])
+            candidate.funded = bool(candidate.funding and candidate.funding.reported_on >= since)
             candidate.in_portfolio = candidate.domain in listed
             candidate.company_words = candidate.domain in described
 

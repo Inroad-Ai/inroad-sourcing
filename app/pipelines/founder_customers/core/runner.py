@@ -13,10 +13,12 @@ from app.pipelines.founder_customers.core.policy import (
     CustomerSearchPolicy,
 )
 from app.pipelines.founder_customers.core.stage import Stage
-from app.pipelines.founder_customers.core.state import Preview, SearchState
+from app.pipelines.founder_customers.core.state import MarketPreview, Preview, SearchState
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
+    FoundCompetitor,
     FoundCustomer,
+    FoundInvestor,
 )
 from app.pipelines.founder_customers.steps.contacts.stage import with_routes
 
@@ -26,6 +28,8 @@ logger = logging.getLogger(__name__)
 ProgressReport = Callable[[dict[str, Any]], Awaitable[None]]
 # Called with the customers checked so far, while the search still runs.
 CustomersReport = Callable[[list[FoundCustomer]], Awaitable[None]]
+# Called with the competitors and investors, each time one of the lists grows.
+MarketReport = Callable[[list[FoundCompetitor], list[FoundInvestor]], Awaitable[None]]
 
 NO_STAGES_NOTE = "No search stages are enabled yet, so both lists are empty."
 
@@ -56,12 +60,15 @@ class CustomerSearchPipeline:
         brief: CustomerSearchBrief,
         on_progress: ProgressReport | None = None,
         on_customers: CustomersReport | None = None,
+        on_market: MarketReport | None = None,
     ) -> SearchState:
         state = SearchState(brief=brief)
         first_live: list[float] = []
         if on_customers is not None:
             state.preview = _preview(state, on_customers, time.perf_counter(), first_live)
             state.early.size = self._early_list_size
+        if on_market is not None:
+            state.market_preview = _market_preview(state, on_market)
         if not self._stages:
             state.notes.append(NO_STAGES_NOTE)
 
@@ -117,6 +124,7 @@ class CustomerSearchPipeline:
         await report({"stage": stage.name, "state": "started", "label": label})
         started = time.perf_counter()
         await stage.run(state)
+        await state.market_preview()
         timing = {"stage": stage.name, "ms": round((time.perf_counter() - started) * 1000)}
         state.timings.insert(len(state.timings) if timing_at is None else timing_at, timing)
         await report(
@@ -170,6 +178,23 @@ def _preview(
                 first_live.append(time.perf_counter() - started)
         except Exception:  # noqa: BLE001 - showing early customers never fails a search
             logger.warning("customer_search.preview_failed")
+
+    return show
+
+
+def _market_preview(state: SearchState, on_market: MarketReport) -> MarketPreview:
+    shown = (0, 0)
+
+    async def show() -> None:
+        nonlocal shown
+        found = (len(state.competitors), len(state.investors))
+        if found == shown:
+            return
+        shown = found
+        try:
+            await on_market(list(state.competitors), list(state.investors))
+        except Exception:  # noqa: BLE001 - a view; the search goes on without it
+            logger.warning("customer_search.market_preview_failed")
 
     return show
 

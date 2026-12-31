@@ -22,6 +22,7 @@ from app.pipelines.founder_customers.core.removed import (
 )
 from app.pipelines.founder_customers.schemas.customer_search import (
     FoundCustomer,
+    FoundFunding,
     FoundWith,
     Proof,
 )
@@ -80,6 +81,7 @@ SOURCE_POINTS = 3
 WEAK_SOURCE_POINTS = {GITHUB: 1}
 MAX_MATCH_POINTS = 8
 FUNDED_POINTS = 2
+MAX_TAGS = 6
 PORTFOLIO_POINTS = 1
 COMPANY_WORD_POINTS = 1
 
@@ -117,7 +119,10 @@ class Candidate:
     # match text (casefolded) -> (kind, text as found)
     matches: dict[str, tuple[str, str]] = field(default_factory=dict)
     proofs: list[LeadProof] = field(default_factory=list)
+    # The newest round, whenever it was; `funded` is one inside the window.
+    funding: FoundFunding | None = None
     funded: bool = False
+    tags: list[str] = field(default_factory=list)
     in_portfolio: bool = False
     company_words: bool = False
     address: str | None = None
@@ -298,6 +303,8 @@ def to_customer(candidate: Candidate, rank: int, *, max_found_with: int) -> Foun
         ],
         address=candidate.address,
         phone=candidate.phone,
+        funding=candidate.funding,
+        tags=candidate.tags[:MAX_TAGS],
     )
 
 

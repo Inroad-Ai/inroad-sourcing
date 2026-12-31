@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +24,7 @@ from app.pipelines.founder_customers.schemas.company_leads import LeadPick
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCompetitor,
+    FoundFunding,
 )
 from app.pipelines.founder_customers.schemas.plan import SearchPlan
 from app.pipelines.founder_customers.shared.result_items import ResultItem
@@ -590,13 +591,57 @@ async def test_boosts_raise_a_funded_company(db_session, sessions, monkeypatch):
     state = state_with_plan()
     sources = [FakeSource(JOB_POSTS, [lead(domain="a.io"), lead(domain="b.io")])]
 
-    async def funded(db, *, domains, since):
-        return {"b.io"}
+    async def latest_rounds(db, *, domains):
+        return {
+            "b.io": FoundFunding(
+                stage="Seed", reported_on=datetime.now(UTC).date(), url="https://n.io/b"
+            )
+        }
 
-    monkeypatch.setattr(leads_db, "funded", funded)
+    monkeypatch.setattr(leads_db, "latest_rounds", latest_rounds)
     await collect(sources, state, OwnDataBoosts(sessions))
 
     assert [c.url for c in state.customers] == ["https://b.io", "https://a.io"]
+    assert state.customers[0].funding.stage == "Seed"
+    assert state.customers[0].funding.url == "https://n.io/b"
+    assert state.customers[1].funding is None
+
+
+async def test_an_old_round_is_shown_but_does_not_raise_the_score(
+    db_session, sessions, monkeypatch
+):
+    state = state_with_plan()
+    sources = [FakeSource(JOB_POSTS, [lead(domain="a.io"), lead(domain="b.io")])]
+    old = FoundFunding(stage="Series A", reported_on=date(2020, 1, 5))
+
+    async def latest_rounds(db, *, domains):
+        return {"b.io": old}
+
+    monkeypatch.setattr(leads_db, "latest_rounds", latest_rounds)
+    await collect(sources, state, OwnDataBoosts(sessions))
+
+    assert [c.url for c in state.customers] == ["https://a.io", "https://b.io"]
+    assert state.customers[1].funding.stage == "Series A"
+    assert "Raised funding" not in state.customers[1].why
+
+
+async def test_directory_tags_go_to_the_founder(db_session, sessions):
+    db_session.add(
+        RegisterDiscovery(
+            source="yc",
+            external_id="tags-1",
+            company_name="A",
+            domain="a.io",
+            country="US",
+            raw_data={"one_liner": "x", "tags": ["SaaS", "Support", "SaaS"]},
+        )
+    )
+    await db_session.flush()
+    state = state_with_plan()
+
+    await collect([FakeSource(JOB_POSTS, [lead(domain="a.io")])], state, OwnDataBoosts(sessions))
+
+    assert state.customers[0].tags == ["SaaS", "Support"]
 
 
 # --- speed and rate limits ------------------------------------------------------------------
