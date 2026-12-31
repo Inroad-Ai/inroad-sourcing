@@ -44,7 +44,9 @@ from app.pipelines.founder_customers.core.steps import default_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
+    FoundCompetitor,
     FoundCustomer,
+    FoundInvestor,
 )
 from app.pipelines.founder_customers.shared.model_calls import BudgetShare
 from app.pipelines.founder_customers.shared.page_reads import PageReads
@@ -367,10 +369,18 @@ async def find_customers(ctx: dict[str, Any], search_id: str) -> None:
         if redis is not None:
             await live.save(redis, search_id, claim.attempt, customers)
 
+    async def show_market(
+        competitors: list[FoundCompetitor], investors: list[FoundInvestor]
+    ) -> None:
+        if redis is not None:
+            await live.save_market(redis, search_id, claim.attempt, competitors, investors)
+
     try:
         async with asyncio.timeout(DEFAULT_CUSTOMER_SEARCH_POLICY.deadline_seconds):
             state = await _unless_stopped(
-                redis, search_id, pipeline.run(brief, on_progress=report, on_customers=show)
+                redis,
+                search_id,
+                pipeline.run(brief, on_progress=report, on_customers=show, on_market=show_market),
             )
     except TimeoutError:
         await fail(CustomerSearchErrorCode.DEADLINE_EXCEEDED)

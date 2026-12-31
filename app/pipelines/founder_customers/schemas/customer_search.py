@@ -6,7 +6,7 @@ the brief is refused."""
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -157,6 +157,16 @@ class FoundWith(BaseModel):
     query: str
 
 
+class FoundFunding(BaseModel):
+    """The newest funding round a report names. The stage and the amount come
+    only from the report's own words, so either may be missing."""
+
+    stage: str | None = None
+    amount_usd: int | None = None
+    reported_on: date
+    url: str | None = None
+
+
 class FoundCustomer(BaseModel):
     kind: CustomerKind
     name: str
@@ -177,6 +187,9 @@ class FoundCustomer(BaseModel):
     # How many people work there, as the deciding model estimates it, not read
     # from a page. 0 when unknown.
     staff: int = 0
+    funding: FoundFunding | None = None
+    # What a startup directory (YC, BetaList) files it under.
+    tags: list[str] = Field(default_factory=list)
     # Only in the list of a running search: found by a search, not yet
     # researched or decided (core/early.py). Never true in a stored result.
     checking: bool = False
