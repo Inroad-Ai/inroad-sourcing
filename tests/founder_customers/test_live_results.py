@@ -274,6 +274,33 @@ async def test_a_broken_live_store_never_fails_the_search():
     assert [c.name for c in state.customers] == ["Acme"]
 
 
+class AddsNothing:
+    name = "customers"
+
+    async def run(self, state: SearchState) -> None:
+        state.notes.append("nothing new about the market")
+
+
+async def test_competitors_are_reported_once_as_their_step_ends():
+    seen: list[list[str]] = []
+
+    async def remember(competitors, investors) -> None:
+        seen.append([c.name for c in competitors])
+
+    await CustomerSearchPipeline([AddsCompetitor(), AddsNothing()]).run(
+        search_brief(), on_market=remember
+    )
+    assert seen == [["KodeKloud"]]
+
+
+async def test_a_broken_market_store_never_fails_the_search():
+    async def broken(competitors, investors) -> None:
+        raise ConnectionError("redis down")
+
+    state = await CustomerSearchPipeline([AddsCompetitor()]).run(search_brief(), on_market=broken)
+    assert [c.name for c in state.competitors] == ["KodeKloud"]
+
+
 # --- the store and the status read --------------------------------------------------------------
 
 
@@ -327,6 +354,8 @@ async def test_the_status_read_shows_checked_customers_while_running_then_the_fi
 
     await job.find_customers({"redis": redis}, str(search.id))
     final = await status()
+    # The competitor step had ended by the first read, so its finds are there already.
+    assert [c["name"] for c in reads[0]["competitors"]] == ["KodeKloud"]
 
     assert [r["status"] for r in reads] == ["running", "running"]
     assert reads[0]["customers"] == []

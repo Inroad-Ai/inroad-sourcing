@@ -17,6 +17,7 @@ from app.db.signal_ingest import ApplyTally, observe_claim, observe_source
 from app.domain.funding import read_round, same_round
 from app.domain.job_board import BoardDiscoverySource, BoardRef, JobProvider, WorkplaceType
 from app.models.company_signal import CompanySignal
+from app.pipelines.founder_customers.db import company_leads
 from app.services import funding_index
 from tests.ats_helpers import discovered, job, scan
 from tests.hn_helpers import savepoint_sessions
@@ -126,6 +127,29 @@ async def test_two_reports_of_one_round_become_one_round_with_both_sources(db_se
     assert round_.announced_on == TODAY - timedelta(days=5)
     assert round_.date_basis == "publication"
     assert len(round_.sources) == 2
+
+
+async def test_customer_search_reads_the_newest_round_and_its_page(db_session):
+    domain = a_domain()
+    await report(
+        db_session, domain=domain, title="Acme raises $5M seed", day=TODAY - timedelta(days=600)
+    )
+    await report(
+        db_session,
+        domain=domain,
+        title="Acme raises $40M Series A",
+        day=TODAY - timedelta(days=10),
+        slug="series-a",
+    )
+    await funding_index.refresh(savepoint_sessions(db_session))
+
+    found = await company_leads.latest_rounds(db_session, domains=[domain, a_domain()])
+
+    assert list(found) == [domain]
+    newest = found[domain]
+    assert (newest.stage, newest.amount_usd) == ("Series A", 40_000_000)
+    assert newest.reported_on == TODAY - timedelta(days=10)
+    assert newest.url == f"https://{domain}/news/series-a"
 
 
 async def test_rounds_far_apart_stay_separate_newest_first(db_session):

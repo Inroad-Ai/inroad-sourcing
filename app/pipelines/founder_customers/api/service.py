@@ -131,6 +131,7 @@ async def get_search(
         logger.warning("customer_search.progress_unreadable")
     if result.status == ResearchRunStatus.running:
         result.customers = await _checked_so_far(search)
+        result.competitors, result.investors = await _market_so_far(search)
     return result
 
 
@@ -142,6 +143,16 @@ async def _checked_so_far(search: CustomerSearch) -> list[FoundCustomer]:
     except Exception:  # noqa: BLE001 - a view; the search reads without it
         logger.warning("customer_search.live_customers_unreadable")
         return []
+
+
+async def _market_so_far(
+    search: CustomerSearch,
+) -> tuple[list[FoundCompetitor], list[FoundInvestor]]:
+    try:
+        return await live.load_market(get_redis_pool(), str(search.id), search.attempt)
+    except Exception:  # noqa: BLE001 - a view; the search reads without it
+        logger.warning("customer_search.live_market_unreadable")
+        return [], []
 
 
 def to_result(search: CustomerSearch) -> CustomerSearchResult:

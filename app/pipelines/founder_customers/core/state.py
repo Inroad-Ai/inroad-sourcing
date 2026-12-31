@@ -25,6 +25,14 @@ async def no_preview(customers: list[FoundCustomer]) -> None:
     return None
 
 
+# Shows the competitors and investors found so far (core/runner.py).
+MarketPreview = Callable[[], Awaitable[None]]
+
+
+async def no_market_preview() -> None:
+    return None
+
+
 def _known() -> asyncio.Event:
     event = asyncio.Event()
     event.set()
@@ -64,6 +72,8 @@ class SearchState:
     usage: dict[str, Any] = field(default_factory=dict)
     timings: list[dict[str, Any]] = field(default_factory=list)
     preview: Preview = no_preview
+    # Every stage calls it as it ends; it only reports a list that grew.
+    market_preview: MarketPreview = no_market_preview
     # What is shown before research decides; off unless the runner turns it on.
     early: EarlyList = field(default_factory=EarlyList)
 
