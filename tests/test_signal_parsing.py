@@ -208,7 +208,7 @@ def test_malformed_json_ld_contributes_nothing():
     [
         ('<meta name="robots" content="noindex, follow">', True),
         ('<meta name="robots" content="NOARCHIVE">', True),
-        ('<meta name="InroadSourcingBot" content="nosnippet">', True),
+        ('<meta name="IntroLeeSourcingBot" content="nosnippet">', True),
         ('<meta name="robots" content="none">', True),
         ('<meta name="googlebot" content="noindex">', False),  # not addressed to us
         ('<meta name="robots" content="index, follow">', False),

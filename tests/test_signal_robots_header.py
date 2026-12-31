@@ -27,8 +27,8 @@ CTO_BODY = "<p>We have appointed Sam Lee as CFO.</p>"
         (["noindex, nofollow"], {"noindex", "nofollow"}),
         (["NOARCHIVE"], {"noarchive"}),
         (["googlebot: noindex"], set()),  # another crawler's
-        (["InroadSourcingBot: nosnippet"], {"nosnippet"}),  # ours
-        (["inroadsourcingbot: noindex, nofollow"], {"noindex", "nofollow"}),
+        (["IntroLeeSourcingBot: nosnippet"], {"nosnippet"}),  # ours
+        (["introleesourcingbot: noindex, nofollow"], {"noindex", "nofollow"}),
         (["unavailable_after: 25 Jun 2030 15:00:00 PST"], {"unavailable_after"}),
         (["max-snippet: 0, noarchive"], {"max-snippet", "noarchive"}),
         (["googlebot: noindex", "noarchive"], {"noarchive"}),  # several headers
@@ -77,7 +77,7 @@ def _observed(batch) -> set[str]:
         ('<meta name="robots" content="index, follow">', ("noarchive",), True),  # header wins
         ('<meta name="robots" content="noindex">', ("index",), True),  # meta wins
         ("", ("googlebot: noindex",), False),  # not addressed to us
-        ("", ("InroadSourcingBot: nosnippet",), True),
+        ("", ("IntroLeeSourcingBot: nosnippet",), True),
         ("", (), False),
     ],
 )

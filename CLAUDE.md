@@ -1,17 +1,17 @@
-# inroad-sourcing
+# introlee-sourcing
 
-Inroad's sourcing service: everything that fetches the outside world. It
+IntroLee's sourcing service: everything that fetches the outside world. It
 acquires and normalizes public company data (websites, ATS job boards, hiring
 signals, register leads, public people a company names on its own pages) and
 stores it with evidence. It is a FastAPI API plus an arq worker, called only by
-`inroad-api` (and by `inroad-intelligence` for the signal feed), never by the
+`introlee-api` (and by `introlee-intelligence` for the signal feed), never by the
 browser. It holds no user data and does no ranking, matching or outreach.
 
-Read first: inroad-docs `docs/architecture/overview.md`,
+Read first: introlee-docs `docs/architecture/overview.md`,
 `docs/architecture/services/sourcing.md` and ADRs 0001, 0004, 0005, 0006, 0007
 and 0014 in `docs/decisions/`. The signals, people and data-source contracts are on
-`inroad-docs docs/architecture/services/sourcing.md` and
-`inroad-docs docs/architecture/data-sources.md`.
+`introlee-docs docs/architecture/services/sourcing.md` and
+`introlee-docs docs/architecture/data-sources.md`.
 
 ## Commands
 
@@ -32,7 +32,7 @@ Postgres 15 plus Redis 7 (`docker compose up -d` binds both to loopback).
 | Types | `uv run mypy app` |
 | Full suite | `uv run pytest` |
 | One test | `uv run pytest tests/test_x.py::test_name` |
-| Docker | `docker build -t inroad-sourcing .` (API by default; worker via `--entrypoint arq ... app.jobs.worker.WorkerSettings`) |
+| Docker | `docker build -t introlee-sourcing .` (API by default; worker via `--entrypoint arq ... app.jobs.worker.WorkerSettings`) |
 | Malware-scan hooks | `bash scripts/install-malware-hooks.sh` (once after cloning) |
 
 CI (`.github/workflows/ci.yml`) runs a malware scan, gitleaks, then
@@ -70,7 +70,7 @@ Postgres you own.
 | `app/utils/` | Small pure helpers |
 | `alembic/versions/` | Migrations (excluded from ruff and mypy) |
 | `scripts/` | Validation probes and one-shot runners; never imported by `app/` |
-| `tests/` | Mirrors `app/`; `tests/contract/` holds fixtures shared with `inroad-api` |
+| `tests/` | Mirrors `app/`; `tests/contract/` holds fixtures shared with `introlee-api` |
 
 Layering rule: `api -> services -> db`, never the reverse. `jobs` call
 `services`. `domain`, `utils`, `discovery`, `signals` and `people` stay pure
@@ -90,7 +90,7 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
   API or a read-only view it publishes (ADR 0001).
 - Tables carry no `user_id`. Per-user product state, Apollo/Hunter contact
   enrichment, ranking, matching, outreach, billing and auth belong to
-  `inroad-api`, `inroad-intelligence` or `inroad-agents`. If a task needs one
+  `introlee-api`, `introlee-intelligence` or `introlee-agents`. If a task needs one
   of them here, stop and flag it.
 - Pass only public, non-personal fields across the service boundary (ADR 0007).
 - Do not create tables, modules or settings ahead of the feature that needs
@@ -109,8 +109,8 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
 - Read configuration through `app.core.settings` only. Nothing outside
   `core/` reads `os.environ`.
 - Every request and response has a Pydantic model in `app/schemas/`. The
-  OpenAPI schema is the contract with `inroad-api`. When a response changes,
-  update the shared fixture in `tests/contract/` and the copy in `inroad-api`
+  OpenAPI schema is the contract with `introlee-api`. When a response changes,
+  update the shared fixture in `tests/contract/` and the copy in `introlee-api`
   together.
 - Every network call has a timeout. Blocking work never runs on the event
   loop.
@@ -181,7 +181,7 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
   with `max_completion_tokens` and `reasoning_effort="none"`.
 - Every LLM request first reserves the run's `LLMCallBudget` and enforces
   `LLM_MAX_INPUT_TOKENS` and `LLM_MAX_OUTPUT_TOKENS`. Tenacity is the single
-  retry layer; SDK retries stay off. See inroad-docs
+  retry layer; SDK retries stay off. See introlee-docs
   `docs/architecture/llm-providers.md`.
 - Research output is English, handled deterministically (`Accept-Language:
   en-US`, `app/discovery/locale_filter.py`), not by an LLM.
@@ -246,7 +246,7 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
 
 ### Company signals (default off)
 
-- Contract: `inroad-docs docs/architecture/services/sourcing.md`; read it before changing `app/domain/signal*`,
+- Contract: `introlee-docs docs/architecture/services/sourcing.md`; read it before changing `app/domain/signal*`,
   `app/db/signal*`, signal models or migrations.
 - Evidence-backed only (funding, acquisition, leadership change, explicit hiring
   announcement, expansion, partnership, product launch, layoff). Nothing is
@@ -283,7 +283,7 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
   added after its `robots.txt` is checked, their own pages only, never an aggregator.
 - Register discovery (SEC EDGAR Form D, Ireland CRO, Singapore ACRA, Canada
   Corporations, UK Companies House, GitHub organisations, Bluesky Jetstream, Y
-  Combinator, BetaList and others; see `inroad-docs docs/architecture/data-sources.md`): a pure parser
+  Combinator, BetaList and others; see `introlee-docs docs/architecture/data-sources.md`): a pure parser
   in `app/discovery/`, a service over `SafeFetcher` pinned to one host, and a
   cron with a fixed job id. A row is a lead, not a verified company. Keyed
   sources send credentials through `SafeFetcher(extra_headers=)` from `SecretStr`
@@ -300,10 +300,10 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
 
 ### People data
 
-- Contract: `inroad-docs docs/architecture/services/sourcing.md`. Collect only people a company names on
+- Contract: `introlee-docs docs/architecture/services/sourcing.md`. Collect only people a company names on
   its own pages, their roles, and a contact channel that page itself
   publishes. Deterministic, no LLM, no vendor enrichment, no LinkedIn.
-  Contact ranking and reachability belong to `inroad-intelligence`.
+  Contact ranking and reachability belong to `introlee-intelligence`.
 - The meet-people search reads public event pages and articles found through
   Olostep search; other engines and vendors stay out.
 - Honor suppression and erasure requests (`people_suppression`,
@@ -314,14 +314,14 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
 
 - `/v1/company-research`, `/v1/company-discovery`, `/v1/company-people`,
   `/v1/customer-searches`, `/v1/people-searches` and `/v1/company-signals`
-  require an Ed25519 service token from `inroad-api` (ADR 0002, inroad-docs
+  require an Ed25519 service token from `introlee-api` (ADR 0002, introlee-docs
   `docs/architecture/service-auth.md`), checked in `app/core/service_auth.py`:
   trusted issuer and subjects, audience `inroad-sourcing`, `exp`/`nbf`/`iat` with
   30 s leeway, at most 15 minutes of lifetime, the route's caller allow-list and scope.
 - No configured keys means every authenticated route answers 503. Never add a
   setting, header or env value that admits a request without a verified token,
   and never verify against a key a token points at.
-- `GET /v1/company-signals/feed` is read by `inroad-intelligence`: scope
+- `GET /v1/company-signals/feed` is read by `introlee-intelligence`: scope
   `signals:read`, caller in `SIGNAL_READ_CALLERS`, public fields only.
 
 ### Dependencies
@@ -388,15 +388,15 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
   description says what changed, why, and how you verified it. Reply to every
   review comment, push fixes as new commits, and do not force-push after review
   starts. Never skip hooks (`--no-verify`) and never force-push a shared
-  branch. Shared rules: inroad-api `CONTRIBUTING.md`.
+  branch. Shared rules: introlee-api `CONTRIBUTING.md`.
 
 ## Documentation
 
 - Update the README when an endpoint, setting, command or behavior contract
   changes, and `.env.example` when you add or rename a setting.
-- Update `inroad-docs docs/architecture/services/sourcing.md` when a collector's
+- Update `introlee-docs docs/architecture/services/sourcing.md` when a collector's
   scope or gates change.
-- Architecture or contract changes go to inroad-docs
+- Architecture or contract changes go to introlee-docs
   `docs/architecture/services/sourcing.md`; a hard-to-reverse decision needs an
   ADR in `docs/decisions/`. Put long rationale in docs, not in this file.
 
@@ -408,7 +408,7 @@ agreed exception is `people_search/shared/founder_helpers.py`, guarded by
 - [ ] New collectors default off and re-check their flag at run time.
 - [ ] Every fetch goes through `SafeFetcher` with timeouts, `robots.txt` and budgets.
 - [ ] No debug output, commented-out code, secrets or personal data (logs, fixtures).
-- [ ] README, `.env.example`, DESIGN docs or inroad-docs updated where needed.
+- [ ] README, `.env.example`, DESIGN docs or introlee-docs updated where needed.
 - [ ] Anything not run or not verified is stated in the PR.
 
 ## Do not

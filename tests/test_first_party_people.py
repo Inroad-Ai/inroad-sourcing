@@ -164,7 +164,7 @@ async def test_meta_noindex_page_is_skipped_entirely():
 
 
 async def test_x_robots_tag_for_us_skips_the_page():
-    s = site().html(f"{ROOT}/team", TEAM_PAGE, robots_tags=("InroadSourcingBot: noarchive",))
+    s = site().html(f"{ROOT}/team", TEAM_PAGE, robots_tags=("IntroLeeSourcingBot: noarchive",))
     result, _ = await collect(s)
     assert result.batch.people == ()
 
