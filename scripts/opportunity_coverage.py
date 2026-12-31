@@ -4,7 +4,7 @@ report.md to --out. With --project, runs the projection first (writes only the
 opportunity index tables) until it has caught up or --budget seconds pass.
 
     DATABASE_URL=... uv run python scripts/opportunity_coverage.py --project
-    (or: inroad-docs/local/inroad-local.sh coverage signals --project)
+    (or: inroad-docs/local/introlee-local.sh coverage signals --project)
 """
 
 from __future__ import annotations

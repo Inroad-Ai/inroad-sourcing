@@ -303,7 +303,7 @@ def test_read_directives_and_site_names():
     html = page(
         "",
         head='<meta name="robots" content="noindex, nofollow">'
-        '<meta name="InroadSourcingBot" content="noarchive">'
+        '<meta name="IntroLeeSourcingBot" content="noarchive">'
         '<meta property="og:site_name" content="Acme">',
     )
     assert read_directives(html) == {"noindex", "nofollow", "noarchive"}

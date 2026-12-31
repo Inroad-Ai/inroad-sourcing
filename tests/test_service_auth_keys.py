@@ -197,7 +197,7 @@ def test_required_claims_must_be_present(claim):
         {"exp": 2**41},
         {"jti": 12},
         {"jti": "x" * 129},
-        {"sub": "Inroad API"},
+        {"sub": "IntroLee API"},
     ],
 )
 def test_claims_of_the_wrong_type_or_shape_are_refused(claims):
@@ -312,7 +312,7 @@ def test_no_configuration_means_no_binding():
         "{}",
         "[]",
         json.dumps([{"issuer": "inroad-api", "subjects": ["inroad-api"]}]),
-        json.dumps([{"issuer": "Inroad API", "subjects": ["inroad-api"], "keys": {"k": "a"}}]),
+        json.dumps([{"issuer": "IntroLee API", "subjects": ["inroad-api"], "keys": {"k": "a"}}]),
         json.dumps([{"issuer": "inroad-api", "subjects": [], "keys": {"k": API.public_b64}}]),
         json.dumps([{"issuer": "inroad-api", "subjects": ["inroad-api"], "keys": {}}]),
         json.dumps([{"issuer": "inroad-api", "subjects": ["inroad-api"], "keys": {"k": "!!"}}]),

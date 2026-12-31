@@ -24,7 +24,7 @@ Identity is `(source, external_ref)`, so a posting or post seen twice is one row
   a role matches when every word of it is in the evidence's words. Company-level
   evidence (hiring post, funding) rides along with an opening. Funding with
   nothing else needs `include_early`. Unknown country never drops a row; strict
-  fit stays in inroad-api Stage B.
+  fit stays in introlee-api Stage B.
 - `GET /v1/opportunities/coverage`: active evidence by country and tier, and how
   far each projection has read.
 

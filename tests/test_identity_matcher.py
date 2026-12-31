@@ -151,7 +151,7 @@ async def test_a_redirect_to_another_site_is_not_followed():
     "rules",
     [
         robots("User-agent: *\nDisallow: /\n"),
-        robots("User-agent: InroadSourcingBot\nDisallow: /\n"),
+        robots("User-agent: IntroLeeSourcingBot\nDisallow: /\n"),
         robots(status=503),
         robots(status=429),
     ],
