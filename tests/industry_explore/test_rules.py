@@ -354,7 +354,7 @@ def test_unique_slug_never_repeats():
 
 def test_primer_sentences_need_real_sources_and_their_numbers():
     sources = [
-        Source(1, "Inroad counts", "Inroad knows 120 companies in Climate tech.", None, None),
+        Source(1, "IntroLee counts", "IntroLee knows 120 companies in Climate tech.", None, None),
         Source(2, "Volt", "Volt builds grid batteries.", "https://volt.io", None),
     ]
     answer = PrimerAnswer(

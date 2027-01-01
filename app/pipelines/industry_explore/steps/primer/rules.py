@@ -54,12 +54,12 @@ def choose_sources(
             found.append(Source(len(found) + 1, clip(title, 120), clip(text, 600), url, on))
 
     if counts is not None:
-        parts = [f"Inroad knows {counts.companies} companies in {industry_name}."]
+        parts = [f"IntroLee knows {counts.companies} companies in {industry_name}."]
         if counts.funding_rounds_12m is not None:
             parts.append(f"{counts.funding_rounds_12m} funding rounds in the last 12 months.")
         if counts.hiring_posts_90d is not None:
             parts.append(f"{counts.hiring_posts_90d} hiring posts in the last 90 days.")
-        add(f"Inroad counts, {counts.read_on.isoformat()}", " ".join(parts), None, counts.read_on)
+        add(f"IntroLee counts, {counts.read_on.isoformat()}", " ".join(parts), None, counts.read_on)
 
     by_domain = {c.domain: c for c in companies}
     queues = [

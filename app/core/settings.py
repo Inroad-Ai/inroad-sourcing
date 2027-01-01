@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     redis_url: str = "redis://localhost:6379"
-    # Its own arq queue, so an inroad-api worker on the same Redis never
+    # Its own arq queue, so an intro-api worker on the same Redis never
     # takes a sourcing job (or the reverse). arq's default is refused below.
     arq_queue_name: str = "arq:sourcing"
 
@@ -182,7 +182,8 @@ class Settings(BaseSettings):
     customer_search_enabled: bool = False
     # Local places for it, read from Overture Maps' public files with DuckDB
     # (app/pipelines/founder_customers/steps/places/overture.py) and copied once per city.
-    customer_search_places_enabled: bool = False
+    # On by default: free, no key.
+    customer_search_places_enabled: bool = True
     customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
     # People search for the meet people journey (app/pipelines/people_search/):
     # public people for a "who to meet" brief from inroad-api. Off by default;
@@ -297,7 +298,7 @@ class Settings(BaseSettings):
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
     # SEC asks every caller to identify itself: set a contact you own.
-    sec_edgar_user_agent: str = "Inroad/1.0 (abdulmoiz3140@gmail.com)"
+    sec_edgar_user_agent: str = "IntroLee/1.0 (abdulmoiz3140@gmail.com)"
     # Company discovery's open-web search for onsite requests, read by the
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.

@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 
+from app.core.settings import Settings
 from app.domain.llm import LLMRateLimitError, LLMStructuredResult
 from app.domain.olostep import OlostepCallBudget, SearchHit
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
@@ -33,8 +37,11 @@ from app.pipelines.founder_customers.steps.groups import stage as groups
 from app.pipelines.founder_customers.steps.groups.rules import allowed_results, groups_from_picks
 from app.pipelines.founder_customers.steps.groups.stage import GroupStage
 from app.pipelines.founder_customers.steps.one_list.stage import OneListStage
+from app.pipelines.founder_customers.steps.places import overture
 from app.pipelines.founder_customers.steps.places import stage as places
+from app.pipelines.founder_customers.steps.places import web as web_places
 from app.pipelines.founder_customers.steps.places.overture import (
+    OvertureReader,
     PlaceFile,
     file_links,
     files_over,
@@ -48,6 +55,9 @@ from app.pipelines.founder_customers.steps.places.types import (
     OverturePlace,
     radius_km,
 )
+from app.pipelines.founder_customers.steps.places.web import WebPlaces
+from app.pipelines.founder_customers.steps.plan import place_categories
+from app.pipelines.founder_customers.steps.plan.place_categories import categories_named
 from app.pipelines.founder_customers.steps.plan.rules import check_plan
 
 POLICY = CustomerSearchPolicy()
@@ -439,6 +449,39 @@ def test_file_pages_must_be_the_catalogues_own():
             file_links(bad, "2026-12-16.0")
 
 
+async def test_every_search_in_the_worker_takes_turns_reading_the_map(monkeypatch):
+    monkeypatch.setattr(overture, "_one_read", asyncio.Semaphore(1))
+    guard, now, most = threading.Lock(), 0, 0
+
+    class Connection:
+        def execute(self, sql, params):
+            nonlocal now, most
+            with guard:
+                now += 1
+                most = max(most, now)
+            time.sleep(0.02)
+            with guard:
+                now -= 1
+            return self
+
+        def fetchall(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(overture, "_connect", Connection)
+    readers = [OvertureReader(None, None) for _ in range(3)]
+
+    await asyncio.gather(*(reader._query("SELECT 1", []) for reader in readers))
+
+    assert most == 1
+
+
+def test_the_map_is_on_unless_the_server_turns_it_off():
+    assert Settings.model_fields["customer_search_places_enabled"].default is True
+
+
 async def test_two_cities_are_read_and_one_that_fails_costs_only_itself(sessions):
     class OneCity(FakeReader):
         async def city(self, name, countries):
@@ -453,6 +496,116 @@ async def test_two_cities_are_read_and_one_that_fails_costs_only_itself(sessions
 
     assert [c.name for c in state.customers] == ["Diner"]
     assert state.notes == [places.FAILED_NOTE.format(city="Oakland")]
+
+
+# --- places from the web, when the map gives none -------------------------------------------
+
+LISTING = SearchHit(
+    "https://guide.example/best-clinics", "Best clinics", "Bay Clinic and Hill Clinic are open."
+)
+OWN = SearchHit("https://www.bayclinic.example/", "Bay Clinic", "Family doctors.")
+
+
+def on_the_web(picks=(), hits=(LISTING, OWN), error=None):
+    search, fake = search_of(*hits)
+    model = FakeModel(key="companies", picks=picks, error=error)
+    return WebPlaces(search, model, POLICY), fake, model
+
+
+async def test_with_the_map_off_places_are_picked_from_the_web(sessions):
+    named = [
+        {"name": "Bay Clinic", "type": "busy", "result": 2, "own_site": True},
+        {"name": "Hill Clinic", "type": "busy", "result": 1},
+        {"name": "Hill Clinic", "type": "busy", "result": 1},
+        {"name": "Made Up Clinic", "type": "busy", "result": 1},
+    ]
+    web, fake, model = on_the_web(named)
+    state = place_state()
+
+    await PlaceStage(None, sessions, POLICY, web).run(state)
+
+    assert fake.queries == ["busy in San Francisco"]
+    assert "WHERE: San Francisco" in model.source_data
+    assert [(c.name, c.kind, c.url) for c in state.customers] == [
+        ("Bay Clinic", "place", "https://bayclinic.example"),
+        ("Hill Clinic", "place", None),
+    ]
+    assert state.customers[1].proof[0].url == LISTING.url
+    assert state.notes == [
+        places.TURNED_OFF_NOTE,
+        web_places.FOUND_NOTE.format(cities="San Francisco"),
+    ]
+
+
+async def test_the_web_is_not_searched_when_the_map_has_places(sessions):
+    web, fake, _ = on_the_web()
+    state = place_state()
+
+    await PlaceStage(FakeReader([place("a", "Diner")]), sessions, POLICY, web).run(state)
+
+    assert fake.queries == [] and [c.name for c in state.customers] == ["Diner"]
+
+
+async def test_a_type_the_map_has_no_category_for_is_looked_for_on_the_web(sessions):
+    web, fake, _ = on_the_web([{"name": "Bay Clinic", "type": "busy", "result": 1}])
+    state = place_state(categories=())
+
+    await PlaceStage(FakeReader(), sessions, POLICY, web).run(state)
+
+    assert len(fake.queries) == 1 and [c.name for c in state.customers] == ["Bay Clinic"]
+
+
+async def test_an_empty_web_search_and_a_model_that_is_down_are_said(sessions):
+    empty, _, _ = on_the_web(hits=())
+    state = place_state()
+    await PlaceStage(None, sessions, POLICY, empty).run(state)
+    assert state.notes[-1] == web_places.NONE_FOUND_NOTE.format(cities="San Francisco")
+
+    down, _, _ = on_the_web(error=LLMRateLimitError("busy"))
+    state = place_state()
+    policy = replace(POLICY, rate_limit_wait_seconds=0)
+    down._policy = policy
+    await PlaceStage(None, sessions, policy, down).run(state)
+    assert state.notes[-1] == web_places.MODEL_FAILED_NOTE and state.customers == []
+
+
+async def test_a_place_the_founder_left_out_is_not_picked_from_the_web(sessions):
+    web, _, _ = on_the_web([{"name": "Bay Clinic", "type": "busy", "result": 1}])
+    state = place_state(exclude={"companies": ["Bay Clinic"], "kinds": []})
+
+    await PlaceStage(None, sessions, POLICY, web).run(state)
+
+    assert state.customers == [] and sum(state.removed.values()) == 1
+
+
+async def test_without_a_city_nothing_is_searched_and_it_says_so(sessions):
+    web, fake, _ = on_the_web()
+    where = {"scope": "countries", "countries": ["US"], "cities": []}
+    state = place_state(categories=(), where=where)
+
+    await PlaceStage(FakeReader(), sessions, POLICY, web).run(state)
+
+    assert fake.queries == [] and state.notes == [places.NO_CITY_NOTE]
+
+
+@pytest.mark.parametrize(
+    ("name", "first"),
+    [
+        ("Local clinics", "primary_care_or_general_clinic"),
+        ("Dental clinics in Leeds", "dental_clinic"),
+        ("Medical centres", "primary_care_or_general_clinic"),
+        ("Vets", "veterinarian"),
+        ("Hair salons", "hair_salon"),
+        ("Training centers", None),
+    ],
+)
+def test_a_plain_word_names_its_own_map_category(name, first):
+    assert next(iter(categories_named(name)), None) == first
+
+
+def test_every_category_a_word_names_is_a_real_one():
+    named = {c for _, categories in place_categories._BY_WORD for c in categories}
+    assert named <= place_categories.PLACE_CATEGORIES
 
 
 # --- groups and people --------------------------------------------------------------------
@@ -474,7 +627,8 @@ class FakeSearch:
 
 
 class FakeModel:
-    def __init__(self, picks=(), error: Exception | None = None) -> None:
+    def __init__(self, picks=(), error: Exception | None = None, key: str = "groups") -> None:
+        self.key = key
         self.picks = list(picks)
         self.error = error
         self.source_data = ""
@@ -484,7 +638,7 @@ class FakeModel:
         if self.error:
             raise self.error
         return LLMStructuredResult(
-            value=schema.model_validate({"groups": self.picks}),
+            value=schema.model_validate({self.key: self.picks}),
             provider="f",
             model="f",
             input_tokens=1,

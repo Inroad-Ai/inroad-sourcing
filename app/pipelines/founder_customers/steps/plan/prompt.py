@@ -29,7 +29,9 @@ Write a JSON object with exactly these keys:
   Write queries (below) only for searches you set to true.
 - "competitor_queries": up to {policy.max_competitor_queries} web search phrases that would find
   OTHER businesses selling the same kind of product. Describe the product category and what it
-  does, never the business's own name.
+  does, never the business's own name. When the data has "known_competitors", they are already
+  found: write phrases that find DIFFERENT ones, with other words for the category, smaller or
+  newer products, or another country. Never their names.
 - "cities": when "where" has countries but no cities and a type below has "place_categories", the
   {policy.max_place_cities} cities of those countries with the most such customers. Else empty.
 - "customer_types": one entry for EVERY customer type in the data, with its "id" copied exactly,
@@ -82,7 +84,7 @@ Rules: plain search words, each under {policy.max_term_chars} characters. No nam
 no email addresses, no links. Leave a list empty rather than guess. Answer with the JSON only."""
 
 
-def source_data(brief: CustomerSearchBrief) -> str:
+def source_data(brief: CustomerSearchBrief, *, max_known: int = 30) -> str:
     """The parts of the brief that help write search words. Price and buyer
     titles don't; the exclude list is applied by rules after the search."""
     product = brief.product
@@ -109,4 +111,6 @@ def source_data(brief: CustomerSearchBrief) -> str:
     }
     if any(customer_type.kind in ("place", "company") for customer_type in brief.customer_types):
         data["place_categories_allowed"] = sorted(PLACE_CATEGORIES)
+    if brief.task == "competitors" and brief.known_competitors:
+        data["known_competitors"] = [known.name for known in brief.known_competitors[:max_known]]
     return json.dumps(data, ensure_ascii=False)

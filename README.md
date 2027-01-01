@@ -1,26 +1,27 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inroad-logo-dark.png">
-    <img alt="Inroad" src=".github/assets/inroad-logo-light.png" height="56">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/introlee-logo-dark.png">
+    <img alt="IntroLee" src=".github/assets/introlee-logo-light.png" height="56">
   </picture>
 </p>
 
-<h3 align="center">inroad-sourcing</h3>
+<h3 align="center">introlee-sourcing</h3>
 
 <p align="center">
-  Public company data for Inroad: discovery, crawling, people, signals and job boards.
+  Public company data for IntroLee: discovery, crawling, people, signals and job boards.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Inroad-Ai/inroad-docs">Docs</a> ·
-  <a href="https://github.com/Inroad-Ai/inroad-sourcing/issues">Issues</a> ·
-  <a href="https://github.com/Inroad-Ai/inroad-api/blob/staging/CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://introlee.com">introlee.com</a> ·
+  <a href="https://github.com/IntroLee-Ai/introlee-docs">Docs</a> ·
+  <a href="https://github.com/IntroLee-Ai/introlee-sourcing/issues">Issues</a> ·
+  <a href="https://github.com/IntroLee-Ai/introlee-api/blob/staging/CONTRIBUTING.md">Contributing</a> ·
   <a href="https://www.devweekends.com/dwosi">DWOSI</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
-  <a href="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/IntroLee-Ai/introlee-sourcing/actions/workflows/ci.yml"><img src="https://github.com/IntroLee-Ai/introlee-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
 
@@ -29,30 +30,30 @@ Everything that fetches the outside world. This service collects public
 company data (websites, ATS job boards, news, the people a company lists on
 its own site) and never holds user data: no user ids, resumes or profiles.
 
-Inroad lets a job seeker build a profile once; the platform then finds
+IntroLee lets a job seeker build a profile once; the platform then finds
 companies that fit, researches each one, and drafts outreach. This repo
 answers "what is publicly known about this company" for the other services.
 
 ## How it fits
 
 ```
-inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-sourcing (public company data)
-                                     └──> inroad-intelligence (opportunity feed) ──> inroad-sourcing
+introlee-web (Next.js) ──> introlee-api (FastAPI + arq worker) ──> introlee-sourcing (public company data)
+                                     └──> introlee-intelligence (opportunity feed) ──> introlee-sourcing
 ```
 
-- Only services call this one, never the browser. `inroad-api` uses every
-  route; `inroad-intelligence` reads only `GET /v1/company-signals/feed`.
+- Only services call this one, never the browser. `introlee-api` uses every
+  route; `introlee-intelligence` reads only `GET /v1/company-signals/feed`.
 - Matching, ranking, outreach, auth and per-user contact enrichment
-  (Apollo/Hunter, with the user's own keys) live in `inroad-api` or
-  `inroad-intelligence`, not here.
+  (Apollo/Hunter, with the user's own keys) live in `introlee-api` or
+  `introlee-intelligence`, not here.
 - It owns the `sourcing` Postgres schema only; no reads of other services' tables.
 
-Sibling repos: [inroad-api](https://github.com/Inroad-Ai/inroad-api),
-[inroad-web](https://github.com/Inroad-Ai/inroad-web),
-[inroad-intelligence](https://github.com/Inroad-Ai/inroad-intelligence),
-[inroad-docs](https://github.com/Inroad-Ai/inroad-docs). The full picture
+Sibling repos: [introlee-api](https://github.com/IntroLee-Ai/introlee-api),
+[introlee-web](https://github.com/IntroLee-Ai/introlee-web),
+[introlee-intelligence](https://github.com/IntroLee-Ai/introlee-intelligence),
+[introlee-docs](https://github.com/IntroLee-Ai/introlee-docs). The full picture
 is in the
-[system architecture doc](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/overview.md).
+[system architecture doc](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/overview.md).
 
 ## What it does
 
@@ -66,7 +67,7 @@ refuse work, and never admit a request without a verified token.
 | ATS jobs | Openings from Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Workday and iCIMS boards the company's home or careers pages link to. Deterministic, no LLM | `JOB_INGESTION_ENABLED` |
 | Company discovery | Candidates for a structured search (roles, keywords, locations), from the job index first, then Olostep search. Free live job searches (Workable, NHS Jobs, and Himalayas for remote jobs that are also on the employer's own board) run beside it. When the index finds few, runtime search also looks wider in the index, on the web and in register leads. Each candidate is proven through its own ATS board or careers page before it is returned | `COMPANY_DISCOVERY_ENABLED`, `COMPANY_DISCOVERY_OPEN_WEB_ENABLED` (Gemini only), `RUNTIME_SEARCH_ENABLED` (+ `RUNTIME_SEARCH_*`), `LIVE_JOB_SEARCH_ENABLED`, `HIMALAYAS_JOB_SEARCH_ENABLED` |
 | People | People a company's own site lists, their roles, and contact channels that page publishes for them. No LLM, no vendor, no search engines | `PEOPLE_COLLECTION_ENABLED`, `PEOPLE_PROVIDER_FIRST_PARTY_ENABLED`, `PEOPLE_READ_ENABLED` |
-| People search (meet people) | Public people for a "who to meet" brief: one model call plans Olostep web searches (and a GitHub users search, free, when it wants developers), events and articles are read, a second call lists the people they name, and code keeps a person only when the exact name and a quote are on the page. Team pages found are read first (3 in round 0, 1 in a wider round), with Olostep so pages drawn by JavaScript are read; the rest are returned as companies for `inroad-api` to read through `/v1/company-people`. At most 100 Olostep credits a round 0 search, 48 a wider round | `PEOPLE_SEARCH_ENABLED` (+ `OLOSTEP_API_KEY`) |
+| People search (meet people) | Public people for a "who to meet" brief: one model call plans Olostep web searches (and a GitHub users search, free, when it wants developers), events and articles are read, a second call lists the people they name, and code keeps a person only when the exact name and a quote are on the page. Team pages found are read first (3 in round 0, 1 in a wider round), with Olostep so pages drawn by JavaScript are read; the rest are returned as companies for `introlee-api` to read through `/v1/company-people`. At most 100 Olostep credits a round 0 search, 48 a wider round | `PEOPLE_SEARCH_ENABLED` (+ `OLOSTEP_API_KEY`) |
 | Signals | Funding, acquisition, leadership change, hiring announcement, expansion, partnership, launch, layoff, from the company's own news pages and feeds plus GDELT. Rule-based, every signal marked `unverified` | `SIGNAL_COLLECTION_ENABLED`, `SIGNAL_PROVIDER_FIRST_PARTY_ENABLED`, `SIGNAL_PROVIDER_GDELT_ENABLED`, `SIGNAL_DISCOVERY_FALLBACK_ENABLED` |
 | HN hiring intake | Cron every 3 hours: reads the monthly "Ask HN: Who is hiring?" thread through the official HN API, matches posts to company sites, records hiring claims as signals | `HN_INTAKE_ENABLED` |
 | ATS probe | Daily: for register-lead domains, guesses the Greenhouse, Lever or Ashby slug from the domain and records the job count in `ats_boards` (a hint, not proof of ownership) | `ATS_REFRESH_ENABLED`, `ATS_REFRESH_DOMAINS_PER_RUN` |
@@ -135,12 +136,12 @@ and Redis reachable) need no token.
 | `GET /v1/company-signals/feed` | `signals:read` | Active signals across all companies, oldest first, cursor-paged | |
 
 A closed gate answers `503`. The dossier contract fixture in
-`tests/contract/` is shared with `inroad-api`; change both copies together.
+`tests/contract/` is shared with `introlee-api`; change both copies together.
 
 ### Service auth
 
 Tokens are Ed25519-signed JWTs from `inroad-api`: audience
-`inroad-sourcing`, lifetime at most 15 minutes, carrying the route's scope.
+`introlee-sourcing`, lifetime at most 15 minutes, carrying the route's scope.
 This service verifies them against the public keys in
 `SERVICE_AUTH_TRUSTED_ISSUERS` (JSON shape in `.env.example`). With that
 empty, every `/v1/*` route answers `503 service_auth_unavailable`; a
@@ -151,15 +152,15 @@ the route's allow-list (`RESEARCH_COLLECT_CALLERS`, `RESEARCH_READ_CALLERS`,
 Redis quota (`429 quota_exceeded`, `503` if Redis is down). All of this
 happens before the body is read or the database touched. Generate a
 keypair with `uv run python scripts/generate_service_keypair.py` in
-`inroad-api`. Keep this service on a private network anyway.
+`introlee-api`. Keep this service on a private network anyway.
 
 ## Crawling and data policy
 
 - **Identity.** `SafeFetcher` sends
-  `User-Agent: InroadSourcingBot/1.0 (+https://github.com/Inroad-Ai/inroad-sourcing#crawling-and-data-policy)`,
+  `User-Agent: IntroLeeSourcingBot/1.0 (+https://github.com/IntroLee-Ai/introlee-sourcing#crawling-and-data-policy)`,
   which links to this section; robots rules are matched against
-  `InroadSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
-  disallow `InroadSourcingBot` (or `*`) in your `robots.txt`.
+  `IntroLeeSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
+  disallow `IntroLeeSourcingBot` (or `*`) in your `robots.txt`.
 - **robots.txt status codes (RFC 9309).** A 2xx `robots.txt` is parsed with
   protego (user-agent groups, Allow/Disallow longest match, `*` and `$`). A
   4xx other than 429 means no restrictions. A 5xx, a 429 or a network
@@ -196,7 +197,7 @@ keypair with `uv run python scripts/generate_service_keypair.py` in
   stops suppressed people or domains from being collected again. Erasure
   and retention purge are database functions (`app/db/people_privacy.py`);
   retention windows (`app/domain/people_retention.py`, 90 days for
-  observations) are provisional. See the sourcing architecture page in inroad-docs.
+  observations) are provisional. See the sourcing architecture page in introlee-docs.
 
 ## Tech stack
 
@@ -224,7 +225,7 @@ docker compose up -d        # Postgres + Redis on 127.0.0.1:5432 / :6379
 uv run alembic upgrade head
 ```
 
-`docker-compose.yml` uses the same ports as `inroad-api`'s compose file, so
+`docker-compose.yml` uses the same ports as `introlee-api`'s compose file, so
 run one at a time.
 
 ### Configuration
@@ -273,9 +274,9 @@ uv run python scripts/run_dev_worker.py --profile dev --extraction stub --mock-o
 
 The research crawl still fetches real websites in these modes.
 
-Docker: `docker build -t inroad-sourcing .` builds one image; it runs the
+Docker: `docker build -t introlee-sourcing .` builds one image; it runs the
 API on port 8001 by default (`$PORT` is honoured), and
-`--entrypoint arq inroad-sourcing app.jobs.worker.WorkerSettings` runs the
+`--entrypoint arq introlee-sourcing app.jobs.worker.WorkerSettings` runs the
 worker.
 
 ### Tests
@@ -335,19 +336,19 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Docs
 
-- [Sourcing architecture](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/services/sourcing.md):
+- [Sourcing architecture](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/services/sourcing.md):
   how sourcing works, people and signals collection, privacy rules, retention,
   and the gates before signal collection can be enabled
-- [Data sources](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/data-sources.md):
+- [Data sources](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/data-sources.md):
   every public source sourcing reads
-- [Crawler policy](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/policies/crawler.md)
+- [Crawler policy](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/policies/crawler.md)
 
 ## Known gaps
 
 - `Crawl-delay` is honoured by the research crawl only. People, signal and
   discovery requests are a handful per site and are not paced by it.
 - The user agent points to this README; there is no dedicated bot page on an
-  Inroad domain yet.
+  IntroLee domain yet.
 - Every ATS completeness capability in `app/ats/capabilities.py` is
   `False`, so jobs are added and refreshed but never closed.
 - No jobs read endpoint; openings are only exposed through the dossier.
@@ -360,8 +361,8 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Contributing
 
-The shared guide for all Inroad repos is
-[inroad-api's CONTRIBUTING.md](https://github.com/Inroad-Ai/inroad-api/blob/staging/CONTRIBUTING.md).
+The shared guide for all IntroLee repos is
+[introlee-api's CONTRIBUTING.md](https://github.com/IntroLee-Ai/introlee-api/blob/staging/CONTRIBUTING.md).
 Issues labelled `good first issue` are a good place to start. Run the tests,
 Ruff and mypy before opening a PR; CI runs the same.
 
@@ -372,9 +373,9 @@ Do not open a public issue.
 
 ## License
 
-Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+IntroLee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for IntroLee. Two years after each release, that release becomes available under Apache-2.0.
 
-The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
+The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 
@@ -388,7 +389,7 @@ The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRA
 </p>
 
 <p align="center">
-  <strong>Inroad is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  <strong>IntroLee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
   DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
 </p>
 

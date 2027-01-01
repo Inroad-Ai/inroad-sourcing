@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 
 from app.pipelines.founder_customers.core.removed import (
     REMOVED_AGENCY,
@@ -26,16 +27,19 @@ from app.pipelines.founder_customers.core.removed import (
 from app.pipelines.founder_customers.schemas.customer_search import (
     BriefCustomerType,
     BriefProduct,
+    BriefRule,
     ContactRoute,
     FoundCustomer,
     Proof,
+    RuleAnswer,
 )
 from app.pipelines.founder_customers.schemas.verdicts import Verdict
 from app.pipelines.founder_customers.shared.text import clean_terms, domain_of, quote_of
-from app.pipelines.founder_customers.steps.companies.leads import NOTHING_KNOWN
+from app.pipelines.founder_customers.steps.companies.leads import GITHUB, NOTHING_KNOWN
 from app.pipelines.founder_customers.steps.research.page_text import PageText
 from app.pipelines.founder_customers.steps.research.people import CompanyStaff, Staff
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
+from app.pipelines.founder_customers.steps.research.rule_answers import answers_of, with_answers
 from app.pipelines.founder_customers.steps.research.sizes import StaffSize, staff_size
 from app.pipelines.founder_customers.steps.research.titles import fit_of, level_of
 
@@ -63,6 +67,7 @@ GROUP_REASONS = frozenset(
 MAX_WHY_CHARS = 200
 # Shorter is a name or a menu word, which shows nothing.
 MIN_QUOTE_CHARS = 12
+GITHUB_SITE = "github.com"
 # Best first: shown by its own words, said but not shown, not checked.
 STRONG, POSSIBLE, UNCHECKED = 0, 1, 2
 # A why with this share of its three-word runs taken from the founder's own
@@ -249,6 +254,38 @@ def _was_found_with(quote: str, customer: FoundCustomer) -> bool:
     return len(wanted) >= MIN_QUOTE_CHARS and any(wanted in _plain(p.quote) for p in customer.proof)
 
 
+def _found_proof(quote: str, customer: FoundCustomer, max_chars: int) -> Proof | None:
+    """The quote with the page the search itself read it on."""
+    wanted = _plain(quote)
+    if len(wanted) < MIN_QUOTE_CHARS:
+        return None
+    for proof in customer.proof:
+        if wanted in _plain(proof.quote):
+            return proof.model_copy(update={"quote": quote_of(quote, max_chars)})
+    return None
+
+
+def _answered(
+    verdict: Verdict,
+    facts: CustomerFacts,
+    pages: Sequence[PageText],
+    max_chars: int,
+    rules: Sequence[BriefRule],
+    today: date,
+) -> list[RuleAnswer]:
+    """The founder's rules this customer's own words answer."""
+    proofs = {
+        place: proof
+        for place, given in enumerate(verdict.rules)
+        if (
+            proof := _read_proof(given.quote, facts, pages, max_chars)
+            or _found_proof(given.quote, facts.customer, max_chars)
+        )
+        is not None
+    }
+    return answers_of(verdict.rules, rules, proofs, today=today)
+
+
 def _repeats_a_sign(why: str, signs: Iterable[str], facts: CustomerFacts) -> bool:
     """The model's sentence states one of the founder's signs word for word,
     and nothing read about the customer says it: the founder's guess, not a
@@ -300,6 +337,14 @@ def _kept(
         changes["proof"] = [proof, *customer.proof][:max_proofs]
     fit = STRONG if verdict.fit.strip().casefold() == "strong" else POSSIBLE
     return fit, customer.model_copy(update=changes)
+
+
+def _only_uses_a_tool(customer: FoundCustomer) -> bool:
+    """All we know is a technology in its public code: no page says it does
+    or needs anything the product is for."""
+    return set(customer.found_by) == {GITHUB} and all(
+        domain_of(proof.url) == GITHUB_SITE for proof in customer.proof
+    )
 
 
 def _is_giant(verdict: Verdict, giant_staff: int) -> bool:
@@ -361,6 +406,8 @@ def decide(
     giant_staff: int,
     customer_types: Iterable[BriefCustomerType] = (),
     product: BriefProduct | None = None,
+    founder_rules: Sequence[BriefRule] = (),
+    today: date | None = None,
 ) -> tuple[list[FoundCustomer], Counter[str], int]:
     """(kept, removed by reason, how many the model gave no verdict for).
     Kept customers are ranked again: strong ones first, and within the same
@@ -378,7 +425,8 @@ def decide(
         verdict = by_number.get(facts.number)
         if verdict is None:
             missing += 1
-            kept.append((UNCHECKED, facts.customer.rank, facts.customer))
+            unchecked = facts.customer.model_copy(update={"checked": False})
+            kept.append((UNCHECKED, unchecked.rank, unchecked))
             continue
         type_id = type_of(verdict, facts.customer, rules)
         reason = _removed_for(verdict, facts.customer, excluded, giant_staff, type_id, rules)
@@ -405,6 +453,19 @@ def decide(
             own_why,
             rule.signs if rule else (),
         )
+        if _only_uses_a_tool(customer):
+            removed[REMOVED_NOT_A_FIT] += 1
+            continue
+        if founder_rules:
+            answers = _answered(
+                verdict,
+                facts,
+                pages.get(facts.number, []),
+                max_quote_chars,
+                founder_rules,
+                today or date.today(),
+            )
+            customer = with_answers(customer, answers)
         if customer.kind in ("company", "place") and verdict.staff > 0:
             customer = customer.model_copy(update={"staff": verdict.staff})
         if fit == POSSIBLE and customer.kind == "company" and not facts.lines:

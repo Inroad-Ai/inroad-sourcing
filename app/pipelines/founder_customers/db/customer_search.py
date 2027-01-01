@@ -130,6 +130,8 @@ async def latest_same_product(
                 Search.status == "completed",
                 Search.completed_at > func.clock_timestamp() - positive_interval(max_age),
                 Search.plan["source"].astext == "model",
+                # A search for more competitors holds only the extra ones.
+                func.coalesce(Search.brief["task"].astext, "all") == "all",
                 func.jsonb_typeof(Search.result["competitors"]) == "array",
                 Search.result["competitors"] != type_coerce([], JSONB),
                 Search.result[("usage", reused_flag)].is_(None),

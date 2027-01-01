@@ -43,10 +43,16 @@ FILES_URL = f"https://{CATALOG_HOST}/{{release}}/places/place/collection.json"
 MAX_PLACE_FILES = 64
 BUCKET = "s3://overturemaps-us-west-2/release"
 REGION = "us-west-2"
-MEMORY_LIMIT = "1GB"
-THREADS = 4
+# The server has 4 GB for every service. Leeds and London each read fine within
+# this (1 Jan 2027).
+MEMORY_LIMIT = "256MB"
+THREADS = 2
 # London has about 30,000 restaurants, the largest single category seen.
 MAX_PLACES = 60_000
+
+# The worker runs several searches at once, each with its own reader and every
+# query with its own MEMORY_LIMIT, so all of them take turns here.
+_one_read = asyncio.Semaphore(1)
 
 _RELEASE = re.compile(r"\d{4}-\d{2}-\d{2}\.\d+")
 _FILE = re.compile(r"part-[0-9a-z-]+(?:\.zstd)?\.parquet")
@@ -140,8 +146,6 @@ class OvertureReader:
         self._policy = policy
         self._release: str | None = None
         self._files: list[PlaceFile] = []
-        # One big read at a time keeps to MEMORY_LIMIT.
-        self._reading = asyncio.Semaphore(1)
 
     async def _catalog(self, url: str) -> bytes:
         response = await self._fetcher.fetch(
@@ -196,22 +200,21 @@ class OvertureReader:
         west, east = centre.longitude - lon, centre.longitude + lon
         south, north = centre.latitude - lat, centre.latitude + lat
         source = await self._source(west, south, east, north)
-        async with self._reading:
-            rows = await self._query(
-                _PLACES_SQL.format(source=source, km=KM_PER_DEGREE, limit=MAX_PLACES),
-                [
-                    west,
-                    east,
-                    south,
-                    north,
-                    list(categories),
-                    centre.country,
-                    centre.latitude,
-                    centre.longitude,
-                    shrink,
-                    km * km,
-                ],
-            )
+        rows = await self._query(
+            _PLACES_SQL.format(source=source, km=KM_PER_DEGREE, limit=MAX_PLACES),
+            [
+                west,
+                east,
+                south,
+                north,
+                list(categories),
+                centre.country,
+                centre.latitude,
+                centre.longitude,
+                shrink,
+                km * km,
+            ],
+        )
         return [
             OverturePlace(
                 id=r[0],
@@ -241,7 +244,8 @@ class OvertureReader:
                 con.close()
 
         try:
-            return await asyncio.to_thread(run)
+            async with _one_read:
+                return await asyncio.to_thread(run)
         except asyncio.CancelledError:
             for con in opened:
                 con.interrupt()

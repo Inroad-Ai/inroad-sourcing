@@ -4,7 +4,7 @@ hosts), ranked by how many of the plan's searches found it. Pure."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -31,8 +31,13 @@ def site_domain(url: str) -> str | None:
 
 
 def rank_sites(
-    hit_lists: Sequence[Sequence[SearchHit]], *, own_domain: str | None, limit: int
+    hit_lists: Sequence[Sequence[SearchHit]],
+    *,
+    own_domain: str | None,
+    limit: int,
+    known: Collection[str] = (),
 ) -> list[ResultSite]:
+    """`known` are the websites of competitors the founder already has."""
     first: dict[str, SearchHit] = {}
     found_by: dict[str, int] = {}
     order: list[str] = []
@@ -41,6 +46,8 @@ def rank_sites(
         for hit in hits:
             domain = site_domain(hit.url)
             if not domain or domain in NOT_COMPETITOR_DOMAINS or domain == own_domain:
+                continue
+            if domain in known:
                 continue
             if domain not in first:
                 first[domain] = hit

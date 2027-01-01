@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from app.domain.llm import LLMCallBudget
@@ -49,7 +49,11 @@ class CustomerSearchPipeline:
         llm_budget: LLMCallBudget | None = None,
         meters: Sequence[UsageMeter] = (),
         policy: CustomerSearchPolicy = DEFAULT_CUSTOMER_SEARCH_POLICY,
+        short: Mapping[str, Sequence[Stage]] | None = None,
     ) -> None:
+        """`short` holds the stages of a search for one thing only, by the
+        brief's task; any other task runs `stages`."""
+        self._short = dict(short or {})
         self._early_list_size = policy.early_list_size
         self._stages = list(stages)
         self._llm_budget = llm_budget
@@ -69,7 +73,8 @@ class CustomerSearchPipeline:
             state.early.size = self._early_list_size
         if on_market is not None:
             state.market_preview = _market_preview(state, on_market)
-        if not self._stages:
+        stages = list(self._short.get(brief.task, self._stages))
+        if not stages:
             state.notes.append(NO_STAGES_NOTE)
 
         async def report(event: dict[str, Any]) -> None:
@@ -80,7 +85,6 @@ class CustomerSearchPipeline:
             except Exception:  # noqa: BLE001 - reporting progress never fails a search
                 logger.warning("customer_search.progress_failed")
 
-        stages = self._stages
         i = 0
         while i < len(stages):
             if getattr(stages[i], "finds_competitors", False) and i + 1 < len(stages):

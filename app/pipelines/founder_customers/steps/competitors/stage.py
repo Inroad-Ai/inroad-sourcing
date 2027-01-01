@@ -19,6 +19,7 @@ from app.pipelines.founder_customers.core.reuse import (
 )
 from app.pipelines.founder_customers.core.state import SearchState
 from app.pipelines.founder_customers.schemas.competitors import CompetitorPicks
+from app.pipelines.founder_customers.schemas.customer_search import CustomerSearchBrief
 from app.pipelines.founder_customers.shared.web_search import WebSearch
 from app.pipelines.founder_customers.steps.competitors import prompt as competitor_prompt
 from app.pipelines.founder_customers.steps.competitors.results import rank_sites, site_domain
@@ -31,6 +32,7 @@ SEARCH_DOWN_NOTE = "Competitors were not searched, because web search did not an
 NO_RESULTS_NOTE = "The web searches found no product websites, so no competitors are listed."
 MODEL_FAILED_NOTE = "Competitors could not be picked, because the model was unavailable."
 NONE_FOUND_NOTE = "No competitor was found in the web search results."
+NO_MORE_NOTE = "This search found no competitor you do not already have."
 
 
 class CompetitorStage:
@@ -67,9 +69,12 @@ class CompetitorStage:
             hit_lists,
             own_domain=site_domain(website) if website else None,
             limit=self._policy.max_competitor_sites,
+            known=self._known_sites(state.brief),
         )
+        asked_for_more = state.brief.task == "competitors"
         if not sites:
-            state.notes.insert(at, SEARCH_DOWN_NOTE if self._search.is_down else NO_RESULTS_NOTE)
+            nothing = NO_MORE_NOTE if asked_for_more else NO_RESULTS_NOTE
+            state.notes.insert(at, SEARCH_DOWN_NOTE if self._search.is_down else nothing)
             return
         picks = await self._picks(state, sites)
         if picks is None:
@@ -78,13 +83,27 @@ class CompetitorStage:
         state.competitors = competitors_from_picks(
             picks.competitors, sites, own_name=state.brief.product.name, policy=self._policy
         )
+        if asked_for_more:
+            names = {known.name.casefold() for known in state.brief.known_competitors}
+            state.competitors = [c for c in state.competitors if c.name.casefold() not in names]
         if not state.competitors:
-            state.notes.insert(at, NONE_FOUND_NOTE)
+            state.notes.insert(at, NO_MORE_NOTE if asked_for_more else NONE_FOUND_NOTE)
+
+    @staticmethod
+    def _known_sites(brief: CustomerSearchBrief) -> set[str]:
+        """Left out only when the founder asked for more: a full search lists
+        the competitors it finds, known or not."""
+        if brief.task != "competitors":
+            return set()
+        sites = (site_domain(known.website) for known in brief.known_competitors)
+        return {site for site in sites if site}
 
     async def _searches(self, state: SearchState, at: int) -> list[list[SearchHit]] | None:
         """The plan's competitor searches, or None when the competitors were
         reused or web search is not set up."""
-        earlier = await self._reuse.find(state.brief) if self._reuse is not None else None
+        # Asking for more means looking again, never the same ones back.
+        reuse = self._reuse if state.brief.task == "all" else None
+        earlier = await reuse.find(state.brief) if reuse is not None else None
         if earlier is not None:
             state.usage[REUSED_FROM] = earlier.search_id
             state.competitors = list(earlier.competitors)

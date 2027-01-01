@@ -12,7 +12,7 @@ from typing import Protocol
 
 from app.domain.llm import LLMError, StructuredLLMProvider
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
-from app.pipelines.founder_customers.core.state import SearchState
+from app.pipelines.founder_customers.core.state import SearchState, known_competitors
 from app.pipelines.founder_customers.schemas.customer_search import (
     FoundCompetitor,
 )
@@ -56,7 +56,10 @@ class InvestorStage:
         self._policy = policy
 
     async def run(self, state: SearchState) -> None:
-        found = await state.known_competitors()
+        if state.brief.task == "investors":
+            found = known_competitors(state.brief)
+        else:
+            found = await state.known_competitors()
         competitors = found[: self._policy.max_investor_competitors]
         if not competitors:
             return

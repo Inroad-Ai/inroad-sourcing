@@ -71,7 +71,7 @@ def test_a_valid_token_yields_the_calling_service():
         {"expires_at": NOW + timedelta(minutes=16), "issued_at": NOW},
         {"expires_at": NOW + timedelta(days=365), "issued_at": None},
         {"expires_at": datetime(2026, 10, 21, 12, 5)},  # naive
-        {"subject": "Inroad API"},
+        {"subject": "IntroLee API"},
         {"subject": "inroad-api/../x"},
         {"subject": ""},
     ],

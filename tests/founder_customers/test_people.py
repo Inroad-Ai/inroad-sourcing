@@ -22,6 +22,7 @@ from app.pipelines.founder_customers.steps.research.people import (
     CompanyStaff,
     PeopleCollector,
     Staff,
+    staff_here,
     staff_of,
 )
 from app.pipelines.founder_customers.steps.research.rules import ordered_staff
@@ -367,6 +368,13 @@ def test_rank_words_alone_do_not_make_a_match():
     people = team(("Chief Client Officer", "c_level"), ("Head of Data", "head_or_director"))
     # Neither is a CTO, and a rank word is not a shared word: seniority orders them.
     assert ordered_staff(people, ["CTO"], limit=2)[0].title == "Chief Client Officer"
+
+
+def test_somebody_with_another_employer_in_the_title_is_not_staff():
+    here, quoted = Staff(uuid4(), "Head of Platform", False), Staff(uuid4(), "CTO, Globex", True)
+    company = CompanyStaff((quoted, here), False)
+    assert staff_here(company, ["Acme", "acme"]) == (here,)
+    assert staff_here(None, ["Acme"]) == ()
 
 
 def test_a_sentence_from_a_page_is_not_a_job_title():

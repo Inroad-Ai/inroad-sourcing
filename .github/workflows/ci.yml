@@ -107,7 +107,7 @@ jobs:
           INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
           COMMIT: ${{ github.sha }}
         run: |
-          id=$(aws ssm send-command --document-name Inroad-Deploy \
+          id=$(aws ssm send-command --document-name IntroLee-Deploy \
             --instance-ids "$INSTANCE_ID" --parameters "service=sourcing,commit=$COMMIT" \
             --comment "deploy sourcing" --query Command.CommandId --output text)
           echo "Command $id"

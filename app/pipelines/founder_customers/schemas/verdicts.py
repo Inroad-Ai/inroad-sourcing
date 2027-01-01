@@ -6,6 +6,16 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class RuleVerdict(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    # The RULE number it was given.
+    rule: int
+    # "yes" or "no", as the quote shows.
+    answer: str = ""
+    quote: str = ""
+
+
 class Verdict(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -30,6 +40,8 @@ class Verdict(BaseModel):
     # Kept: the number on the customer's PEOPLE line of the person to write to
     # about this product, 0 when nobody fits.
     person: int = 0
+    # Kept: only the founder's rules its own words answer.
+    rules: list[RuleVerdict] = Field(default_factory=list)
 
 
 class Verdicts(BaseModel):

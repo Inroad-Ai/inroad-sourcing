@@ -107,7 +107,7 @@ _NAME_CLASS = re.compile(r"name", re.IGNORECASE)
 _EMAIL_TEXT = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _ARTICLE_TYPES = {"article", "blogposting", "newsarticle", "report", "scholarlyarticle"}
 _ORGANIZATION_KEYS = ("founder", "founders", "employee", "employees")
-_ROBOTS_META_NAMES = {"robots", "inroadsourcingbot"}
+_ROBOTS_META_NAMES = {"robots", "introleesourcingbot"}
 _SPACES = re.compile(r"\s+")
 # The words of a name that are written small: Chesley van der Veen.
 _NAME_PARTICLES = frozenset(
@@ -192,7 +192,7 @@ def _text(value: str) -> str:
 
 
 def read_directives(html: str) -> frozenset[str]:
-    """Meta robots directives for us (robots and InroadSourcingBot)."""
+    """Meta robots directives for us (robots and IntroLeeSourcingBot)."""
     soup = BeautifulSoup(html, "html.parser")
     found: set[str] = set()
     for tag in soup.find_all("meta", attrs={"name": True, "content": True}):
