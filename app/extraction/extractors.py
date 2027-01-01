@@ -14,6 +14,7 @@ from app.domain.extraction import (
     ExtractorType,
     FactType,
 )
+from app.domain.page_words import names_a_page, states_money
 from app.extraction.schemas import (
     CompanyProfileExtraction,
     EngineeringExtraction,
@@ -127,10 +128,10 @@ def _from_leaders(task: ExtractionTask, leaders: list) -> list[CandidateFact]:
     candidates: list[CandidateFact] = []
     for leader in leaders:
         name = leader.name.strip()
-        if not name:
+        if not name or names_a_page(name):
             continue
         value = {"name": name}
-        if leader.title:
+        if leader.title and not states_money(leader.title):
             value["title"] = leader.title.strip()
         candidates.append(
             CandidateFact(

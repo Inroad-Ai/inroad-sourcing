@@ -53,6 +53,10 @@ def test_plausible_names_are_accepted(raw):
         ("Board of Directors", NameRejection.HEADING),
         ("Advisory Board", NameRejection.HEADING),
         ("Leadership Team", NameRejection.HEADING),
+        ("Cookie Policy", NameRejection.HEADING),
+        ("Privacy Notice", NameRejection.HEADING),
+        ("Terms of Use", NameRejection.HEADING),
+        ("Cookie Settings", NameRejection.HEADING),
         ("Acme", NameRejection.TOKEN_COUNT),
         ("Acme Robotics", NameRejection.COMPANY_ALIAS),
         ("Acme Team", NameRejection.COMPANY_ALIAS),
@@ -82,6 +86,8 @@ def test_titles_are_accepted(raw):
         ("Jane leads our team. She joined Acme.", TitleRejection.SENTENCE),
         (" ".join(["word"] * 12), TitleRejection.TOKEN_COUNT),
         ("John Smith", TitleRejection.NAME_LIKE),
+        ("over £100bn", TitleRejection.MONEY),
+        ("raised $40M", TitleRejection.MONEY),
     ],
 )
 def test_bad_titles_are_refused(raw, reason):
