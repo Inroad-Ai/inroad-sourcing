@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable, Sequence
 
 from app.pipelines.founder_customers.steps.research.page_text import PageText
+from app.pipelines.founder_customers.steps.research.rule_answers import dates_in
 
 MIN_LINE_CHARS = 25
 MAX_LINE_CHARS = 220
@@ -70,13 +71,17 @@ def _lines(pages: Sequence[PageText]) -> list[str]:
     return lines
 
 
-def best_lines(pages: Sequence[PageText], wanted: set[str], *, max_chars: int) -> list[str]:
-    """Most matching lines first while they fit, then back in page order."""
+def best_lines(
+    pages: Sequence[PageText], wanted: set[str], *, max_chars: int, dates: bool = False
+) -> list[str]:
+    """Most matching lines first while they fit, then back in page order. With
+    `dates`, a line that names a date counts too."""
     lines = _lines(pages)
 
     def score(line: str) -> int:
         found = {word[:_STEM] for word in _WORD.findall(line.casefold())}
-        return 2 * len(found & wanted) + (2 if _SIZE.search(line) else 0)
+        dated = 2 if dates and dates_in(line) else 0
+        return 2 * len(found & wanted) + (2 if _SIZE.search(line) else 0) + dated
 
     order = sorted(range(len(lines)), key=lambda i: (-score(lines[i]), i))
     picked: list[int] = []

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol
@@ -26,6 +26,7 @@ from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.db.sessions import Sessions
 from app.pipelines.founder_customers.shared.site_lists import NOT_COMPETITOR_DOMAINS
 from app.pipelines.founder_customers.shared.text import domain_of
+from app.pipelines.founder_customers.steps.research.employers import works_elsewhere
 from app.pipelines.founder_customers.steps.research.titles import looks_like_a_title
 from app.services.company_people import CompanyPeopleService
 from app.services.people_api import read_company_people
@@ -113,6 +114,14 @@ def staff_of(response) -> CompanyStaff:  # noqa: ANN001 - CompanyPeopleResponse,
         )
     shared = any(c.kind == "email" for c in response.company_channels)
     return CompanyStaff(tuple(staff), shared)
+
+
+def staff_here(company: CompanyStaff | None, own_names: Sequence[str]) -> tuple[Staff, ...]:
+    """Without the people whose title names another employer: a customer or an
+    investor the site quotes."""
+    if company is None:
+        return ()
+    return tuple(p for p in company.staff if not works_elsewhere(p.title, own_names))
 
 
 class PeopleCollector:

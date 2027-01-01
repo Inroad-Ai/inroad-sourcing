@@ -72,12 +72,70 @@ class BriefAlreadyFound(_Strict):
     names: list[ShortText] = Field(default_factory=list, max_length=500)
 
 
+class Proof(BaseModel):
+    """An exact sentence and the page it was read on."""
+
+    quote: str
+    url: str
+    date: str | None = None
+
+
+class BriefRule(_Strict):
+    """One thing the founder wants to be true of a customer, for the model to
+    answer from the customer's own pages."""
+
+    id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
+    # The rule as a statement that is true or not.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+    # Words that would show it, so lines that use them are picked.
+    words: list[ShortText] = Field(default_factory=list, max_length=30)
+    # Only words with a date in the last this many days answer it.
+    within_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class BriefCompetitor(_Strict):
+    """A competitor the founder already has."""
+
+    name: ShortText
+    website: ShortText
+    about: Annotated[str, StringConstraints(max_length=500)] = ""
+
+
+class BriefCompany(_Strict):
+    """A company an earlier search found and nobody checked."""
+
+    kind: CustomerKind
+    name: ShortText
+    url: Annotated[str, StringConstraints(max_length=500)] | None = None
+    customer_type: Annotated[str, StringConstraints(max_length=40)] = ""
+    why: Annotated[str, StringConstraints(max_length=500)] = ""
+    proof: list[Proof] = Field(default_factory=list, max_length=3)
+
+
+# all: competitors, investors and customers. competitors: only ones not in
+# `known_competitors`. investors: only who funded `known_competitors`. check:
+# only decide about the companies in `check`.
+SearchTask = Literal["all", "competitors", "investors", "check"]
+
+
 class CustomerSearchBrief(_Strict):
     product: BriefProduct
     customer_types: list[BriefCustomerType] = Field(min_length=1, max_length=6)
     where: BriefWhere
     exclude: BriefExclude = Field(default_factory=BriefExclude)
     already_found: BriefAlreadyFound = Field(default_factory=BriefAlreadyFound)
+    task: SearchTask = "all"
+    rules: list[BriefRule] = Field(default_factory=list, max_length=5)
+    known_competitors: list[BriefCompetitor] = Field(default_factory=list, max_length=100)
+    check: list[BriefCompany] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _task_has_its_list(self) -> CustomerSearchBrief:
+        if self.task == "check" and not self.check:
+            raise ValueError("task 'check' needs at least one company")
+        if self.task == "investors" and not self.known_competitors:
+            raise ValueError("task 'investors' needs at least one known competitor")
+        return self
 
     @model_validator(mode="after")
     def _no_email(self) -> CustomerSearchBrief:
@@ -89,14 +147,6 @@ class CustomerSearchBrief(_Strict):
 class CustomerSearchRequest(CustomerSearchBrief):
     # inroad-api's run id: the same id always names the same search.
     request_id: str = Field(..., min_length=1, max_length=255)
-
-
-class Proof(BaseModel):
-    """An exact sentence and the page it was read on."""
-
-    quote: str
-    url: str
-    date: str | None = None
 
 
 class FoundCompetitor(BaseModel):
@@ -167,6 +217,18 @@ class FoundFunding(BaseModel):
     url: str | None = None
 
 
+class RuleAnswer(BaseModel):
+    """What the customer's own words say about one of the founder's rules. A
+    rule its pages do not answer is left out."""
+
+    id: str
+    answer: Literal["yes", "no"]
+    quote: str
+    url: str
+    # The date in the quote, for a rule about time.
+    date: str | None = None
+
+
 class FoundCustomer(BaseModel):
     kind: CustomerKind
     name: str
@@ -193,6 +255,10 @@ class FoundCustomer(BaseModel):
     # Only in the list of a running search: found by a search, not yet
     # researched or decided (core/early.py). Never true in a stored result.
     checking: bool = False
+    # False when nobody decided about it: the model was unavailable, left it
+    # out, or had no room for it. It may fit; the founder can have it checked.
+    checked: bool = True
+    rules: list[RuleAnswer] = Field(default_factory=list)
 
 
 class CustomerSearchResult(BaseModel):
