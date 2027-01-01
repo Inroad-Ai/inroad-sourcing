@@ -23,6 +23,8 @@ LABELS = {
     "one_list": "Making one list",
     "research": "Reading each one to check the fit",
     "contacts": "Finding who to contact",
+    "investors": "Looking for who funds them",
+    "given": "Taking the companies to check",
 }
 
 
@@ -45,6 +47,11 @@ def summary(stage: str, state: SearchState) -> str:
     if stage == "competitors":
         found = _count(len(state.competitors), "competitor", "competitors") + " found"
         return f"{found}: {_names(state.competitors)}" if state.competitors else found
+    if stage == "investors":
+        found = _count(len(state.investors), "investor", "investors") + " found"
+        return f"{found}: {_names(state.investors)}" if state.investors else found
+    if stage == "given":
+        return _count(len(customers), "company", "companies") + " to check"
     if stage == "customers":
         seen = len(state.leads) + len(customers)
         found = _count(seen, "possible customer", "possible customers") + " gathered"

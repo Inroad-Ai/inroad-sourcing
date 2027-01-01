@@ -48,7 +48,9 @@ class PlanStage:
         try:
             answer = await self._llm.generate_structured(
                 system_prompt=plan_prompt.system_prompt(self._policy),
-                source_data=plan_prompt.source_data(state.brief),
+                source_data=plan_prompt.source_data(
+                    state.brief, max_known=self._policy.max_known_names
+                ),
                 schema=SearchPlan,
             )
         except LLMError as exc:

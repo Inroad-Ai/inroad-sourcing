@@ -40,7 +40,7 @@ from app.pipelines.founder_customers.core.runner import (
     plan_to_dict,
     result_to_dict,
 )
-from app.pipelines.founder_customers.core.steps import default_stages
+from app.pipelines.founder_customers.core.steps import default_stages, short_stages
 from app.pipelines.founder_customers.db import customer_search as search_db
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
@@ -283,6 +283,19 @@ def _pipeline(
     ]
     people = PeopleCollector(_sessions, policy, search_id)
     meters.append(people)
+    portfolios = PortfolioInvestors(_sessions)
+    short = short_stages(
+        llm=llm,
+        plan_llm=plan_llm,
+        search=search,
+        policy=policy,
+        sites=sites,
+        deciding_llm=deciding_llm,
+        people=people,
+        investor_llm=investor_llm,
+        investor_search=investor_search,
+        portfolios=portfolios,
+    )
     stages = default_stages(
         llm=llm,
         plan_llm=plan_llm,
@@ -299,10 +312,12 @@ def _pipeline(
         website_search=website_search,
         people=people,
         investor_search=investor_search,
-        portfolios=PortfolioInvestors(_sessions),
+        portfolios=portfolios,
         reuse=EarlierSearches(_sessions, UUID(search_id), policy) if search_id else None,
     )
-    pipeline = CustomerSearchPipeline(stages, llm_budget=llm_budget, meters=meters, policy=policy)
+    pipeline = CustomerSearchPipeline(
+        stages, llm_budget=llm_budget, meters=meters, policy=policy, short=short
+    )
     return pipeline, closables
 
 

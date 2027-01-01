@@ -8,6 +8,8 @@ to. Add an id only after checking it exists in that release."""
 
 from __future__ import annotations
 
+import re
+
 OVERTURE_TAXONOMY_RELEASE = "2026-10-21.0"
 
 PLACE_CATEGORIES: frozenset[str] = frozenset(
@@ -125,3 +127,45 @@ PLACE_CATEGORIES: frozenset[str] = frozenset(
 
 # "Any office" says nothing about a company's trade.
 COMPANY_CATEGORIES: frozenset[str] = PLACE_CATEGORIES - {"corporate_or_business_office"}
+
+# The plain word for a kind of place -> its categories. The narrower word comes
+# first: a dental clinic is a dentist before it is a clinic.
+_BY_WORD: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"dent(?:al|ists?)", ("dental_clinic", "general_dentistry", "pediatric_dentistry")),
+    (r"vets?|veterinar\w+", ("veterinarian",)),
+    (r"physio\w*|physical therap\w+", ("physical_therapy",)),
+    (r"hospitals?", ("hospital",)),
+    (r"pharmac(?:y|ies)|chemists?", ("pharmacy",)),
+    (
+        r"clinics?|doctors?|gps?|medical (?:cent(?:er|re)s?|practices?)|surger(?:y|ies)",
+        (
+            "primary_care_or_general_clinic",
+            "doctors_office",
+            "medical_service",
+            "walk_in_clinic",
+        ),
+    ),
+    (r"restaurants?|diners?", ("restaurant", "breakfast_and_brunch_restaurant")),
+    (r"caf[eé]s?|coffee", ("cafe", "coffee_shop")),
+    (r"baker(?:y|ies)", ("bakery",)),
+    (r"hotels?", ("hotel", "motel", "inn")),
+    (r"gyms?|fitness", ("gym", "fitness_studio")),
+    (r"spas?", ("spa", "medical_spa")),
+    (r"hair|barbers?", ("hair_salon",)),
+    (r"salons?|beauty", ("beauty_salon", "hair_salon")),
+    (r"nurser(?:y|ies)|daycares?|preschools?", ("preschool", "kindergarten")),
+    (r"kindergartens?", ("kindergarten", "preschool")),
+    (r"schools?", ("school", "private_school", "elementary_school", "high_school")),
+    (r"garages?|car repair", ("automotive_repair", "auto_body_shop")),
+    (r"law firms?|lawyers?|solicitors?", ("attorney_or_law_firm",)),
+    (r"accountants?", ("accountant",)),
+    (r"estate agents?|realtors?", ("real_estate_agent",)),
+)
+
+
+def categories_named(name: str) -> list[str]:
+    """The categories a type's own name says, or none."""
+    for word, categories in _BY_WORD:
+        if re.search(rf"\b(?:{word})\b", name, re.IGNORECASE):
+            return list(categories)
+    return []

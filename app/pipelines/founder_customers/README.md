@@ -37,7 +37,7 @@ the competitor step's note and timing keep their place before step 4's.
 | 3. Competitors | Searches the web, keeps up to 10 | `steps/competitors/` | 1 (0 on a repeat search) |
 | 4. Gather | Runs 4a, 4b, 4c and 4d at the same time, starting with step 3 | `steps/gather/` | |
 | 4a. Companies | Seven searches that only collect (the plan turns each on or off): competitors' customers, web search, job boards, saved data, GitHub (together with places and communities) | `steps/companies/` | 1 (names, shared by 4.1 and 4.2) |
-| 4b. Places, and companies of a trade | Overture Maps, one saved copy per city | `steps/places/` | 0 |
+| 4b. Places, and companies of a trade | Overture Maps, one saved copy per city. When the map is off or gives no place, up to 3 web searches (`max_place_web_searches`) | `steps/places/` | 0 (1 when the web is used) |
 | 4c. Groups and people | Communities, web search | `steps/groups/` | 1 |
 | 4d. Investors | Who funded the top 6 competitors: one funding news search each, plus our own investor portfolio lists. An investor is kept only when a result names it word for word | `steps/investors/` | 1 |
 | 5. One list | Removes customers the founder already has from earlier searches (`brief.already_found`: websites, and names for places and communities) or that the founder's own site names (a customer story there), merges repeats, removes mistakes, finds missing websites (never guessed), merges the same site, keeps up to 60 companies. Searches take turns so one cannot fill the list | `steps/one_list/` | 0 |
@@ -110,6 +110,13 @@ place to start reading.
    model gives a staff count outside it; an unknown count never removes it.
    A reason that only repeats one of the type's signs, with nothing read
    that says it, is not shown.
+6. A company known only for a technology in its public code on GitHub, with no
+   page that says it does or needs what the product is for, is removed as
+   `not_a_fit`: using a tool is not a reason to buy.
+7. Somebody whose job title names another employer ("CTO, Globex" on Acme's
+   page) is left out of the people (`employers.py`). Acme quotes them, it does
+   not employ them. `inroad-api` has the same rules in `services/employers.py`:
+   change both together.
 
 If the model is unavailable, the list is kept and the result says it was not
 checked.
@@ -196,7 +203,15 @@ after the search started the first customer was shown.
   website are taken, because their size and people are read there.
 - **Reading the map**: Overture's catalogue says which area each file covers, so
   only the one or two files with the city are opened, not all 16
-  (`steps/places/overture.py`). Two cities are looked up at the same time.
+  (`steps/places/overture.py`). The map is on by default. Every search in the
+  worker takes turns reading it, within 256 MB, because the server is small. A
+  city is saved for 60 days, so only its first search reads the map.
+- **No place on the map** (`steps/places/web.py`): when a wanted kind of local
+  place has none because the map is off (`CUSTOMER_SEARCH_PLACES_ENABLED`), has
+  no such category or has nothing in that city, the web is searched for it, for
+  example "dental clinics in Leeds". One model call picks the places. Names and
+  links come from the results, never from the model, and a note says the web was
+  used.
 - **No city named**: with only countries in the brief, the plan picks up to 2
   cities to look in, and a note tells the founder which.
 - **Not read**: a company whose site could not be read ranks after every

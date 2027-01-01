@@ -22,6 +22,7 @@ from app.pipelines.founder_customers.shared.text import clean_terms
 from app.pipelines.founder_customers.steps.plan.place_categories import (
     COMPANY_CATEGORIES,
     PLACE_CATEGORIES,
+    categories_named,
 )
 
 # Company discovery already searches job boards for the plan's roles, so a
@@ -30,7 +31,7 @@ _HIRING = re.compile(
     r"\b(hir(?:e|es|ing)|recruit(?:s|ing|ment)?|jobs?|vacanc(?:y|ies)|careers?)\b", re.IGNORECASE
 )
 
-NO_PLACE_CATEGORY_NOTE = 'No place category fits "{name}", so places of that type are not searched.'
+NO_PLACE_CATEGORY_NOTE = 'The local places map has no category for "{name}".'
 
 
 def _where_words(brief: CustomerSearchBrief) -> str:
@@ -60,8 +61,11 @@ def _fallback_type(
             policy,
         )
     if customer_type.kind == "place":
-        # A category can't be guessed from free text without the model.
-        return TypePlan(id=customer_type.id)
+        # Only the plain words are known without the model ("Dental clinics").
+        return TypePlan(
+            id=customer_type.id,
+            place_categories=categories_named(customer_type.name)[: policy.max_place_categories],
+        )
     where = _where_words(brief)
     queries = [f"{customer_type.name} {where}".strip(), *customer_type.signals]
     return TypePlan(
