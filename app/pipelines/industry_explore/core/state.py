@@ -14,6 +14,7 @@ from app.pipelines.industry_explore.schemas.package import (
     Event,
     IndustryPackage,
     Person,
+    PreviewCompany,
     Primer,
     Problem,
 )
@@ -36,6 +37,11 @@ class RefreshState:
     candidates: list[str] = field(default_factory=list)
     # Accepted companies of this industry, from step 3.
     companies: list[Company] = field(default_factory=list)
+    # For the waiting page only (core/preview.py). Names by domain of companies
+    # whose site was read and that are not sorted yet, then the ones step 3
+    # accepted, in the order it did.
+    being_checked: dict[str, str] = field(default_factory=dict)
+    sorted_early: list[PreviewCompany] = field(default_factory=list)
     counts: Counts | None = None
     # Read by step 4a, reused by 4b, so the same rows are never read twice.
     rounds: list[RoundRow] = field(default_factory=list)
