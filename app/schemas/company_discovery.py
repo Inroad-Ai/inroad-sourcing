@@ -154,6 +154,8 @@ class CompanyDiscoveryResult(BaseModel):
     completed_at: datetime | None = None
     error: ResearchRunError | None = None
     candidates: list[DiscoveredCompany] = Field(default_factory=list)
+    # While the run goes: the companies proven so far, in the order they passed.
+    partial_candidates: list[DiscoveredCompany] = Field(default_factory=list)
     queries: list[str] = Field(default_factory=list)
     hits_seen: int = 0
     rejected: dict[str, int] = Field(default_factory=dict)

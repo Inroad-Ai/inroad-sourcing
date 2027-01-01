@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.caller_quota import CallerQuota, QuotaExceededError, QuotaLimit, QuotaUnavailableError
 from app.core.errors import AppError
+from app.core.partial_results import PartialResults
 from app.core.redis import get_redis_pool
 from app.core.service_auth import ServiceCaller
 from app.core.settings import settings
@@ -28,6 +29,9 @@ from app.utils.domain import research_target
 
 logger = logging.getLogger(__name__)
 
+_RUNNING = {ResearchRunStatus.pending, ResearchRunStatus.running}
+# What a running discovery has proven so far; the job writes it, the read returns it.
+discovery_partial = PartialResults("company-discovery", DiscoveredCompany)
 _NOT_FOUND = AppError("discovery_run_not_found", "Discovery run not found", status_code=404)
 _DISABLED = AppError("discovery_disabled", "Company discovery is turned off.", status_code=503)
 _QUOTA_UNAVAILABLE = AppError(
@@ -94,7 +98,13 @@ async def get_discovery(
     run = await discovery_db.get_for_caller(db, caller_service=caller.service, run_id=run_id)
     if run is None:
         raise _NOT_FOUND
-    return to_result(run)
+    result = to_result(run)
+    if result.status in _RUNNING:
+        try:
+            result.partial_candidates = await discovery_partial.read(get_redis_pool(), str(run.id))
+        except Exception:  # noqa: BLE001 - a preview; the run reads without it
+            logger.warning("discovery.partial_unreadable")
+    return result
 
 
 def to_result(run: CompanyDiscoveryRun) -> CompanyDiscoveryResult:
