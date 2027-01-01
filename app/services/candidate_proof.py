@@ -71,6 +71,7 @@ CareersReader = Callable[[str, str, tuple[str, ...]], Awaitable[list[NormalizedJ
 # A candidate's name -> domains to check (a capped, paid name search)
 NameDomains = Callable[[Candidate], Awaitable[list[str]]]
 PlaceFit = Callable[[NormalizedJob], float]
+OnProven = Callable[[Candidate], Awaitable[None]]
 RecordScan = Callable[[str, DiscoveredBoard, BoardScan], Awaitable[None]]
 
 _HTML = ("text/html", "application/xhtml+xml")
@@ -266,15 +267,24 @@ class CandidateProof:
         *,
         relocation: bool = False,
         place: PlaceFit | None = None,
+        on_proven: OnProven | None = None,
     ) -> list[Candidate | RejectReason]:
         """Same order as `candidates`. Index candidates that already carry a
         posting and a proof pass through untouched. Index writes run alongside
         and are awaited before returning, so the caller's claim still holds.
         `place` says how well a posting's place suits the person: between two
-        postings for the role, the one where they want to work is chosen."""
+        postings for the role, the one where they want to work is chosen.
+        `on_proven` gets each candidate the moment it passes."""
         self._place = place or (lambda _job: 0.0)
         with self._timings.stage("proof", candidates=len(candidates)) as timing:
-            outcomes = await self._gather(self._timed(c, roles, relocation) for c in candidates)
+
+            async def check(candidate: Candidate) -> Candidate | RejectReason:
+                outcome = await self._timed(candidate, roles, relocation)
+                if on_proven is not None and isinstance(outcome, Candidate):
+                    await on_proven(outcome)
+                return outcome
+
+            outcomes = await self._gather(check(c) for c in candidates)
             if self._writes:
                 await asyncio.gather(*self._writes)
             timing["boards"] = len(self._scans)

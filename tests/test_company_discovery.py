@@ -287,6 +287,7 @@ def _service(
     record=None,
     policy=None,
     live_jobs=None,
+    on_found=None,
 ):
     budget = OlostepCallBudget(calls)
     search = FakeSearch(budget, answers)
@@ -304,6 +305,7 @@ def _service(
         index=index,
         live_jobs=live_jobs,
         cache=cache,
+        on_found=on_found,
         # The wide-board searches have their own tests below.
         policy=policy or NO_WIDE,
     )
