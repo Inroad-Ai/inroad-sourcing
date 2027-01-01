@@ -288,8 +288,9 @@ async def test_the_job_stores_competitors_and_counts_olostep(sessions, monkeypat
     # 15 credits. Each competitor's home page is read by our own fetcher and
     # has no customers link, so Olostep reads it once to fill the gap (1
     # credit) and then searches for the customers page (15). Each competitor
-    # also gets one funding news search for its investors (15).
-    assert search.result["usage"]["olostep_credits"] == 4 * 15 + 2 * 1 + 2 * 15 + 2 * 15
+    # also gets one funding news search for its investors (15). The map of local
+    # places is off, so the place type is looked for on the web (15).
+    assert search.result["usage"]["olostep_credits"] == 4 * 15 + 2 * 1 + 2 * 15 + 2 * 15 + 15
     assert search.result["usage"]["llm_calls"] == 2
     # The three kinds and the investors run together, so they finish in any order.
     timed = [t["stage"] for t in search.result["timings"]]

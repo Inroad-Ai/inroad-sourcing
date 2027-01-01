@@ -39,6 +39,11 @@ def _known() -> asyncio.Event:
     return event
 
 
+def known_competitors(brief: CustomerSearchBrief) -> list[FoundCompetitor]:
+    """The competitors the founder already has, as a search returns them."""
+    return [FoundCompetitor(**known.model_dump()) for known in brief.known_competitors]
+
+
 @dataclass
 class SearchState:
     """What the stages read and add to, in order. A stage only appends or

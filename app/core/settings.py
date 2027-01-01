@@ -182,7 +182,8 @@ class Settings(BaseSettings):
     customer_search_enabled: bool = False
     # Local places for it, read from Overture Maps' public files with DuckDB
     # (app/pipelines/founder_customers/steps/places/overture.py) and copied once per city.
-    customer_search_places_enabled: bool = False
+    # On by default: free, no key.
+    customer_search_places_enabled: bool = True
     customer_search_quota_runs_per_hour: int = Field(default=30, ge=1, le=500)
     # People search for the meet people journey (app/pipelines/people_search/):
     # public people for a "who to meet" brief from inroad-api. Off by default;

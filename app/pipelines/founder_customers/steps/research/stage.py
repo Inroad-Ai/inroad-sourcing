@@ -17,7 +17,7 @@ from app.domain.llm import LLMError, StructuredLLMProvider
 from app.pipelines.founder_customers.core import early
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.core.removed import REMOVED_OVER_LIMIT
-from app.pipelines.founder_customers.core.state import SearchState
+from app.pipelines.founder_customers.core.state import SearchState, known_competitors
 from app.pipelines.founder_customers.schemas.customer_search import (
     CustomerSearchBrief,
     FoundCustomer,
@@ -36,6 +36,7 @@ from app.pipelines.founder_customers.steps.research.people import (
     CompanyStaff,
     OnCompany,
     PeopleReader,
+    staff_here,
 )
 from app.pipelines.founder_customers.steps.research.prompt import CustomerFacts
 from app.pipelines.founder_customers.steps.research.rules import (
@@ -55,7 +56,6 @@ NOT_CHECKED_NOTE = (
     "The customers were not checked one by one, because the model was unavailable. "
     "Some may not fit."
 )
-SOME_NOT_CHECKED_NOTE = "{count} customers were not checked, so they come last."
 NONE_LEFT_NOTE = "Customers were found, but none of them fits the product."
 
 # Who one call showed the model, and what it said (None when it failed).
@@ -76,6 +76,7 @@ def wanted_words(brief: CustomerSearchBrief, plan: SearchPlan | None) -> dict[st
         phrases = [*common, t.name, t.description, *t.signals]
         if (entry := planned.get(t.id)) is not None:
             phrases += [*entry.need_phrases, *entry.company_words, *entry.tech_terms]
+        phrases += [word for rule in brief.rules for word in rule.words]
         words[t.id] = stems(phrases)
     return words
 
@@ -94,6 +95,10 @@ def with_site_name(customer: FoundCustomer, pages: list[PageText]) -> FoundCusto
         if len(key) >= 3 and len(name) <= MAX_SITE_NAME_CHARS and (key == stem or stem in key):
             return customer.model_copy(update={"name": name})
     return customer
+
+
+def _unchecked(customer: FoundCustomer) -> FoundCustomer:
+    return customer.model_copy(update={"checked": False})
 
 
 class Arrivals:
@@ -146,7 +151,7 @@ class ResearchStage:
         if self._llm is None:
             # Nothing could judge the pages, so don't read them.
             state.notes.append(NOT_CHECKED_NOTE)
-            self._finish(state, state.customers)
+            self._finish(state, [_unchecked(c) for c in state.customers])
             return
         if self._people is not None and not self._people.available:
             state.notes.append(PEOPLE_OFF_NOTE)
@@ -163,17 +168,19 @@ class ResearchStage:
         unsent = [f.customer for f in facts if f.number not in sent_numbers]
         if not answered:
             state.notes.append(NOT_CHECKED_NOTE)
-            self._finish(state, [f.customer for f in facts])
+            self._finish(state, [_unchecked(f.customer) for f in facts])
             return
         kept, removed, missing = self._decide(
             sent, [verdict for verdicts in answered for verdict in verdicts], pages, state
         )
         # Any that didn't fit in a call come after everything checked.
-        kept += [c.model_copy(update={"rank": len(kept) + i + 1}) for i, c in enumerate(unsent)]
+        kept += [
+            _unchecked(c).model_copy(update={"rank": len(kept) + i + 1})
+            for i, c in enumerate(unsent)
+        ]
         state.removed.update(removed)
         state.usage["customers_checked"] = len(sent) - missing
-        if missing + len(unsent):
-            state.notes.append(SOME_NOT_CHECKED_NOTE.format(count=missing + len(unsent)))
+        state.usage["customers_not_checked"] = missing + len(unsent)
         if not kept:
             state.notes.append(NONE_LEFT_NOTE)
         self._finish(state, kept)
@@ -287,16 +294,18 @@ class ResearchStage:
                 read,
                 words.get(customer.customer_type, set()),
                 max_chars=self._policy.max_chars_per_customer,
+                dates=any(rule.within_days for rule in state.brief.rules),
             )
             heads = list(dict.fromkeys(h for h in (head(page) for page in read) if h))
             company = staff.get(number)
+            site = (domain_of(customer.url) or "").split(".", 1)[0]
             facts.append(
                 CustomerFacts(
                     number,
                     customer,
                     tuple([*heads, *lines]),
                     people=ordered_staff(
-                        company.staff if company else (),
+                        staff_here(company, [customer.name, site]),
                         buyers.get(customer.customer_type, []),
                         limit=self._policy.max_staff_per_customer,
                     ),
@@ -307,7 +316,9 @@ class ResearchStage:
 
     async def _ask_all(self, facts: list[CustomerFacts], state: SearchState) -> list[Asked]:
         return list(
-            await asyncio.gather(*(self._ask(batch, state) for batch in self._batches(facts)))
+            await asyncio.gather(
+                *(self._ask(batch, state) for batch in self._batches(facts, state.brief))
+            )
         )
 
     async def _ask_and_show(
@@ -338,12 +349,18 @@ class ResearchStage:
             giant_staff=self._policy.giant_staff,
             product=state.brief.product,
             customer_types=state.brief.customer_types,
+            founder_rules=state.brief.rules,
         )
 
-    def _batches(self, facts: list[CustomerFacts]) -> list[list[CustomerFacts]]:
+    def _batches(
+        self, facts: list[CustomerFacts], brief: CustomerSearchBrief
+    ) -> list[list[CustomerFacts]]:
         """One call up to `decide_batch` customers; more are split evenly into
-        two calls that run at the same time."""
-        if len(facts) <= self._policy.decide_batch:
+        two calls that run at the same time. With rules to answer, the answers
+        are longer, so fewer fit one call."""
+        policy = self._policy
+        most = policy.decide_batch_with_rules if brief.rules else policy.decide_batch
+        if len(facts) <= most:
             return [facts]
         half = -(-len(facts) // 2)
         return [facts[:half], facts[half:]]
@@ -355,10 +372,10 @@ class ResearchStage:
         said, or None when the call failed. One batch failing costs only its
         own customers."""
         assert self._llm is not None
-        system = prompt.system_prompt(self._policy)
+        system = prompt.system_prompt(self._policy, with_rules=bool(state.brief.rules))
         data, sent = prompt.source_data(
             state.brief,
-            state.competitors,
+            state.competitors or known_competitors(state.brief),
             batch,
             max_bytes=data_room(system, Verdicts, max_input=self._policy.decide_max_input),
             buyers=buyers_by_type(state.brief, state.plan),

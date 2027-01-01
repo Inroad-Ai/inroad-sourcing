@@ -11,8 +11,14 @@ from app.pipelines.founder_customers.shared.result_items import ResultItem
 from app.pipelines.founder_customers.steps.companies.rules import PageItem
 from app.pipelines.founder_customers.steps.companies.sources.base import CompanyType
 
+# Added only for local places the map did not give.
+_LOCAL = """
+- These customers are local places people visit, such as clinics, shops and schools. A result
+  that lists several of them is a good source: take every place it names. Only places in WHERE:
+  leave out one the data puts in another city, and the directory or website that lists them."""
 
-def system_prompt(policy: CustomerSearchPolicy) -> str:
+
+def system_prompt(policy: CustomerSearchPolicy, *, local: bool = False) -> str:
     return f"""You find possible customers for a business in web search results and on its
 competitors' customer pages. The data is one business's product, the kinds of companies it
 sells to (CUSTOMER TYPE lines), web results (RESULT lines) and the names listed on competitors'
@@ -29,7 +35,9 @@ Write a JSON object: {{"companies": [{{"name": ..., "type": ..., "result": ..., 
 - From a PAGE: only names that are real companies, copied exactly as listed. Set "page" to the
   PAGE number and "result" to null. "own_site" is false.
 - "type" is the id of the CUSTOMER TYPE the company most likely is.
-- Copy every name exactly as the data writes it. Leave out anything you are unsure of.
+- Copy every name exactly as the data writes it. Leave out anything you are unsure of.{
+        _LOCAL if local else ""
+    }
 Answer with the JSON only."""
 
 
@@ -41,12 +49,14 @@ def source_data(
     *,
     max_bytes: int,
     policy: CustomerSearchPolicy,
+    where: str = "",
 ) -> tuple[str, list[ResultItem], list[PageItem]]:
     """The lines sent, and the results and pages that fitted in `max_bytes`
     (pages first: a competitor's customer is the stronger lead)."""
     lines = [
         f"PRODUCT: {brief.product.one_liner}",
         f"CATEGORY: {brief.product.category}",
+        *([f"WHERE: {where}"] if where else []),
         "",
         *(f"CUSTOMER TYPE {t.id} | {t.name} | {t.description[:200]}" for t in types),
         "",

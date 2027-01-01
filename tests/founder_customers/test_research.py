@@ -137,7 +137,7 @@ async def test_one_model_call_decides_for_every_customer():
 async def test_a_failed_model_keeps_the_list_and_says_so():
     state = await run([customer("Acme")], FakeModel(LLMProviderError("down")))
 
-    assert [c.name for c in state.customers] == ["Acme"]
+    assert [(c.name, c.checked) for c in state.customers] == [("Acme", False)]
     assert state.notes == [research.NOT_CHECKED_NOTE]
 
 
@@ -225,7 +225,10 @@ async def test_when_one_of_two_calls_fails_only_its_customers_are_not_checked():
     names = [c.name for c in state.customers]
     assert {f"Company{n}" for n in range(32, 62)} <= set(names)
     assert state.usage["customers_checked"] == 31
-    assert state.notes == [research.SOME_NOT_CHECKED_NOTE.format(count=30)]
+    assert state.usage["customers_not_checked"] == 30 and state.notes == []
+    assert {c.name for c in state.customers if not c.checked} == {
+        f"Company{n}" for n in range(32, 62)
+    }
 
 
 async def test_a_domain_name_becomes_the_name_the_site_declares():
@@ -310,6 +313,17 @@ def test_a_community_is_never_removed_as_a_competitor():
     assert len(verdict_on(wrong, group)[0]) == 1
     off_topic = Verdict(number=1, keep=False, reason="not_a_fit")
     assert verdict_on(off_topic, group)[1] == {"not_a_fit": 1}
+
+
+def test_a_company_known_only_for_a_technology_goes_unless_its_site_shows_more():
+    repo = Proof(quote="Docker images for our build", url="https://github.com/acme/images")
+    found = customer("Acme", found_by=["github"], proof=[repo])
+    keeps = Verdict(number=1, keep=True, fit="strong", why="It uses Docker.", quote=repo.quote)
+    assert verdict_on(keeps, found, lines=())[1] == {"not_a_fit": 1}
+    shown = keeps.model_copy(update={"why": "It trains engineers.", "quote": DOCKER})
+    assert len(verdict_on(shown, found)[0]) == 1
+    also_hiring = customer("Acme", found_by=["github", "job_posts"], proof=[repo])
+    assert len(verdict_on(keeps, also_hiring, lines=())[0]) == 1
 
 
 def test_a_customer_the_model_forgot_stays():

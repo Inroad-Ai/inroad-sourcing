@@ -23,8 +23,9 @@ class CustomerSearchPolicy:
     # and customers are saved unchecked.
     reserved_decide_calls: int = 4
     # Olostep searches for the whole search: 4 for competitors, 3 for
-    # companies (max_customer_web_searches), 4 for groups and people.
-    max_olostep_calls: int = 11
+    # companies (max_customer_web_searches), 4 for groups and people, and 3 for
+    # local places the map did not give (max_place_web_searches).
+    max_olostep_calls: int = 14
     # Olostep page reads (1 credit each): only to fill a gap, a competitor's
     # page our fetcher read but that had no customers link or too few names.
     max_page_reads: int = 10
@@ -50,6 +51,8 @@ class CustomerSearchPolicy:
     max_term_chars: int = 80
     # Competitors: the websites the model chooses from, and how many it keeps.
     max_competitor_sites: int = 20
+    # Names the planner is told to look past when the founder asks for more.
+    max_known_names: int = 30
     max_competitors: int = 10
     max_about_chars: int = 160
     # Investors: one funding news search for each of the top competitors, with
@@ -94,6 +97,7 @@ class CustomerSearchPolicy:
     # Local places, copied from Overture Maps once per city.
     max_place_cities: int = 2
     max_places: int = 30
+    max_place_web_searches: int = 3  # only when the map gives none
     max_trade_companies: int = 40  # companies of a trade, before their sites are read
     place_copy_days: int = 60  # Overture publishes a release every month
     # The first search in a big city reads for a minute or two; later ones
@@ -120,6 +124,9 @@ class CustomerSearchPolicy:
     # One model call decides this many customers; more are split evenly
     # into two calls that run at the same time.
     decide_batch: int = 60
+    # The same, when the founder has rules to answer with a quote each. With a
+    # first wave that is three calls at most, inside reserved_decide_calls.
+    decide_batch_with_rules: int = 40
     # The best this many customers are read and decided first, and shown while
     # the rest are read, so the founder sees checked customers sooner. As many
     # as people_at_once, so their people are read in one round. Used only when

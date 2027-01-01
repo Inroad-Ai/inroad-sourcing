@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from app.pipelines.founder_customers.core.policy import CustomerSearchPolicy
 from app.pipelines.founder_customers.schemas.customer_search import (
+    BriefRule,
     CustomerSearchBrief,
     FoundCompetitor,
     FoundCustomer,
@@ -33,7 +35,19 @@ class CustomerFacts:
     shared_inbox: bool = False
 
 
-def system_prompt(policy: CustomerSearchPolicy) -> str:
+# Added only when the founder has rules, so a search without them asks for
+# nothing more.
+_ABOUT_RULES = """
+Each entry also has "rules": a list of {"rule": ..., "answer": ..., "quote": ...}, one for each
+numbered RULE that this customer's own lines answer:
+- "answer" is "yes" when its lines show the RULE is true of it, "no" when they show the opposite.
+- "quote" is the words from its PAGE or FOUND lines that show it, copied exactly, at most 120
+  characters. Without such words leave that RULE out. Not finding something never means "no".
+- For a RULE about a date, the quote must contain the date itself.
+Leave "rules" empty for a customer you remove."""
+
+
+def system_prompt(policy: CustomerSearchPolicy, *, with_rules: bool = False) -> str:
     return f"""You decide which possible customers a business should contact. The data is one
 business's PRODUCT, the CUSTOMER TYPEs it sells to, its COMPETITORS, what it wants to EXCLUDE,
 and numbered CUSTOMERs. Each CUSTOMER has the type it was found for, how it was FOUND, and PAGE
@@ -80,7 +94,8 @@ How to decide:
 
 For a customer you keep:
 - "fit" is "strong" when the words you were given show the need or exactly the right kind, else
-  "possible".
+  "possible". Using a technology, or naming one, is no need by itself: that alone is "possible",
+  and never a "quote".
 - "why" is one plain sentence of at most 20 words about THIS customer: a fact from its own
   lines that shows the need, such as what they build, sell, use or hire for.
   The customer is its subject: start with the customer's name or "they". Never name the PRODUCT
@@ -99,8 +114,16 @@ For a customer you keep:
   PRODUCT: the one whose job title matches the BUYERS of its CUSTOMER TYPE or whose work the
   product helps. A fitting job matters more than having an email. 0 when there is no PEOPLE
   line or nobody fits. Only a number from that customer's own PEOPLE line.
-For a removed one leave "fit", "why", "quote" and "person" empty or 0.
+For a removed one leave "fit", "why", "quote" and "person" empty or 0.{
+        _ABOUT_RULES if with_rules else ""
+    }
 Answer with the JSON only."""
+
+
+def _rule(rule: BriefRule) -> str:
+    if rule.within_days is None:
+        return rule.text
+    return f"{rule.text} | dated on or after {date.today() - timedelta(days=rule.within_days)}"
 
 
 def _about_business(
@@ -122,6 +145,7 @@ def _about_business(
                 f"buyers: {'; '.join(buyers.get(t.id, t.buyer_titles)) or 'unknown'}"
                 for t in brief.customer_types
             ),
+            *(f"RULE {i} | {_rule(rule)}" for i, rule in enumerate(brief.rules, start=1)),
         ]
     )
 

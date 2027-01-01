@@ -28,17 +28,18 @@ from app.pipelines.founder_customers.steps.places.rules import (
     to_lead,
 )
 from app.pipelines.founder_customers.steps.places.types import OvertureError, PlaceReader
+from app.pipelines.founder_customers.steps.places.web import WebPlaces
 
 logger = logging.getLogger(__name__)
 
 NO_CITY_NOTE = "Local places were not searched, because they need a city and none is given."
-TURNED_OFF_NOTE = "Local places were not searched, because place data is turned off."
-CITY_UNKNOWN_NOTE = 'Local places were not searched in "{city}", because the city was not found.'
+TURNED_OFF_NOTE = "The local places map was not used, because it is turned off."
+CITY_UNKNOWN_NOTE = 'The local places map has no city called "{city}".'
 FAILED_NOTE = 'Local places in "{city}" could not be read this time.'
 SAVED_ONLY_NOTE = (
     'New place data for "{city}" could not be read this time, so saved places were used.'
 )
-NONE_FOUND_NOTE = 'No local place of the right kind was found in "{city}".'
+NONE_FOUND_NOTE = 'The local places map has no place of the right kind in "{city}".'
 CITIES_NOTE = "You named no city, so local businesses were looked for in {cities}."
 # Rows read for each one shown, so the name rules have places to drop.
 SPARE_ROWS = 5
@@ -52,13 +53,32 @@ class PlaceStage:
     name = "places"
 
     def __init__(
-        self, reader: PlaceReader | None, sessions: Sessions | None, policy: CustomerSearchPolicy
+        self,
+        reader: PlaceReader | None,
+        sessions: Sessions | None,
+        policy: CustomerSearchPolicy,
+        web: WebPlaces | None = None,
     ) -> None:
         self._reader = reader
         self._sessions = sessions
         self._policy = policy
+        self._web = web
 
     async def run(self, state: SearchState) -> None:
+        await self._from_map(state)
+        found = {c.customer_type for c in state.customers}
+        missing = [t for t in state.brief.customer_types if t.kind == "place" and t.id not in found]
+        if missing and self._web is not None:
+            if cities := self._cities(state):
+                await self._web.find(state, missing, cities)
+            elif NO_CITY_NOTE not in state.notes:
+                state.notes.append(NO_CITY_NOTE)
+
+    def _cities(self, state: SearchState) -> list[str]:
+        planned = state.plan.cities if state.plan is not None else []
+        return (state.brief.where.cities or planned)[: self._policy.max_place_cities]
+
+    async def _from_map(self, state: SearchState) -> None:
         entries = state.plan.customer_types if state.plan is not None else []
         planned = {entry.id: entry.place_categories for entry in entries}
         types, trades = (
@@ -76,14 +96,11 @@ class PlaceStage:
         if self._reader is None or self._sessions is None:
             state.notes.append(TURNED_OFF_NOTE)
             return
-        named = state.brief.where.cities
-        cities = (named or (state.plan.cities if state.plan else []))[
-            : self._policy.max_place_cities
-        ]
+        cities = self._cities(state)
         if not cities:
             state.notes.append(NO_CITY_NOTE)
             return
-        if not named:
+        if not state.brief.where.cities:
             state.notes.append(CITIES_NOTE.format(cities=" and ".join(cities)))
         answers = await asyncio.gather(
             *(
