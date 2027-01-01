@@ -27,7 +27,8 @@ MAX_OF_EACH = 6
 
 
 def _companies(state: RefreshState) -> list[PreviewCompany]:
-    """The ones that belong first, then the ones whose site was just read."""
+    """The ones that belong first, then the ones whose site was just read, newest
+    first: reading goes on for minutes, and the page shows new ones as they come."""
     if state.companies:
         kept = [
             PreviewCompany(
@@ -44,7 +45,8 @@ def _companies(state: RefreshState) -> list[PreviewCompany]:
         kept.sort(key=lambda c: place.get(c.domain, len(place)))
         return kept[:MAX_COMPANIES]
     reading = [
-        PreviewCompany(domain=domain, name=name) for domain, name in state.being_checked.items()
+        PreviewCompany(domain=domain, name=name)
+        for domain, name in reversed(state.being_checked.items())
     ]
     return [*state.sorted_early, *reading][:MAX_COMPANIES]
 
