@@ -39,8 +39,8 @@ def test_a_company_is_checked_then_found_or_dropped():
     state = new_state()
     state.being_checked = {"loom.example.com": "Loom", "bank.example.com": "Bank"}
     assert [(c.name, c.checked) for c in preview.preview_of(state).companies] == [
-        ("Loom", False),
         ("Bank", False),
+        ("Loom", False),
     ]
     _show(
         state,
@@ -53,6 +53,21 @@ def test_a_company_is_checked_then_found_or_dropped():
     shown = preview.preview_of(state).companies
     assert [(c.name, c.checked, c.one_line) for c in shown] == [("Loom", True, "Weaves cotton.")]
     assert job.progress_of(state, None).companies == 1
+
+
+def test_a_site_read_late_is_still_sent():
+    """The page is never stuck on the first few while the rest are read."""
+    state = new_state()
+    for n in range(40):
+        state.being_checked[f"{n}.example.com"] = str(n)
+    sent = preview.preview_of(state).companies
+    assert [c.name for c in sent] == [str(n) for n in range(39, 39 - preview.MAX_COMPANIES, -1)]
+    # Once some belong they lead, in the order they were found.
+    state.sorted_early = [
+        PreviewCompany(domain=f"{n}.example.org", name=n, checked=True) for n in ("zed", "abe")
+    ]
+    sent = preview.preview_of(state).companies
+    assert [c.name for c in sent[:3]] == ["zed", "abe", "39"]
 
 
 def test_the_final_list_keeps_the_order_already_on_screen():
