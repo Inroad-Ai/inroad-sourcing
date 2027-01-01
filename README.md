@@ -13,15 +13,15 @@
 
 <p align="center">
   <a href="https://introlee.com">introlee.com</a> ·
-  <a href="https://github.com/IntroLee-Ai/introlee-docs">Docs</a> ·
-  <a href="https://github.com/IntroLee-Ai/introlee-sourcing/issues">Issues</a> ·
-  <a href="https://github.com/IntroLee-Ai/introlee-api/blob/staging/CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/Introlee/introlee-docs">Docs</a> ·
+  <a href="https://github.com/Introlee/introlee-sourcing/issues">Issues</a> ·
+  <a href="https://github.com/Introlee/introlee-api/blob/staging/CONTRIBUTING.md">Contributing</a> ·
   <a href="https://www.devweekends.com/dwosi">DWOSI</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
-  <a href="https://github.com/IntroLee-Ai/introlee-sourcing/actions/workflows/ci.yml"><img src="https://github.com/IntroLee-Ai/introlee-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Introlee/introlee-sourcing/actions/workflows/ci.yml"><img src="https://github.com/Introlee/introlee-sourcing/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
 
@@ -48,12 +48,12 @@ introlee-web (Next.js) ──> introlee-api (FastAPI + arq worker) ──> intro
   `introlee-intelligence`, not here.
 - It owns the `sourcing` Postgres schema only; no reads of other services' tables.
 
-Sibling repos: [introlee-api](https://github.com/IntroLee-Ai/introlee-api),
-[introlee-web](https://github.com/IntroLee-Ai/introlee-web),
-[introlee-intelligence](https://github.com/IntroLee-Ai/introlee-intelligence),
-[introlee-docs](https://github.com/IntroLee-Ai/introlee-docs). The full picture
+Sibling repos: [introlee-api](https://github.com/Introlee/introlee-api),
+[introlee-web](https://github.com/Introlee/introlee-web),
+[introlee-intelligence](https://github.com/Introlee/introlee-intelligence),
+[introlee-docs](https://github.com/Introlee/introlee-docs). The full picture
 is in the
-[system architecture doc](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/overview.md).
+[system architecture doc](https://github.com/Introlee/introlee-docs/blob/main/docs/architecture/overview.md).
 
 ## What it does
 
@@ -157,7 +157,7 @@ keypair with `uv run python scripts/generate_service_keypair.py` in
 ## Crawling and data policy
 
 - **Identity.** `SafeFetcher` sends
-  `User-Agent: IntroLeeSourcingBot/1.0 (+https://github.com/IntroLee-Ai/introlee-sourcing#crawling-and-data-policy)`,
+  `User-Agent: IntroLeeSourcingBot/1.0 (+https://github.com/Introlee/introlee-sourcing#crawling-and-data-policy)`,
   which links to this section; robots rules are matched against
   `IntroLeeSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
   disallow `IntroLeeSourcingBot` (or `*`) in your `robots.txt`.
@@ -336,12 +336,12 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Docs
 
-- [Sourcing architecture](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/services/sourcing.md):
+- [Sourcing architecture](https://github.com/Introlee/introlee-docs/blob/main/docs/architecture/services/sourcing.md):
   how sourcing works, people and signals collection, privacy rules, retention,
   and the gates before signal collection can be enabled
-- [Data sources](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/data-sources.md):
+- [Data sources](https://github.com/Introlee/introlee-docs/blob/main/docs/architecture/data-sources.md):
   every public source sourcing reads
-- [Crawler policy](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/policies/crawler.md)
+- [Crawler policy](https://github.com/Introlee/introlee-docs/blob/main/docs/policies/crawler.md)
 
 ## Known gaps
 
@@ -362,7 +362,7 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 ## Contributing
 
 The shared guide for all IntroLee repos is
-[introlee-api's CONTRIBUTING.md](https://github.com/IntroLee-Ai/introlee-api/blob/staging/CONTRIBUTING.md).
+[introlee-api's CONTRIBUTING.md](https://github.com/Introlee/introlee-api/blob/staging/CONTRIBUTING.md).
 Issues labelled `good first issue` are a good place to start. Run the tests,
 Ruff and mypy before opening a PR; CI runs the same.
 

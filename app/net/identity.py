@@ -8,5 +8,5 @@ from __future__ import annotations
 
 CRAWLER_PRODUCT_TOKEN = "IntroLeeSourcingBot"
 # The page a site owner lands on from their logs: what the bot is and how it behaves.
-CRAWLER_INFO_URL = "https://github.com/IntroLee-Ai/introlee-sourcing#crawling-and-data-policy"
+CRAWLER_INFO_URL = "https://github.com/Introlee/introlee-sourcing#crawling-and-data-policy"
 CRAWLER_USER_AGENT = f"{CRAWLER_PRODUCT_TOKEN}/1.0 (+{CRAWLER_INFO_URL})"
