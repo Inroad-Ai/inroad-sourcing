@@ -268,6 +268,39 @@ class IndustryRequestOut(BaseModel):
     name: str | None = None
 
 
+class PreviewCompany(BaseModel):
+    domain: str
+    name: str
+    one_line: str | None = None
+    sub_industry: str | None = None
+    # False while its site is read and sorted: it may still be left out.
+    checked: bool = False
+
+
+class PreviewPart(BaseModel):
+    slug: str
+    name: str
+    companies: int
+
+
+class PreviewProblem(BaseModel):
+    slug: str
+    title: str
+    summary: str
+    company_count: int
+
+
+class IndustryPreview(BaseModel):
+    """A few of each kind a first build has found so far (core/preview.py)."""
+
+    companies: list[PreviewCompany] = Field(default_factory=list)
+    parts: list[PreviewPart] = Field(default_factory=list)
+    events: list[Event] = Field(default_factory=list)
+    people: list[Person] = Field(default_factory=list)
+    problems: list[PreviewProblem] = Field(default_factory=list)
+    communities: list[Community] = Field(default_factory=list)
+
+
 class IndustryStatusOut(BaseModel):
     """building: a refresh is queued or running. published: a version is live.
     collecting: built, but too few companies to go live yet. failed: the last
@@ -280,3 +313,5 @@ class IndustryStatusOut(BaseModel):
     companies: int | None = None
     # While building: the step running now and its counts.
     progress: IndustryProgress | None = None
+    # While the first version is built: what it has found so far.
+    preview: IndustryPreview | None = None

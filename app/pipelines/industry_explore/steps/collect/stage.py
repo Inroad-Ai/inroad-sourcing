@@ -5,6 +5,7 @@ its home page read once. No paid search, no model."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -20,7 +21,12 @@ from app.pipelines.industry_explore.steps.collect.rules import merge
 
 class SiteReader(Protocol):
     async def read_all(
-        self, domains: list[str], *, concurrency: int, seconds: float
+        self,
+        domains: list[str],
+        *,
+        concurrency: int,
+        seconds: float,
+        on_read: Callable[[SiteRead], None] | None = None,
     ) -> list[SiteRead]: ...
 
 
@@ -97,8 +103,18 @@ class CollectStage:
             return
         names = {r["domain"]: r["name"] for r in saved}
         described = {r["domain"] for r in saved if r["description"]}
+        # Known before the reads: the waiting page shows "13 of 26 websites".
+        state.usage["homepage_queue"] = len(queue)
+
+        def show(read: SiteRead) -> None:
+            if read.ok and (read.text or read.domain in described):
+                state.being_checked[read.domain] = names[read.domain]
+
         reads = await sites.read_all(
-            queue, concurrency=policy.homepage_concurrency, seconds=policy.homepage_seconds
+            queue,
+            concurrency=policy.homepage_concurrency,
+            seconds=policy.homepage_seconds,
+            on_read=show,
         )
         async with self._sessions() as db:
             for read in reads:
@@ -113,4 +129,3 @@ class CollectStage:
                     content_hash=content_hash(names[read.domain], text) if text else None,
                     checked_at=now,
                 )
-        state.usage["homepage_queue"] = len(queue)
