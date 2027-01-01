@@ -45,12 +45,16 @@ from app.llm.gemini_provider import GeminiProvider
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
 from app.net.web_access import WebAccess
+from app.schemas.company_discovery import DiscoveredCompany
 from app.services.candidate_proof import PageReader, RecordScan
 from app.services.company_discovery import (
     CompanyDiscoveryService,
     DiscoveryProviderUnavailable,
+    OnFound,
+    candidate_to_dict,
     result_to_dict,
 )
+from app.services.company_discovery_api import discovery_partial
 from app.services.employer_boards import EmployerBoards
 from app.services.job_index import index_candidates
 from app.services.job_ingestion import JobIngestionService
@@ -217,6 +221,7 @@ def build_service(
     page_fetcher: SafeFetcher,
     record: RecordScan | None = None,
     open_web: OpenWebReader | None = None,
+    on_found: OnFound | None = None,
 ) -> CompanyDiscoveryService:
     """The discovery service with its real lookups. Also used by
     app/pipelines/founder_customers, which records no board scans and has no
@@ -236,6 +241,7 @@ def build_service(
         runtime_search=_runtime_search(),
         live_jobs=_live_jobs(page_fetcher, cache),
         cache=cache,
+        on_found=on_found,
     )
 
 
@@ -260,6 +266,11 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         await fail(DiscoveryErrorCode.PROVIDER_UNAVAILABLE)
         return
 
+    async def keep_partial(found: list[Candidate]) -> None:
+        if redis is not None:
+            shown = [DiscoveredCompany.model_validate(candidate_to_dict(c)) for c in found]
+            await discovery_partial.write(redis, run_id, shown)
+
     budget = OlostepCallBudget(settings.company_discovery_max_calls_per_run)
     llm_budget = LLMCallBudget(DEFAULT_DISCOVERY_POLICY.max_llm_calls)
     redis = ctx.get("redis")
@@ -272,6 +283,7 @@ async def discover_companies(ctx: dict[str, Any], run_id: str) -> None:
         page_fetcher=page_fetcher,
         record=_recorder(claim),
         open_web=_open_web_reader(llm_budget),
+        on_found=keep_partial,
     )
     try:
         async with asyncio.timeout(DEFAULT_DISCOVERY_POLICY.deadline_seconds):

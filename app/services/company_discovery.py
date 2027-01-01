@@ -59,6 +59,7 @@ from app.services.candidate_proof import (
     CandidateProof,
     HnHeaders,
     KnownBoardLookup,
+    OnProven,
     Pages,
     RecordScan,
     UkSponsorLookup,
@@ -71,6 +72,8 @@ from app.utils.timing import StageTimings
 logger = logging.getLogger(__name__)
 
 IndexLookup = Callable[[DiscoveryRequest], Awaitable[list[Candidate]]]
+# Gets every company proven so far, each time one more passes.
+OnFound = Callable[[list[Candidate]], Awaitable[None]]
 MAX_DESCRIPTION_CHARS = 2000
 _NOT_A_CITY = frozenset({"remote", "hybrid", "onsite", "worldwide", "anywhere", "global"})
 
@@ -107,12 +110,15 @@ class CompanyDiscoveryService:
         runtime_search: RuntimeSearchService | None = None,
         live_jobs: LiveSearch | None = None,
         cache: DiscoveryCache | None = None,
+        on_found: OnFound | None = None,
         policy: DiscoveryPolicy = DEFAULT_DISCOVERY_POLICY,
     ) -> None:
         self._search = search
         self._budget = budget
         self._index = index
         self._cache = cache
+        self._on_found = on_found
+        self._shown: dict[str, Candidate] = {}
         self._policy = policy
         self.usage = DiscoveryUsage(max_calls=budget.max_calls)
         self._rejected: dict[str, int] = {}
@@ -153,6 +159,8 @@ class CompanyDiscoveryService:
             asyncio.ensure_future(self._live_jobs(request)) if self._live_jobs is not None else None
         )
         await self._merge_index(request, found, excluded)
+        if not request.relocation:  # relocation still needs the company's own words
+            await self._show(*(c for c in found.values() if c.posting))
 
         try:
             queries, hits_seen = await self._ats_search(request, found)
@@ -191,6 +199,7 @@ class CompanyDiscoveryService:
             request.roles,
             relocation=request.relocation,
             place=lambda job: place_fit(job, request),
+            on_proven=self._show_allowed(excluded),
         )
         confirmed: list[Candidate] = []
         for outcome in outcomes:
@@ -220,6 +229,31 @@ class CompanyDiscoveryService:
             warnings=self._warnings,
             timings=self.timings.stages,
         )
+
+    async def _show(self, *candidates: Candidate) -> None:
+        """Tells the caller what is proven so far. Only a view: failing to show
+        it never costs the search."""
+        new = {
+            c.domain: c
+            for c in candidates
+            if c.domain and c.resolution and c.domain not in self._shown
+        }
+        if self._on_found is None or not new:
+            return
+        self._shown |= new
+        try:
+            await self._on_found(list(self._shown.values()))
+        except Exception as exc:  # noqa: BLE001 - a view only; the stored result follows
+            logger.warning(
+                "discovery.partial_failed", extra={"extra_fields": exception_fields(exc)}
+            )
+
+    def _show_allowed(self, excluded: set[str]) -> OnProven:
+        async def show(candidate: Candidate) -> None:
+            if candidate.domain not in excluded:
+                await self._show(candidate)
+
+        return show
 
     def _to_prove(self, request: DiscoveryRequest) -> int:
         policy = self._policy
@@ -506,31 +540,32 @@ def result_to_dict(result: DiscoveryResult) -> dict[str, Any]:
         "usage": result.usage.to_dict(),
         "warnings": result.warnings,
         "timings": result.timings,
-        "candidates": [
-            {
-                "domain": c.domain,
-                "company_name": c.company_name,
-                "source": c.source.value,
-                "origin": c.origin,
-                "verified_via": c.verified_via,
-                "resolution": c.resolution.value if c.resolution else None,
-                "confidence": c.confidence,
-                "ats_provider": c.ats_provider,
-                "proof_url": c.proof_url,
-                "role_titles": c.role_titles[:5],
-                "posting": _posting(c.posting) if c.posting else None,
-                "company_evidence": {
-                    "visa_sponsorship": c.company_visa,
-                    "relocation_support": c.company_relocation,
-                    "url": c.company_evidence_url,
-                    "uk_licensed_sponsor": c.uk_licensed_sponsor,
-                },
-                "alternatives": [_posting(job) for job in c.alternatives],
-                "evidence": [
-                    {"url": e.url, "title": e.title, "snippet": e.snippet} for e in c.evidence[:5]
-                ],
-            }
-            for c in result.candidates
+        "candidates": [candidate_to_dict(c) for c in result.candidates],
+    }
+
+
+def candidate_to_dict(c: Candidate) -> dict[str, Any]:
+    return {
+        "domain": c.domain,
+        "company_name": c.company_name,
+        "source": c.source.value,
+        "origin": c.origin,
+        "verified_via": c.verified_via,
+        "resolution": c.resolution.value if c.resolution else None,
+        "confidence": c.confidence,
+        "ats_provider": c.ats_provider,
+        "proof_url": c.proof_url,
+        "role_titles": c.role_titles[:5],
+        "posting": _posting(c.posting) if c.posting else None,
+        "company_evidence": {
+            "visa_sponsorship": c.company_visa,
+            "relocation_support": c.company_relocation,
+            "url": c.company_evidence_url,
+            "uk_licensed_sponsor": c.uk_licensed_sponsor,
+        },
+        "alternatives": [_posting(job) for job in c.alternatives],
+        "evidence": [
+            {"url": e.url, "title": e.title, "snippet": e.snippet} for e in c.evidence[:5]
         ],
     }
 
