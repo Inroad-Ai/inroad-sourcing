@@ -9,12 +9,14 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.db import bluesky_state
 from app.db import register_discoveries as register_db
 from app.domain.register_discovery import RegisterEntry
+from app.jobs.intake_runs import failure_code, tracked
 from app.services import bluesky_intake
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,7 @@ JOB_ID = "bluesky-intake"
 JOB_TIMEOUT_SECONDS = 240
 
 
+@tracked("bluesky", label="Bluesky", group="Social", flag="bluesky_intake_enabled")
 async def bluesky_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.bluesky_intake_enabled:
         return
@@ -37,10 +40,12 @@ async def bluesky_intake_job(ctx: dict[str, Any]) -> None:
         except Exception as exc:
             await db.rollback()
             logger.warning("bluesky_intake.failed", extra={"extra_fields": exception_fields(exc)})
+            intake_log.report(reason=failure_code(exc))
             return
         if outcome.cursor is not None:
             await bluesky_state.save_cursor(db, outcome.cursor)
         await db.commit()
+    intake_log.report(read=outcome.events, found=outcome.hiring, stored=outcome.stored)
     logger.info(
         "bluesky_intake.done",
         extra={

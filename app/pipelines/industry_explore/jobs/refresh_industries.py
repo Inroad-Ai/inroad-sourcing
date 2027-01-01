@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
+from app.jobs.scheduled import report_job
 from app.net.fetcher import SafeFetcher
 from app.pipelines.industry_explore.core import preview, progress
 from app.pipelines.industry_explore.core.policy import (
@@ -86,11 +87,16 @@ async def start_industry_refreshes(ctx: dict[str, Any]) -> None:
     async with _sessions() as db:
         industries = await definitions_db.open_industries(db)
     for industry, delay in zip(industries, start_delays(len(industries)), strict=True):
-        await start_one(ctx["redis"], industry.slug, defer_by=delay)
+        await start_one(ctx["redis"], industry.slug, defer_by=delay, recorder=ctx)
 
 
 async def start_one(
-    redis: Any, slug: str, *, defer_by: timedelta | None = None, retry_failed: bool = False
+    redis: Any,
+    slug: str,
+    *,
+    defer_by: timedelta | None = None,
+    retry_failed: bool = False,
+    recorder: dict[str, Any] | None = None,
 ) -> None:
     """Today's refresh of one industry, unless it already ran today. With
     `retry_failed`, someone is asking for it, so a failed one is tried again."""
@@ -113,6 +119,8 @@ async def start_one(
             _defer_by=defer_by if defer_by else None,
         )
     except Exception as exc:  # noqa: BLE001 - one industry never stops the others
+        if recorder is not None:
+            report_job(recorder, error_code="dispatch_failed")
         logger.warning(
             "industry_refresh.enqueue_failed",
             extra={"extra_fields": {"industry": slug, **exception_fields(exc)}},

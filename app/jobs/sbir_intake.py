@@ -9,6 +9,7 @@ from typing import Any
 from arq.cron import CronJob, cron
 
 from app.core.settings import settings
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import sbir_intake
@@ -17,6 +18,7 @@ JOB_ID = "sbir-intake"
 JOB_TIMEOUT_SECONDS = 300
 
 
+@tracked("sbir", label="US SBIR grants", group="Company registers", flag="sbir_intake_enabled")
 async def sbir_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.sbir_intake_enabled:
         return

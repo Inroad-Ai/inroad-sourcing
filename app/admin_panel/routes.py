@@ -9,10 +9,13 @@ from uuid import NAMESPACE_OID, uuid5
 from arq.constants import health_check_key_suffix, result_key_prefix
 from arq.jobs import DeserializationError, Job
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_panel import queries
 from app.admin_panel.access import admin_reader, read_db
+from app.admin_panel.reasons import with_text
+from app.admin_panel.scheduled import scheduled_jobs as read_scheduled_jobs
 from app.admin_panel.schemas import (
     CompaniesOut,
     CompanyItemOut,
@@ -25,9 +28,13 @@ from app.admin_panel.schemas import (
     SourcesOut,
     StatusOut,
 )
+from app.admin_panel.sources import every_source
+from app.core.errors import AppError
 from app.core.redis import get_redis_pool
 from app.core.settings import settings
 from app.db import company_catalog as catalog_db
+from app.jobs import intake_runs
+from app.jobs.scheduled import ScheduledJobsOut
 from app.net import web_access
 from app.services import company_catalog
 
@@ -37,6 +44,16 @@ _SERVICE = "inroad-sourcing"
 _MAX_RESULT_KEYS = 3000
 _MAX_RECENT = 200
 _DOMAIN = r"^[^\s/?#,]{3,253}$"
+
+
+@router.get("/scheduled-jobs", response_model=ScheduledJobsOut)
+async def scheduled_jobs(db: AsyncSession = Depends(read_db)) -> ScheduledJobsOut:
+    try:
+        return await read_scheduled_jobs(db, get_redis_pool())
+    except (RedisError, OSError, TimeoutError, ValueError):
+        raise AppError(
+            "schedule_unavailable", "Scheduled job data could not be read.", status_code=503
+        ) from None
 
 
 def _flags() -> dict[str, bool]:
@@ -116,7 +133,7 @@ async def _recent_jobs(known: set[str], crons: set[str], start: datetime) -> lis
 
 
 @router.get("/jobs", response_model=JobsOut)
-async def jobs(days: int = Query(7, ge=1, le=90)) -> JobsOut:
+async def jobs(days: int = Query(7, ge=1, le=90), is_cron: bool | None = None) -> JobsOut:
     """Recent worker jobs, from the results arq keeps in Redis (about an hour
     per job), plus every job and cron the worker defines, run or not."""
     functions, crons = _worker_functions()
@@ -124,6 +141,15 @@ async def jobs(days: int = Query(7, ge=1, le=90)) -> JobsOut:
     by_function = {
         name: JobSummaryOut(service=_SERVICE, function=name, is_cron=name in crons)
         for name in sorted(functions | crons)
+    }
+    if is_cron is not None:
+        by_function = {name: item for name, item in by_function.items() if item.is_cron == is_cron}
+        recent = [row for row in recent if row.is_cron == is_cron]
+    # A cron with keep_result=0 has no history here. Only actual retained
+    # results may describe it; the scheduled-jobs endpoint owns full coverage.
+    present = {row.function for row in recent}
+    by_function = {
+        name: item for name, item in by_function.items() if not item.is_cron or name in present
     }
     for row in recent:
         item = by_function[row.function]
@@ -159,6 +185,15 @@ async def runs(
     return {"days": days, "tables": tables}
 
 
+async def _week(db: AsyncSession, table: str, label: str, start: datetime) -> dict[str, Any]:
+    return {
+        "table": table,
+        "label": label,
+        **await queries.run_stats(db, table, start),
+        "reasons": with_text(await queries.run_reasons(db, table, start)),
+    }
+
+
 @router.get("/sources", response_model=SourcesOut)
 async def sources(db: AsyncSession = Depends(read_db)) -> dict[str, Any]:
     now = datetime.now(UTC)
@@ -176,13 +211,16 @@ async def sources(db: AsyncSession = Depends(read_db)) -> dict[str, Any]:
         "hn_threads": await queries.hn_threads(db),
         "quotas": await queries.quotas(db),
         "web_providers": [p.__dict__ for p in providers],
+        "web_usage": await web_access.provider_history(get_redis_pool()),
         "web_search_daily_cap": settings.web_search_daily_cap,
         "web_search_order": settings.web_search_providers,
         "web_read_order": settings.web_read_providers,
         "runs_7d": [
-            {"table": table, "label": label, **await queries.run_stats(db, table, week_ago)}
-            for table, label in queries.RUN_TABLES.items()
+            await _week(db, table, label, week_ago) for table, label in queries.RUN_TABLES.items()
         ],
+        "sources_7d": await every_source(
+            db, week_ago, await intake_runs.worker_sources(get_redis_pool())
+        ),
     }
 
 

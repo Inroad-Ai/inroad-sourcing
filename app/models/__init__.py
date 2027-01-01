@@ -9,6 +9,7 @@ from app.models.domain_job_board import DomainJobBoard
 from app.models.evidence_excerpt import EvidenceExcerpt
 from app.models.funding_round import FundingIndexProgress, FundingRound, FundingRoundSource
 from app.models.hn_hiring_thread import HnHiringThread
+from app.models.intake_run import IntakeRun
 from app.models.job_board import JobBoard
 from app.models.job_board_scan import JobBoardScan
 from app.models.job_posting import JobPosting
@@ -87,6 +88,7 @@ __all__ = [
     "IndustryNewsHit",
     "IndustryLabel",
     "IndustryRefresh",
+    "IntakeRun",
     "JobBoard",
     "JobBoardScan",
     "JobPosting",

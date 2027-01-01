@@ -14,6 +14,7 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import api_quota as quota_db
@@ -22,6 +23,7 @@ from app.discovery import lead_enrichment as parse
 from app.domain.api_quota import QuotaRule
 from app.domain.budget import JobBoardBudget
 from app.domain.register_discovery import RegisterEntry, RegisterSource
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY
 from app.net.fetcher import FetchError, SafeFetcher
 
@@ -63,6 +65,12 @@ async def _get(fetcher: SafeFetcher, url: str, host: str) -> bytes:
     return response.body
 
 
+@tracked(
+    "yc_founders",
+    label="Y Combinator founders",
+    group="Startup lists",
+    flag="yc_founders_enabled",
+)
 async def yc_founders_job(ctx: dict[str, Any]) -> None:
     if not settings.yc_founders_enabled:
         return
@@ -90,9 +98,16 @@ async def yc_founders_job(ctx: dict[str, Any]) -> None:
             await asyncio.sleep(2.0)
     finally:
         await fetcher.aclose()
+    intake_log.report(read=done, failed=failed)
     logger.info("yc_founders.done", extra={"extra_fields": {"done": done, "failed": failed}})
 
 
+@tracked(
+    "hn_hiring_contacts",
+    label="Hacker News: hiring contacts",
+    group="Hacker News",
+    flag="hn_hiring_contacts_enabled",
+)
 async def hn_hiring_contacts_job(ctx: dict[str, Any]) -> None:
     if not settings.hn_hiring_contacts_enabled:
         return
@@ -100,7 +115,7 @@ async def hn_hiring_contacts_job(ctx: dict[str, Any]) -> None:
         posts = await register_db.resolved_hn_posts(
             db, since=datetime.now(UTC) - HN_WINDOW, limit=300
         )
-    spend, stored, with_inbox = _spender("hn_items", HN_QUOTAS), 0, 0
+    spend, stored, with_inbox, failed = _spender("hn_items", HN_QUOTAS), 0, 0, 0
     fetcher = SafeFetcher(API_POLICY)
     try:
         for post_url, domain in posts:
@@ -113,6 +128,7 @@ async def hn_hiring_contacts_job(ctx: dict[str, Any]) -> None:
                 body = await _get(fetcher, parse.hn_item_url(item_id), parse.HN_API_HOST)
                 inboxes = parse.hiring_inboxes(body, domain)
             except (FetchError, parse.EnrichmentParseError):
+                failed += 1
                 continue
             entry = RegisterEntry(
                 source=RegisterSource.HN_HIRING_CONTACTS,
@@ -130,6 +146,7 @@ async def hn_hiring_contacts_job(ctx: dict[str, Any]) -> None:
             await asyncio.sleep(0.5)
     finally:
         await fetcher.aclose()
+    intake_log.report(read=len(posts), failed=failed, found=with_inbox, stored=stored)
     logger.info(
         "hn_hiring_contacts.done",
         extra={"extra_fields": {"posts": len(posts), "stored": stored, "with_inbox": with_inbox}},

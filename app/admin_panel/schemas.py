@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -61,8 +62,35 @@ class JobsOut(BaseModel):
 
 class RunErrorOut(BaseModel):
     code: str
+    # The code in plain words.
+    text: str
     n: int
     last: datetime
+
+
+class RunReasonOut(RunErrorOut):
+    provider: str
+    companies: list[str]
+
+
+class SourceOut(BaseModel):
+    key: str
+    label: str
+    group: str
+    # not_scheduled: switched on here, but the running worker does not run it.
+    state: Literal["on", "off", "not_scheduled"]
+    schedule: str
+    runs: int
+    succeeded: int
+    partial: int
+    failed: int
+    last_started_at: datetime | None
+    last_status: str | None
+    last_reason: str | None
+    last_reason_text: str | None
+    last_counts: dict[str, int]
+    last_success_at: datetime | None
+    reasons: list[RunErrorOut]
 
 
 class RunStatsOut(BaseModel):
@@ -140,6 +168,16 @@ class QuotaOut(BaseModel):
     updated_at: datetime
 
 
+class RunStatsWithReasonsOut(RunStatsOut):
+    reasons: list[RunReasonOut]
+
+
+class WebUsageDayOut(BaseModel):
+    day: date
+    name: str
+    answered: int
+
+
 class SourcesOut(BaseModel):
     checked_at: datetime
     flags: dict[str, bool]
@@ -149,10 +187,12 @@ class SourcesOut(BaseModel):
     hn_threads: list[HnThreadOut]
     quotas: list[QuotaOut]
     web_providers: list[WebProviderStatusOut]
+    web_usage: list[WebUsageDayOut]
     web_search_daily_cap: int
     web_search_order: list[str]
     web_read_order: list[str]
-    runs_7d: list[RunStatsOut]
+    runs_7d: list[RunStatsWithReasonsOut]
+    sources_7d: list[SourceOut]
 
 
 class CompanyItemOut(BaseModel):

@@ -15,9 +15,11 @@ from typing import Any
 from arq import cron
 from arq.cron import CronJob
 
+from app.core import intake_log
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.domain.signal_policy import DEFAULT_HN_POLICY
+from app.jobs.intake_runs import REPORTED, failure_code, tracked
 from app.services.hn_client import HnClient
 from app.services.hn_ingest import HnPostRecorder
 from app.services.hn_intake import HnIntake
@@ -37,14 +39,31 @@ JOB_TIMEOUT_SECONDS = int(
 )
 
 
+@tracked(
+    "hn_hiring",
+    label="Hacker News: Who is hiring",
+    group="Hacker News",
+    flag="hn_intake_enabled",
+)
 async def intake_hn_hiring(ctx: dict[str, Any]) -> None:
     if not settings.hn_intake_enabled:
         logger.info("signals.hn.intake_disabled")
         return
     try:
-        await build_intake().run()
+        result = await build_intake().run()
     except Exception as exc:  # noqa: BLE001 - logged without its message; the next run retries
         logger.error("signals.hn.intake_failed", extra={"extra_fields": exception_fields(exc)})
+        intake_log.report(reason=failure_code(exc))
+        return
+    if result is not None and result.outcome is not None:
+        intake_log.report(
+            status=REPORTED[result.outcome],
+            reason=result.failure_code,
+            requests=result.requests_made,
+            read=result.posts_read,
+            matched=result.resolved,
+            signals=result.signals,
+        )
 
 
 def cron_job() -> CronJob:

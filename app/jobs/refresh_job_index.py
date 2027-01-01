@@ -13,6 +13,7 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import job_ingest as job_ingest_db
@@ -26,9 +27,12 @@ from app.domain.job_board import (
     BoardRef,
     BoardScan,
     DiscoveredBoard,
+    JobIngestionResult,
     JobProvider,
+    ScanOutcome,
 )
 from app.jobs.described_jobs import DbDescribedJobs
+from app.jobs.intake_runs import tracked
 from app.services.job_ingestion import JobIngestionService
 
 logger = logging.getLogger(__name__)
@@ -74,6 +78,22 @@ class IndexRefreshSink:
             return ApplyReport(status=ApplyStatus.PERSIST_FAILED, error_code=code)
 
 
+def _report(result: JobIngestionResult) -> None:
+    bad = [
+        str(b.persistence_error or b.reason or b.outcome)
+        for b in result.boards
+        if b.persistence is ApplyStatus.PERSIST_FAILED or b.outcome is ScanOutcome.FAILED
+    ]
+    intake_log.report(
+        reason=max(set(bad), key=bad.count) if bad else None,
+        requests=sum(b.requests_made for b in result.boards),
+        read=len(result.boards) - len(bad),
+        failed=len(bad),
+        found=sum(b.jobs_normalized for b in result.boards),
+    )
+
+
+@tracked("job_index", label="Company job boards", group="Jobs", flag="job_index_refresh_enabled")
 async def refresh_job_index(ctx: dict[str, Any]) -> None:
     if not settings.job_index_refresh_enabled:
         return
@@ -100,6 +120,7 @@ async def refresh_job_index(ctx: dict[str, Any]) -> None:
     result = await JobIngestionService(
         policy=policy, described=DbDescribedJobs(async_session_factory)
     ).run(boards, IndexRefreshSink(domains))
+    _report(result)
     logger.info(
         "job_index.refreshed",
         extra={"extra_fields": {"boards": len(boards), "status": result.status.value}},

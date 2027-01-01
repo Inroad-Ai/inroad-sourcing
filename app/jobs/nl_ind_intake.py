@@ -10,6 +10,7 @@ from arq.cron import CronJob, cron
 
 from app.core.settings import settings
 from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY, JobBoardPolicy
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import nl_ind_intake
@@ -27,6 +28,12 @@ POLICY: JobBoardPolicy = replace(
 )
 
 
+@tracked(
+    "nl_ind",
+    label="Netherlands IND sponsors",
+    group="Company registers",
+    flag="nl_ind_register_enabled",
+)
 async def nl_ind_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.nl_ind_register_enabled:
         return

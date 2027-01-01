@@ -9,6 +9,7 @@ from typing import Any
 from arq.cron import CronJob, cron
 
 from app.core.settings import settings
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import sec_edgar_intake
@@ -17,6 +18,12 @@ JOB_ID = "sec-edgar-intake"
 JOB_TIMEOUT_SECONDS = 300
 
 
+@tracked(
+    "sec_edgar",
+    label="US SEC EDGAR (Form D)",
+    group="Company registers",
+    flag="sec_edgar_intake_enabled",
+)
 async def sec_edgar_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.sec_edgar_intake_enabled:
         return

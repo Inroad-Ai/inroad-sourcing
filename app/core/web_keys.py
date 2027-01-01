@@ -10,13 +10,15 @@ counts as usable, and the pool still remembers what it saw in its own run."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
 Reason = Literal["empty", "refused"]
 _REFUSED_SECONDS = 24 * 3600
+# Days of answered counts kept for the admin usage charts, today included.
+HISTORY_DAYS = 30
 
 
 def _key(provider: str, kid: str, reason: Reason) -> str:
@@ -52,7 +54,7 @@ class WebKeyState:
         key = _answered(provider, self._clock())
         try:
             if await self._redis.incr(key) == 1:
-                await self._redis.expire(key, 2 * 24 * 3600)
+                await self._redis.expire(key, (HISTORY_DAYS + 1) * 24 * 3600)
         except Exception:  # noqa: BLE001 - a lost count only affects the status view
             logger.warning("web_keys.unavailable", extra={"extra_fields": {"provider": provider}})
 
@@ -63,6 +65,26 @@ class WebKeyState:
             return int(await self._redis.get(_answered(provider, self._clock())) or 0)
         except Exception:  # noqa: BLE001 - shown as zero in the status view
             return 0
+
+    async def answered_by_day(self, providers: list[str]) -> list[tuple[date, str, int]]:
+        """Answered calls per UTC day and provider, oldest first. Only days with
+        a count are listed."""
+        if self._redis is None or not providers:
+            return []
+        now = self._clock()
+        slots = [
+            (now - timedelta(days=back), provider)
+            for back in range(HISTORY_DAYS - 1, -1, -1)
+            for provider in providers
+        ]
+        try:
+            counts = await self._redis.mget([_answered(name, day) for day, name in slots])
+        except Exception:  # noqa: BLE001 - the admin view shows no history
+            logger.warning("web_keys.unavailable", extra={"extra_fields": {"provider": "all"}})
+            return []
+        return [
+            (day.date(), name, int(n)) for (day, name), n in zip(slots, counts, strict=True) if n
+        ]
 
     async def reasons(self, provider: str, kids: list[str]) -> dict[str, Reason | None]:
         """Each key id's current reason for being set aside, or None."""

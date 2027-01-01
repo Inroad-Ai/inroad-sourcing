@@ -41,6 +41,7 @@ ADMIN = Issuer("inroad-admin", "k-admin")
 NOW = datetime.now(UTC)
 PATHS = [
     "/admin/v1/status",
+    "/admin/v1/scheduled-jobs",
     "/admin/v1/jobs",
     "/admin/v1/runs",
     "/admin/v1/sources",
@@ -64,6 +65,9 @@ class FakeRedis:
     async def get(self, key: str) -> bytes | None:
         return self.values.get(key)
 
+    async def mget(self, keys: list[str]) -> list[bytes | None]:
+        return [self.values.get(key) for key in keys]
+
     async def exists(self, key: str) -> int:
         return int(key in self.values)
 
@@ -81,6 +85,13 @@ def _headers(issuer: Issuer = ADMIN, scope: str = "admin:read", **token) -> dict
 @pytest.fixture
 def redis(monkeypatch) -> FakeRedis:
     fake = FakeRedis()
+
+    async def read_schedule(*args, **kwargs):
+        from app.jobs.scheduled import ScheduledJobsOut
+
+        return ScheduledJobsOut(service="inroad-sourcing", queue="test", checked_at=NOW)
+
+    monkeypatch.setattr(routes, "read_scheduled_jobs", read_schedule)
     monkeypatch.setattr(routes, "get_redis_pool", lambda: fake)
     return fake
 
@@ -229,7 +240,7 @@ async def test_jobs_counts_only_this_services_results(client, redis):
     assert recent["fixed-cron-id"]["is_cron"] and recent["one"]["duration_ms"] == 1500
     assert recent["one"]["id"] != recent["fixed-cron-id"]["id"]
     summary = {row["function"]: row for row in body["jobs"]}
-    assert set(summary) == functions | crons
+    assert set(summary) == functions | {cron}
     assert (summary[job]["runs"], summary[job]["failed"]) == (1, 1)
     assert summary[cron]["last_success_at"] and summary[cron]["last_status"] == "succeeded"
 
@@ -281,6 +292,25 @@ async def test_sources_counts_intakes_and_investor_reads(client, db_session):
     assert [i["table"] for i in body["intakes"]] == [i[0] for i in queries.INTAKES]
     assert body["flags"]["hn_intake_enabled"] is False
     assert {p["name"] for p in body["web_providers"]} >= set(body["web_search_order"])
+
+
+async def test_sources_lists_web_use_by_day_and_leaves_out_unused_providers(client, redis):
+    today = datetime.now(UTC)
+    week_ago, too_old = today - timedelta(days=7), today - timedelta(days=30)
+    redis.values.update(
+        {
+            f"web:answered:olostep:{today:%Y%m%d}": b"61",
+            f"web:answered:tavily:{week_ago:%Y%m%d}": b"4",
+            f"web:answered:olostep:{too_old:%Y%m%d}": b"9",
+        }
+    )
+
+    body = await _read(client, "/admin/v1/sources")
+
+    assert body["web_usage"] == [
+        {"day": str(week_ago.date()), "name": "tavily", "answered": 4},
+        {"day": str(today.date()), "name": "olostep", "answered": 61},
+    ]
 
 
 async def _board(db, domain: str, *, jobs: int, scans: int) -> None:

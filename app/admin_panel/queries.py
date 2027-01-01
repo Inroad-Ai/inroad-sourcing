@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel.reasons import with_text
 from app.db.transaction_limits import bound_waits
 from app.domain.job_board import PersistencePolicy
 
@@ -75,9 +76,194 @@ async def run_stats(db: AsyncSession, table: str, start: datetime) -> dict[str, 
     )
     return {
         **dict(row),
-        "errors": [dict(r) for r in (await db.execute(errors, {"start": start})).mappings()],
+        "errors": with_text(
+            [dict(r) for r in (await db.execute(errors, {"start": start})).mappings()]
+        ),
         "statuses": {r[0]: int(r[1]) for r in (await db.execute(statuses, {"start": start})).all()},
     }
+
+
+# Which attempts explain a failed run: (attempt table, its run column).
+ATTEMPTS = {
+    "signal_runs": ("signal_provider_attempts", "signal_run_id"),
+    "people_runs": ("people_provider_attempts", "people_run_id"),
+}
+
+
+async def run_reasons(db: AsyncSession, table: str, start: datetime) -> list[dict[str, Any]]:
+    """Why runs failed, source by source: a run's own code only says that
+    every source did. `companies` are the three latest it happened to."""
+    if table not in ATTEMPTS:
+        return []
+    attempts, run_id = ATTEMPTS[table]
+    sql = text(
+        f"""
+        SELECT a.provider, coalesce(a.failure_code, 'unknown') AS code,
+               count(DISTINCT r.id) AS n, max(r.created_at) AS last,
+               (array_agg(a.domain ORDER BY r.created_at DESC))[1:3] AS companies
+        FROM sourcing.{table} r JOIN sourcing.{attempts} a ON a.{run_id} = r.id
+        WHERE r.status = 'failed' AND r.created_at >= :start AND a.outcome = 'failed'
+        GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20
+        """
+    )
+    return [dict(r) for r in (await db.execute(sql, {"start": start})).mappings()]
+
+
+# A run whose worker died keeps 'running'; no intake may run for longer than this.
+_INTAKE_RUNS = """
+    SELECT source, started_at, finished_at, counts,
+      CASE WHEN status = 'running' AND started_at < now() - interval '2 hours'
+           THEN 'failed' ELSE status END AS status,
+      CASE WHEN status = 'running' AND started_at < now() - interval '2 hours'
+           THEN 'stopped' ELSE reason END AS reason
+    FROM sourcing.intake_runs
+"""
+
+
+async def intake_run_stats(db: AsyncSession, start: datetime) -> dict[str, dict[str, Any]]:
+    """Counts since `start`; the last run and last success whenever they were."""
+    sql = text(
+        f"""
+        WITH runs AS ({_INTAKE_RUNS})
+        SELECT source,
+          count(*) FILTER (WHERE started_at >= :start) AS runs,
+          count(*) FILTER (WHERE started_at >= :start AND status = 'succeeded') AS succeeded,
+          count(*) FILTER (WHERE started_at >= :start AND status = 'partial') AS partial,
+          count(*) FILTER (WHERE started_at >= :start AND status = 'failed') AS failed,
+          max(started_at) AS last_started_at,
+          (array_agg(status ORDER BY started_at DESC))[1] AS last_status,
+          (array_agg(reason ORDER BY started_at DESC))[1] AS last_reason,
+          (array_agg(counts ORDER BY started_at DESC))[1] AS last_counts,
+          max(finished_at) FILTER (WHERE status IN ('succeeded', 'partial')) AS last_success_at
+        FROM runs GROUP BY source
+        """
+    )
+    rows = (await db.execute(sql, {"start": start})).mappings()
+    return {r["source"]: {k: v for k, v in r.items() if k != "source"} for r in rows}
+
+
+async def scheduled_intake_history(
+    db: AsyncSession, timeouts: dict[str, float]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Reuse intake history; cap recent rows per source rather than across sources."""
+    import json
+
+    base = """
+      SELECT id, source, counts, started_at, finished_at,
+        CASE WHEN status = 'running'
+                  AND started_at + make_interval(secs =>
+                    (CAST(:timeouts AS jsonb) ->> source)::double precision + 30) <= now()
+             THEN 'interrupted'
+             WHEN status = 'partial' THEN 'failed' ELSE status END AS status,
+        CASE WHEN status = 'running'
+                  AND started_at + make_interval(secs =>
+                    (CAST(:timeouts AS jsonb) ->> source)::double precision + 30) <= now()
+             THEN 'worker_interrupted' ELSE reason END AS error_code
+      FROM sourcing.intake_runs
+      WHERE started_at >= now() - interval '30 days'
+        AND CAST(:timeouts AS jsonb) ? source
+    """
+    params = {"timeouts": json.dumps(timeouts)}
+    recent = (
+        (
+            await db.execute(
+                text(f"""
+      WITH runs AS ({base}), ranked AS (
+        SELECT *, row_number() OVER (PARTITION BY source ORDER BY started_at DESC) AS rank
+        FROM runs
+      ) SELECT * FROM ranked WHERE rank <= 50 ORDER BY started_at DESC
+    """),
+                params,
+            )
+        )
+        .mappings()
+        .all()
+    )
+    daily = (
+        (
+            await db.execute(
+                text(f"""
+      WITH runs AS ({base})
+      SELECT source, (started_at AT TIME ZONE 'UTC')::date AS day, status, count(*) AS n
+      FROM runs GROUP BY 1, 2, 3
+    """),
+                params,
+            )
+        )
+        .mappings()
+        .all()
+    )
+    stats = (
+        (
+            await db.execute(
+                text(f"""
+      WITH runs AS ({base})
+      SELECT source, status, count(*) FILTER (WHERE started_at >= now() - interval '1 day') AS n,
+        max(finished_at) FILTER (WHERE status = 'succeeded') AS last_success_at,
+        min(started_at) AS history_started_at
+      FROM runs GROUP BY 1, 2
+    """),
+                params,
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in recent], [dict(row) for row in daily], [dict(row) for row in stats]
+
+
+async def intake_run_reasons(db: AsyncSession, start: datetime) -> dict[str, list[dict[str, Any]]]:
+    sql = text(
+        f"""
+        WITH runs AS ({_INTAKE_RUNS})
+        SELECT source AS owner, coalesce(reason, 'unknown') AS code, count(*) AS n,
+               max(started_at) AS last
+        FROM runs WHERE started_at >= :start AND status IN ('failed', 'partial')
+        GROUP BY 1, 2 ORDER BY 3 DESC
+        """
+    )
+    return _by_owner((await db.execute(sql, {"start": start})).mappings())
+
+
+async def attempt_stats(db: AsyncSession, table: str, start: datetime) -> dict[str, dict[str, Any]]:
+    sql = text(
+        f"""
+        SELECT provider,
+          count(*) AS runs,
+          count(*) FILTER (WHERE outcome IN ('succeeded', 'no_sources')) AS succeeded,
+          count(*) FILTER (WHERE outcome = 'partial') AS partial,
+          count(*) FILTER (WHERE outcome = 'failed') AS failed,
+          max(recorded_at) AS last_started_at,
+          (array_agg(outcome ORDER BY recorded_at DESC))[1] AS last_status,
+          (array_agg(failure_code ORDER BY recorded_at DESC))[1] AS last_reason,
+          max(recorded_at) FILTER (WHERE outcome <> 'failed') AS last_success_at
+        FROM sourcing.{table} WHERE recorded_at >= :start GROUP BY provider
+        """
+    )
+    rows = (await db.execute(sql, {"start": start})).mappings()
+    return {r["provider"]: {k: v for k, v in r.items() if k != "provider"} for r in rows}
+
+
+async def attempt_reasons(
+    db: AsyncSession, table: str, start: datetime
+) -> dict[str, list[dict[str, Any]]]:
+    sql = text(
+        f"""
+        SELECT provider AS owner, coalesce(failure_code, 'unknown') AS code, count(*) AS n,
+               max(recorded_at) AS last
+        FROM sourcing.{table}
+        WHERE recorded_at >= :start AND outcome IN ('failed', 'partial')
+        GROUP BY 1, 2 ORDER BY 3 DESC
+        """
+    )
+    return _by_owner((await db.execute(sql, {"start": start})).mappings())
+
+
+def _by_owner(rows: Any) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(row["owner"], []).append({k: v for k, v in row.items() if k != "owner"})
+    return grouped
 
 
 async def recent_runs(db: AsyncSession, table: str, limit: int) -> list[dict[str, Any]]:

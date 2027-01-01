@@ -134,7 +134,7 @@ and Redis reachable) need no token.
 | `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run with per-provider summary | |
 | `GET /v1/company-signals?domain=` | `signals:read` | One company's signals, newest first, with coverage | |
 | `GET /v1/company-signals/feed` | `signals:read` | Active signals across all companies, oldest first, cursor-paged | |
-| `GET /admin/v1/status`, `/jobs`, `/runs`, `/sources`, `/companies`, `/companies/{domain}` | `admin:read` | The admin panel's read-only view: queue, jobs, runs, source freshness and what is held for a company. Caller `inroad-admin` only | |
+| `GET /admin/v1/status`, `/jobs`, `/runs`, `/sources`, `/companies`, `/companies/{domain}` | `admin:read` | The admin panel's read-only view: queue, jobs, runs, why runs failed, every source with its last runs (`intake_runs`), and what is held for a company. Caller `inroad-admin` only | |
 
 A closed gate answers `503`. The dossier contract fixture in
 `tests/contract/` is shared with `introlee-api`; change both copies together.
