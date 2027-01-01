@@ -134,6 +134,7 @@ and Redis reachable) need no token.
 | `GET /v1/company-signals/runs/{id}` | `signals:collect` | Run with per-provider summary | |
 | `GET /v1/company-signals?domain=` | `signals:read` | One company's signals, newest first, with coverage | |
 | `GET /v1/company-signals/feed` | `signals:read` | Active signals across all companies, oldest first, cursor-paged | |
+| `GET /admin/v1/status`, `/jobs`, `/runs`, `/sources`, `/companies`, `/companies/{domain}` | `admin:read` | The admin panel's read-only view: queue, jobs, runs, source freshness and what is held for a company. Caller `inroad-admin` only | |
 
 A closed gate answers `503`. The dossier contract fixture in
 `tests/contract/` is shared with `introlee-api`; change both copies together.
@@ -153,6 +154,12 @@ Redis quota (`429 quota_exceeded`, `503` if Redis is down). All of this
 happens before the body is read or the database touched. Generate a
 keypair with `uv run python scripts/generate_service_keypair.py` in
 `introlee-api`. Keep this service on a private network anyway.
+
+The `/admin/v1/*` routes accept only the caller `inroad-admin`, which signs
+with its own key. To open them, add a second entry to
+`SERVICE_AUTH_TRUSTED_ISSUERS` with issuer `inroad-admin`, subjects
+`["inroad-admin"]` and its public key. Never list `inroad-admin` under another
+issuer's subjects. Without the entry these routes answer `401`.
 
 ## Crawling and data policy
 
