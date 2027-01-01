@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.domain.llm import LLMError
-from app.pipelines.industry_explore.core import progress
+from app.pipelines.industry_explore.core import preview, progress
 from app.pipelines.industry_explore.core.industry_list import Industry
 from app.pipelines.industry_explore.core.policy import DEFAULT_POLICY
 from app.pipelines.industry_explore.db import definitions as definitions_db
@@ -252,4 +252,5 @@ async def industry_status(db: AsyncSession, *, slug: str, redis: Any = None) -> 
         state=state,
         companies=(last.totals or {}).get("companies") if last else None,
         progress=await progress.read(redis, slug) if state == "building" and redis else None,
+        preview=await preview.read(redis, slug) if state == "building" and redis else None,
     )

@@ -56,6 +56,8 @@ class IndustryRefreshPolicy:
     primer_refresh_days: int = 7
     primer_max_sources: int = 20
     primer_min_sources: int = 5
+    # Two, so an answer in the wrong shape can be asked for once more.
+    max_primer_calls: int = 2
     primer_max_input_bytes: int = 40_000
     primer_max_output_tokens: int = 4_000
 

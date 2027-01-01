@@ -6,6 +6,7 @@ heading and the first paragraphs are kept: what the sort step may quote."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
@@ -82,16 +83,30 @@ class HomepageReader:
         return {"homepages_read": self.read, "homepages_unread": self.unread}
 
     async def read_all(
-        self, domains: list[str], *, concurrency: int, seconds: float
+        self,
+        domains: list[str],
+        *,
+        concurrency: int,
+        seconds: float,
+        on_read: Callable[[SiteRead], None] | None = None,
     ) -> list[SiteRead]:
         """Every domain within `seconds` for all of them: a slow site costs
         only itself. A domain not finished in time is not reported at all,
-        so it is tried again on another day."""
+        so it is tried again on another day. `on_read` gets each one as it
+        finishes."""
         gate = asyncio.Semaphore(concurrency)
 
         async def one(domain: str) -> SiteRead:
             async with gate:
-                return await self.read_one(domain)
+                read = await self.read_one(domain)
+            # Counted one by one: the waiting page shows how many are read.
+            if read.ok:
+                self.read += 1
+            else:
+                self.unread += 1
+            if on_read is not None:
+                on_read(read)
+            return read
 
         tasks = [asyncio.create_task(one(domain)) for domain in domains]
         if not tasks:
@@ -102,10 +117,7 @@ class HomepageReader:
             for task in tasks:
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        done = [t.result() for t in tasks if not t.cancelled() and t.exception() is None]
-        self.read += sum(1 for r in done if r.ok)
-        self.unread += sum(1 for r in done if not r.ok)
-        return done
+        return [t.result() for t in tasks if not t.cancelled() and t.exception() is None]
 
     async def read_one(self, domain: str) -> SiteRead:
         hosts = frozenset({domain, f"www.{domain}"})

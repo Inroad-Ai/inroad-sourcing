@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from app.core.logging import exception_fields
 from app.domain.llm import LLMBudgetExceededError, LLMError
@@ -18,7 +19,7 @@ from app.pipelines.industry_explore.db import companies as companies_db
 from app.pipelines.industry_explore.db import definitions as definitions_db
 from app.pipelines.industry_explore.db.sessions import Sessions
 from app.pipelines.industry_explore.schemas.answers import SortAnswer
-from app.pipelines.industry_explore.schemas.package import Company, SourceRef
+from app.pipelines.industry_explore.schemas.package import Company, PreviewCompany, SourceRef
 from app.pipelines.industry_explore.shared.model_calls import ModelStep, data_room
 from app.pipelines.industry_explore.steps.sort.prompt import (
     choices,
@@ -48,6 +49,25 @@ def batches(items: list[SortInput], *, size: int, room: int) -> list[list[SortIn
     return out
 
 
+def _show(state: RefreshState, group: list[SortInput], labels: list[dict[str, Any]]) -> None:
+    """Moves one sorted batch on the waiting page: the ones of this industry
+    are found, the rest are no longer being checked."""
+    names = {item.domain: item.name for item in group}
+    for domain in names:
+        state.being_checked.pop(domain, None)
+    state.sorted_early += [
+        PreviewCompany(
+            domain=row["domain"],
+            name=names[row["domain"]],
+            one_line=row["one_line"],
+            sub_industry=row["sub_industry"],
+            checked=True,
+        )
+        for row in labels
+        if row["verdict"] == "accepted" and row["industry_slug"] == state.industry.slug
+    ]
+
+
 class SortStage:
     name = "sort"
     required = True
@@ -59,6 +79,8 @@ class SortStage:
     async def run(self, state: RefreshState) -> None:
         await self._label_new(state)
         await self._load_accepted(state)
+        # Whatever is left was not sorted today, so the waiting page drops it.
+        state.being_checked.clear()
 
     async def _label_new(self, state: RefreshState) -> None:
         async with self._sessions() as db:
@@ -83,6 +105,8 @@ class SortStage:
                 )
             )  # fmt: skip
         state.usage["sort_todo"] = len(todo)
+        waiting = {item.domain for item in todo}
+        state.being_checked = {d: n for d, n in state.being_checked.items() if d in waiting}
         if not todo:
             return
         if not self._model.available:
@@ -139,6 +163,7 @@ class SortStage:
                 )
                 async with self._sessions() as db:
                     await companies_db.save_labels(db, rows=labels)
+                _show(state, group, labels)
                 for key, value in counts.items():
                     totals[key] += value
 
