@@ -35,7 +35,7 @@ def model_steps(policy: IndustryRefreshPolicy) -> tuple[ModelStep, ModelStep, Mo
     )
     primer = ModelStep(
         "primer",
-        max_calls=1,
+        max_calls=policy.max_primer_calls,
         max_input_bytes=policy.primer_max_input_bytes,
         max_output_tokens=policy.primer_max_output_tokens,
         rate_limit_wait=policy.rate_limit_wait_seconds,
