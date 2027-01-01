@@ -140,7 +140,7 @@ async def test_robots_disallowing_the_homepage_fetches_nothing_else():
         if request.url.path == "/robots.txt":
             return streaming_response(
                 200,
-                content=b"User-agent: InroadSourcingBot\nDisallow: /\n",
+                content=b"User-agent: IntroLeeSourcingBot\nDisallow: /\n",
                 headers={"content-type": "text/plain"},
             )
         raise AssertionError(f"unexpected request: {request.url}")

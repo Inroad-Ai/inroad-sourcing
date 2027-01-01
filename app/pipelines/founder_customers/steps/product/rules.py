@@ -1,7 +1,7 @@
 """What code checks after the summary call. A quote counts only when those
 words are on a page we read; a value whose quote is not found is left out.
 Customer names must appear on the site. Segments and buyer titles are
-Inroad's judgement, so they stay without a quote, marked as inferred."""
+IntroLee's judgement, so they stay without a quote, marked as inferred."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def _sourced(answer: Quoted | None, pages: Pages) -> Sourced | None:
 
 def _support(quote: str, pages: Pages) -> dict[str, str]:
     """The quote and page when the words are on the site, else empty: the
-    row is then Inroad's own judgement."""
+    row is then IntroLee's own judgement."""
     url = pages.find(quote)
     return (
         {"quote": quote_of(quote, MAX_QUOTE_CHARS), "url": url} if url else {"quote": "", "url": ""}

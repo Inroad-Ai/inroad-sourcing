@@ -315,7 +315,7 @@ async def test_crawl_delay_makes_requests_serial_and_spaced() -> None:
 
 
 async def test_crawl_delay_for_our_agent_overrides_the_wildcard_group() -> None:
-    robots = b"User-agent: InroadSourcingBot\nCrawl-delay: 0.3\n\nUser-agent: *\nCrawl-delay: 0\n"
+    robots = b"User-agent: IntroLeeSourcingBot\nCrawl-delay: 0.3\n\nUser-agent: *\nCrawl-delay: 0\n"
     transport = _TimedTransport(robots)
     crawler, fetcher = _crawler_on(transport, CrawlPolicy(max_depth=0))
     try:

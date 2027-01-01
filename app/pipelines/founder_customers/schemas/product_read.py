@@ -32,7 +32,7 @@ class ProductReadRequest(BaseModel):
 
 class Sourced(BaseModel):
     """A value with the page it is on and the words that show it. Empty quote
-    and url: Inroad's own judgement, shown as inferred."""
+    and url: IntroLee's own judgement, shown as inferred."""
 
     value: str
     quote: str

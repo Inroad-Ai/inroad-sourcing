@@ -1,8 +1,8 @@
 # Explore the industry (sourcing side)
 
-One shared package per open industry, rebuilt daily, read by inroad-api
+One shared package per open industry, rebuilt daily, read by introlee-api
 (`GET /v1/industries`, `GET /v1/industries/{slug}`, signals read scope).
-No user data: For you, saves, follows and goals live in inroad-api.
+No user data: For you, saves, follows and goals live in introlee-api.
 Off unless `INDUSTRY_EXPLORE_ENABLED=true`; every job re-checks it.
 
 | Flow step | What happens | Code |

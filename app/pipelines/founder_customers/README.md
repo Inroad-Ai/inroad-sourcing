@@ -2,8 +2,8 @@
 
 A founder describes a product. This pipeline finds its competitors and who funded them, then the
 companies, local places, communities and people who could buy it, reads them,
-and keeps the ones that fit. `inroad-api` starts a search and collects the
-result; its half is `inroad-api/app/pipelines/founder_customers/`.
+and keeps the ones that fit. `introlee-api` starts a search and collects the
+result; its half is `introlee-api/app/pipelines/founder_customers/`.
 
 ## The steps
 
@@ -44,7 +44,7 @@ the competitor step's note and timing keep their place before step 4's.
 | 6. Research and decide | Reads every site and its people at the same time, then one call decides about all of them (two when over 60) | `steps/research/` | 1 or 2 |
 | 7. Ways to reach them | Contact page, join link, profile or phone, from pages step 6 read | `steps/contacts/` | 0 |
 
-Naming a person is the second half of step 7 and lives in `inroad-api`
+Naming a person is the second half of step 7 and lives in `introlee-api`
 (`services/buyers.py` there). Step 8, their email address, is there too (`services/emails.py`).
 
 ## A repeat search
@@ -185,7 +185,7 @@ after the search started the first customer was shown.
   the same team, then the leader of the company, then the rest by seniority.
   Rank words (chief, officer, head, director) alone never make a match. Text
   that is not a job title (ends with ":" or over 8 words) is skipped. The same
-  idea as `inroad-api` `services/buyer_match.py`.
+  idea as `introlee-api` `services/buyer_match.py`.
 - **Management Board** and **Executive Board** headings are staff. Board of
   Directors, Supervisory Board, Our board and advisory boards stay as they
   are. A heading like "Global Leadership" starts a new section
@@ -230,7 +230,7 @@ after the search started the first customer was shown.
 No person is named in a search result. The result holds only `buyer_id` (the
 person step 6 chose, checked against that customer's own PEOPLE line) and
 `people_found`. Names and emails stay in the people tables, which honour
-opt-outs and deletion; `inroad-api` reads them with that id.
+opt-outs and deletion; `introlee-api` reads them with that id.
 
 ## Rules for this folder
 
@@ -272,4 +272,4 @@ reading code:
    named on the site, and up to 4 kinds of customer.
 5. `steps/product/rules.py` keeps a value only when its words are on a page
    we read; customer names must appear on the site. Kinds of customer and
-   buyer titles without such words are Inroad's judgement and say so.
+   buyer titles without such words are IntroLee's judgement and say so.

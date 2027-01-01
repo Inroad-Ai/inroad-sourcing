@@ -1,5 +1,5 @@
 """A long-running sourcing worker for the local full-stack app
-(inroad-docs/local/inroad-local.sh). Unlike the production worker it:
+(inroad-docs/local/introlee-local.sh). Unlike the production worker it:
 
 - refuses to start unless DATABASE_URL, REDIS_URL and ARQ_QUEUE_NAME name one
   of the local profiles' own database, Redis DB and queue, so it can never

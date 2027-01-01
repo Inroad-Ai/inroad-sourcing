@@ -2,9 +2,9 @@
 
 A user says who they want to meet, why, and where. This pipeline finds real,
 public people that public pages name, with the page and its words as proof.
-`inroad-api` starts a search, reads the team pages of the companies found,
+`introlee-api` starts a search, reads the team pages of the companies found,
 scores the people and looks up emails; its half is
-`inroad-api/app/pipelines/meet_people/`.
+`introlee-api/app/pipelines/meet_people/`.
 
 ## The steps
 
@@ -41,7 +41,7 @@ Pages are named a few at a time, so people found before the stop are kept. It do
 
 ## Rounds
 
-`inroad-api` widens when too few people pass. It sends the same brief with
+`introlee-api` widens when too few people pass. It sends the same brief with
 `round` 1 or 2 and the plan of round 0, under a new `request_id`
 (`run_id:round`). Round 0 searches the narrowest place; rounds 1 and 2 the
 next place; round 2 also searches by the role synonyms, each with the plan's
@@ -105,7 +105,7 @@ The only email in a result is one a developer made public on GitHub
 name and bio as GitHub shows them, then up to 3 repositories.
 
 A company carries `team_page_read`: true when its team page was read here,
-so `inroad-api` does not read it again.
+so `introlee-api` does not read it again.
 
 ## Reused from the founder pipeline
 
