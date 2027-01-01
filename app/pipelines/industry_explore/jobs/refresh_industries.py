@@ -21,7 +21,7 @@ from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.net.fetcher import SafeFetcher
-from app.pipelines.industry_explore.core import progress
+from app.pipelines.industry_explore.core import preview, progress
 from app.pipelines.industry_explore.core.policy import (
     DEFAULT_POLICY,
     REFRESH_JOB_NAME,
@@ -132,7 +132,8 @@ def progress_of(state: RefreshState, sites: Any) -> progress.IndustryProgress:
         candidates=state.candidates_seen or None,
         sites_read=read or None,
         sites_total=state.usage.get("homepage_queue"),
-        companies=len(state.companies) or None,
+        # While they are sorted, the ones found so far.
+        companies=len(state.companies) or len(state.sorted_early) or None,
         problems=len(state.problems) or None,
         people=len(state.people) or None,
         news=len(state.events) or None,
@@ -144,6 +145,9 @@ async def _report(redis: Any, state: RefreshState, sites: Any) -> None:
         return
     while True:
         await progress.write(redis, state.industry.slug, progress_of(state, sites))
+        # Nobody waits on a daily refresh: its last version is on the page.
+        if state.previous is None:
+            await preview.write(redis, state.industry.slug, preview.preview_of(state))
         await asyncio.sleep(PROGRESS_EVERY_SECONDS)
 
 
@@ -222,6 +226,7 @@ async def refresh_industry(ctx: dict[str, Any], refresh_id: str) -> None:
         ticker.cancel()
         if ctx.get("redis") is not None:
             await progress.clear(ctx["redis"], industry.slug)
+            await preview.clear(ctx["redis"], industry.slug)
         if sites is not None:
             try:
                 await sites.aclose()
