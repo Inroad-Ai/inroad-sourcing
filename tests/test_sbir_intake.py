@@ -362,7 +362,7 @@ def test_the_cron_runs_weekly_on_wednesday_at_four():
     assert cron_job.job_id == "sbir-intake"
     assert cron_job.weekday == {2} and cron_job.hour == {4} and cron_job.minute == {0}
     assert cron_job.unique is True and cron_job.run_at_startup is False
-    assert "sbir-intake" in {c.job_id for c in worker.WorkerSettings.cron_jobs}
+    assert cron_job.name in {c.name for c in worker.WorkerSettings.cron_jobs}
 
 
 async def test_the_job_does_nothing_while_the_flag_is_off(monkeypatch):

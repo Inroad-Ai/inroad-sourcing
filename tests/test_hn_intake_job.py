@@ -78,7 +78,7 @@ def test_the_local_worker_schedules_the_same_cron():
     assert (local.hour, local.minute, local.job_id, local.unique, local.timeout_s) == (
         production.hour,
         production.minute,
-        None,
+        production.job_id,
         production.unique,
         production.timeout_s,
     )
