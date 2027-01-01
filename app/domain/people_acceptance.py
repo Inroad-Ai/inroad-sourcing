@@ -14,6 +14,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 
+from app.domain.page_words import names_a_page, states_money
 from app.domain.people import MAX_TITLE_CHARS, ChannelSubject, ProfileHost
 from app.domain.people_keys import (
     email_domain,
@@ -75,7 +76,7 @@ def accept_name(raw: str, *, company_aliases: Collection[str] = ()) -> NameDecis
     if sum(1 for token in tokens if token[0].isalpha()) < 2:
         return NameDecision(None, NameRejection.TOO_FEW_LETTER_TOKENS)
     form = name_key_form(display)
-    if all(word in _HEADING_WORDS for word in form.split()):
+    if names_a_page(display) or all(word in _HEADING_WORDS for word in form.split()):
         return NameDecision(None, NameRejection.HEADING)
     aliases = {name_key_form(alias) for alias in company_aliases if alias.strip()}
     if form in aliases or any(alias and form.startswith(alias + " ") for alias in aliases):
@@ -94,6 +95,7 @@ class TitleRejection(StrEnum):
     TOKEN_COUNT = "token_count"
     SENTENCE = "sentence"
     NAME_LIKE = "name_like"
+    MONEY = "money"
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,8 @@ def accept_title(raw: str) -> TitleDecision:
         return TitleDecision(None, TitleRejection.TOKEN_COUNT)
     if _SENTENCE_BREAK.search(title) or (title.endswith(".") and len(title.split()) > 6):
         return TitleDecision(None, TitleRejection.SENTENCE)
+    if states_money(title):
+        return TitleDecision(None, TitleRejection.MONEY)
     if accept_name(title).accepted and not has_lexicon_term(title):
         return TitleDecision(None, TitleRejection.NAME_LIKE)
     return TitleDecision(title)
