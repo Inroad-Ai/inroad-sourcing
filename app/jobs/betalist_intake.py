@@ -12,6 +12,7 @@ from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.domain.register_discovery import RegisterSource
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import betalist_intake
@@ -25,6 +26,7 @@ async def _known(slugs: list[str]) -> set[str]:
         return await register_db.existing_external_ids(db, RegisterSource.BETALIST, slugs)
 
 
+@tracked("betalist", label="BetaList", group="Startup lists", flag="betalist_intake_enabled")
 async def betalist_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.betalist_intake_enabled:
         return

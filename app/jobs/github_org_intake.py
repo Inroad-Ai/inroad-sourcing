@@ -9,8 +9,10 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.settings import settings
 from app.discovery.github_orgs import auth_headers
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import github_org_intake
@@ -21,12 +23,19 @@ JOB_ID = "github-org-intake"
 JOB_TIMEOUT_SECONDS = 300
 
 
+@tracked(
+    "github_org",
+    label="GitHub organisations",
+    group="Startup lists",
+    flag="github_org_intake_enabled",
+)
 async def github_org_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.github_org_intake_enabled:
         return
     token = settings.github_token.get_secret_value()
     if not token:
         logger.warning("github_org_intake.no_token")
+        intake_log.report(reason=intake_log.MISSING_KEY)
         return
     fetcher = SafeFetcher(API_POLICY, extra_headers=auth_headers(token))
     try:

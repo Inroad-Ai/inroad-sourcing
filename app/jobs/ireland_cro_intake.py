@@ -8,6 +8,7 @@ from typing import Any
 from arq.cron import CronJob, cron
 
 from app.core.settings import settings
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import ireland_cro_intake
@@ -16,6 +17,12 @@ JOB_ID = "ireland-cro-intake"
 JOB_TIMEOUT_SECONDS = 1200
 
 
+@tracked(
+    "ireland_cro",
+    label="Ireland CRO",
+    group="Company registers",
+    flag="ireland_cro_intake_enabled",
+)
 async def ireland_cro_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.ireland_cro_intake_enabled:
         return

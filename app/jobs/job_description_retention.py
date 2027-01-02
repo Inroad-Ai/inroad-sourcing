@@ -17,6 +17,7 @@ from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
 from app.db import job_retention
+from app.jobs.scheduled import report_job
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +43,13 @@ async def clear_stale_job_descriptions(ctx: dict[str, Any]) -> None:
             if count < BATCH_SIZE:
                 break
     except Exception as exc:
+        report_job(ctx, error_code=type(exc).__name__)
         logger.error(
             "job_retention.failed",
             extra={"extra_fields": {"cleared": cleared, **exception_fields(exc)}},
         )
         return
+    report_job(ctx, cleared=cleared)
     logger.info("job_retention.done", extra={"extra_fields": {"cleared": cleared}})
 
 

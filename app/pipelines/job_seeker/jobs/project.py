@@ -16,6 +16,7 @@ from arq.cron import CronJob
 from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.settings import settings
+from app.jobs.scheduled import report_job
 from app.pipelines.job_seeker.core import policy
 from app.pipelines.job_seeker.services import projection
 
@@ -29,6 +30,7 @@ async def project_opportunities(ctx: dict[str, Any]) -> None:
     try:
         await projection.run(async_session_factory)
     except Exception as exc:  # noqa: BLE001 - logged without its message; the next run retries
+        report_job(ctx, error_code=type(exc).__name__)
         logger.error(
             "opportunity_index.project_failed", extra={"extra_fields": exception_fields(exc)}
         )

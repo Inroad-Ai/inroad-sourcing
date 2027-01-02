@@ -92,13 +92,13 @@ async def test_edgar_intake_sends_user_agent_dedupes_and_caps_requests():
         return _json(_edgar_body("Acme Software LLC"))  # same filing for every query
 
     store = _Store()
-    fetcher = _fetcher(handler, extra_headers={"User-Agent": "IntroLee/1.0 (test@example.com)"})
+    fetcher = _fetcher(handler, extra_headers={"User-Agent": "Introlee/1.0 (test@example.com)"})
     outcome = await sec_edgar_intake.run(
         fetcher=fetcher, policy=API_POLICY, store=store, today=date(2026, 11, 28), sleep=_no_sleep
     )
     await fetcher.aclose()
     assert len(seen) == len(sec_edgar.TECH_QUERIES) <= sec_edgar_intake.MAX_REQUESTS
-    assert all(r.headers["user-agent"] == "IntroLee/1.0 (test@example.com)" for r in seen)
+    assert all(r.headers["user-agent"] == "Introlee/1.0 (test@example.com)" for r in seen)
     assert outcome.found == 1 and len(store.batches[0]) == 1
     assert store.batches[0][0].source == RegisterSource.SEC_EDGAR
 
@@ -239,15 +239,15 @@ def test_looks_like_tech():
     assert not looks_like_tech("Aircraft Dataless Bakery")
 
 
-def test_every_cron_is_registered_with_a_fixed_job_id():
-    ids = {c.job_id for c in worker.WorkerSettings.cron_jobs}
+def test_every_cron_is_registered():
+    names = {c.name for c in worker.WorkerSettings.cron_jobs}
     assert {
-        "sec-edgar-intake",
-        "ireland-cro-intake",
-        "singapore-acra-intake",
-        "canada-corporations-intake",
-        "bluesky-intake",
-    } <= ids
+        "cron:sec_edgar_intake_job",
+        "cron:ireland_cro_intake_job",
+        "cron:singapore_acra_intake_job",
+        "cron:canada_corporations_intake_job",
+        "cron:bluesky_intake_job",
+    } <= names
 
 
 def _entry(ext: str, source: str = RegisterSource.SEC_EDGAR) -> RegisterEntry:

@@ -122,7 +122,7 @@ def test_request_ids_are_unique_per_caller_after_the_upgrade(scratch):
         asyncio.run(
             _sql(
                 "INSERT INTO sourcing.research_runs (caller_service, request_id, domain) "
-                "VALUES ('IntroLee API', 'bad-caller', 'x.example.com')"
+                "VALUES ('Introlee API', 'bad-caller', 'x.example.com')"
             )
         )
 

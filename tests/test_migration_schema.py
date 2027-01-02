@@ -1,6 +1,6 @@
 """Proves the migration lands in sourcing's own schema, not public - the
 one thing that must never regress on a database shared with every other
-IntroLee service (see alembic/env.py's include_name filter)."""
+Introlee service (see alembic/env.py's include_name filter)."""
 
 from __future__ import annotations
 
@@ -349,6 +349,8 @@ async def test_migration_adds_no_speculative_tables(test_database_url):
             "funding_index_progress",
             "funding_round_sources",
             "funding_rounds",
+            # Runs of the scheduled sources (c3e8a5d1f7b2).
+            "intake_runs",
             # Investor portfolios (b9d4f2a6c8e1).
             "investor_reads",
             "portfolio_entries",

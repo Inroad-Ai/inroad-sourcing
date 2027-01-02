@@ -84,5 +84,5 @@ async def test_intake_fails_quietly_on_bad_page(status, body):
     assert outcome.failed == 1 and not store.batches
 
 
-def test_cron_is_registered_with_a_fixed_job_id():
-    assert "nl-ind-intake" in {c.job_id for c in worker.WorkerSettings.cron_jobs}
+def test_cron_is_registered():
+    assert "cron:nl_ind_intake_job" in {c.name for c in worker.WorkerSettings.cron_jobs}

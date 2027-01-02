@@ -243,9 +243,8 @@ async def test_the_job_needs_a_search_key(monkeypatch):
     await job.process_register_leads({})
 
 
-def test_the_cron_has_a_fixed_job_id_and_is_registered():
-    assert job.JOB_ID == "register-processing"
-    assert "register-processing" in {c.job_id for c in worker.WorkerSettings.cron_jobs}
+def test_the_cron_is_registered():
+    assert job.cron_job().name in {c.name for c in worker.WorkerSettings.cron_jobs}
 
 
 # Database layer.

@@ -16,6 +16,7 @@ from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.domain.job_board import JobBoardPolicy
 from app.domain.register_discovery import RegisterEntry, RegisterSource
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import yc_intake
@@ -38,6 +39,7 @@ async def _full_sync() -> bool:
         return await register_db.count_source(db, RegisterSource.YC) < FULL_SYNC_BELOW
 
 
+@tracked("yc", label="Y Combinator", group="Startup lists", flag="yc_intake_enabled")
 async def yc_intake_job(ctx: dict[str, Any]) -> None:
     if not settings.yc_intake_enabled:
         return

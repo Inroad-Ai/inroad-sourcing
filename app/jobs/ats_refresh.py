@@ -13,10 +13,12 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import ats_boards as ats_boards_db
 from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY, JobBoardPolicy
+from app.jobs.intake_runs import tracked
 from app.services import ats_probe
 from app.services.job_ingestion import JobIngestionService
 
@@ -36,6 +38,12 @@ POLICY: JobBoardPolicy = replace(
 )
 
 
+@tracked(
+    "ats_boards",
+    label="Job board search for new companies",
+    group="Jobs",
+    flag="ats_refresh_enabled",
+)
 async def refresh_ats_boards(
     ctx: dict[str, Any], *, service: JobIngestionService | None = None, pause: float = PAUSE_SECONDS
 ) -> None:
@@ -63,6 +71,7 @@ async def refresh_ats_boards(
             )
             await db.commit()
         await asyncio.sleep(pause)
+    intake_log.report(read=len(domains), found=found)
     logger.info(
         "ats_refresh.done", extra={"extra_fields": {"domains": len(domains), "found": found}}
     )

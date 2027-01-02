@@ -41,6 +41,8 @@ class ServiceScope(StrEnum):
     RESEARCH_READ = "research:read"
     SIGNALS_COLLECT = "signals:collect"
     SIGNALS_READ = "signals:read"
+    # The admin panel's read-only view (app/admin_panel/), granted to inroad-admin only.
+    ADMIN_READ = "admin:read"
 
 
 class InvalidServiceTokenError(Exception):

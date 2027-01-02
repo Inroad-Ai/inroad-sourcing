@@ -11,11 +11,13 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import uk_sponsors as uk_sponsors_db
 from app.discovery.uk_sponsor_register import SponsorRow
 from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY, JobBoardPolicy
+from app.jobs.intake_runs import tracked
 from app.net.fetcher import SafeFetcher
 from app.services import uk_sponsor_register
 
@@ -40,6 +42,12 @@ async def _store(rows: list[SponsorRow], register_date: date | None) -> None:
         await db.commit()
 
 
+@tracked(
+    "uk_sponsors",
+    label="UK visa sponsors",
+    group="Company registers",
+    flag="uk_sponsor_register_enabled",
+)
 async def refresh_uk_sponsor_register(ctx: dict[str, Any]) -> None:
     if not settings.uk_sponsor_register_enabled:
         return
@@ -52,6 +60,7 @@ async def refresh_uk_sponsor_register(ctx: dict[str, Any]) -> None:
         )
     finally:
         await fetcher.aclose()
+    intake_log.report(failed=int(outcome.status == "unavailable"), stored=outcome.rows)
     logger.info(
         "uk_sponsor_register.refreshed",
         extra={

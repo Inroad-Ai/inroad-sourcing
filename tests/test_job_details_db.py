@@ -263,7 +263,8 @@ def test_retention_runs_one_at_a_time_and_is_registered():
     cron = job_description_retention.cron_job()
     assert cron.unique and cron.job_id == job_description_retention.JOB_ID
     assert any(
-        c.coroutine is job_description_retention.clear_stale_job_descriptions
+        getattr(c.coroutine, "scheduled_original", c.coroutine)
+        is job_description_retention.clear_stale_job_descriptions
         for c in WorkerSettings.cron_jobs
     )
 

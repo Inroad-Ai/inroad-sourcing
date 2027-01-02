@@ -16,11 +16,13 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.discovery.open_sources import job_boards
 from app.domain.olostep import OlostepCallBudget, OlostepError
+from app.jobs.intake_runs import failure_code, tracked
 from app.jobs.register_common import store_entries
 from app.net import web_access
 
@@ -36,6 +38,12 @@ async def _refresh(entries: list[Any]) -> int:
         return await register_db.refresh_raw_data(db, entries)
 
 
+@tracked(
+    "workinluxembourg_jobs",
+    label="Work in Luxembourg",
+    group="Jobs",
+    flag="workinluxembourg_jobs_enabled",
+)
 async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
     if not settings.workinluxembourg_jobs_enabled:
         return
@@ -44,6 +52,7 @@ async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
     client = web_access.open_web(redis, OlostepCallBudget(len(urls)))
     if client is None:
         logger.warning("workinluxembourg_jobs.no_olostep_key")
+        intake_log.report(reason=intake_log.MISSING_KEY)
         return
     rendered = failed = 0
     new_offers: list[tuple[str, str, str, str]] = []
@@ -54,6 +63,7 @@ async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
                 markdown = await client.scrape(url)
             except OlostepError as exc:
                 failed += 1
+                intake_log.note_failure(failure_code(exc))
                 logger.warning(
                     "workinluxembourg_jobs.render_failed",
                     extra={"extra_fields": {"kind": type(exc).__name__}},
@@ -84,6 +94,13 @@ async def workinluxembourg_jobs_job(ctx: dict[str, Any]) -> None:
     if redis is not None and new_offers:
         await redis.sadd(SEEN_KEY, *[job_boards.lu_offer_fingerprint(o) for o in new_offers])
         await redis.expire(SEEN_KEY, SEEN_TTL_SECONDS)
+    intake_log.report(
+        requests=rendered + failed,
+        read=rendered,
+        failed=failed,
+        found=len(new_offers),
+        stored=stored,
+    )
     logger.info(
         "workinluxembourg_jobs.done",
         extra={

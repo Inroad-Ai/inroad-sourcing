@@ -10,13 +10,15 @@ from typing import Any
 
 from arq.cron import CronJob, cron
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.logging import exception_fields
 from app.core.service_auth import ServiceCaller, ServiceScope
 from app.core.settings import settings
 from app.db import register_discoveries as register_db
 from app.domain.olostep import OlostepCallBudget
-from app.domain.register_processing import DEFAULT_PROCESSING_POLICY, Lead
+from app.domain.register_processing import DEFAULT_PROCESSING_POLICY, Lead, LeadOutcome
+from app.jobs.intake_runs import failure_code, tracked
 from app.jobs.register_common import API_POLICY
 from app.net import web_access
 from app.net.fetcher import SafeFetcher
@@ -30,11 +32,18 @@ JOB_TIMEOUT_SECONDS = 1500
 CALLER = ServiceCaller(service="register-processing", scope=ServiceScope.RESEARCH_COLLECT)
 
 
+@tracked(
+    "register_processing",
+    label="Finding websites for register companies",
+    group="Company registers",
+    flag="register_processing_enabled",
+)
 async def process_register_leads(ctx: dict[str, Any]) -> None:
     if not settings.register_processing_enabled:
         return
     if not web_access.web_configured():
         logger.warning("register_processing.no_search_key")
+        intake_log.report(reason=intake_log.MISSING_KEY)
         return
     policy = DEFAULT_PROCESSING_POLICY
     async with async_session_factory() as db:
@@ -65,6 +74,7 @@ async def process_register_leads(ctx: dict[str, Any]) -> None:
     client = web_access.open_web(ctx.get("redis"), OlostepCallBudget(len(leads)))
     if client is None:
         logger.warning("register_processing.no_search_key")
+        intake_log.report(reason=intake_log.MISSING_KEY)
         return
     fetcher = SafeFetcher(API_POLICY)
     try:
@@ -79,10 +89,17 @@ async def process_register_leads(ctx: dict[str, Any]) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - unmarked leads are claimed again next run
         logger.error("register_processing.failed", extra={"extra_fields": exception_fields(exc)})
+        intake_log.report(reason=failure_code(exc))
         return
     finally:
         await client.aclose()
         await fetcher.aclose()
+    intake_log.report(
+        requests=len(leads),
+        failed=outcome.counts.get(LeadOutcome.RETRY_LATER, 0),
+        found=outcome.counts.get(LeadOutcome.DOMAIN_FOUND, 0)
+        + outcome.counts.get(LeadOutcome.RESEARCH_STARTED, 0),
+    )
     logger.info("register_processing.done", extra={"extra_fields": outcome.counts})
 
 

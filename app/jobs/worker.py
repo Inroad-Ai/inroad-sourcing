@@ -4,6 +4,7 @@ own logging setup; app.main's configure_logging() call never runs here."""
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Any
 
 from arq import cron, func
@@ -35,6 +36,7 @@ from app.jobs.discover_companies import discover_companies, recover_discovery_ru
 from app.jobs.github_org_intake import cron_job as github_org_intake_cron
 from app.jobs.hn_intake import cron_job as hn_intake_cron
 from app.jobs.hn_job_intake import cron_job as hn_job_intake_cron
+from app.jobs.intake_runs import start_recording
 from app.jobs.ireland_cro_intake import cron_job as ireland_cro_intake_cron
 from app.jobs.job_board_olostep import cron_job as workinluxembourg_jobs_cron
 from app.jobs.job_description_retention import cron_job as job_description_retention_cron
@@ -51,6 +53,8 @@ from app.jobs.research_company import JOB_TIMEOUT_SECONDS as RESEARCH_JOB_TIMEOU
 from app.jobs.research_company import SWEEP_INTERVAL_MINUTES as RESEARCH_SWEEP_MINUTES
 from app.jobs.research_company import recover_research_runs, research_company
 from app.jobs.sbir_intake import cron_job as sbir_intake_cron
+from app.jobs.scheduled import ScheduledJob, configure
+from app.jobs.scheduled import startup as start_scheduled_recording
 from app.jobs.sec_edgar_intake import cron_job as sec_edgar_intake_cron
 from app.jobs.singapore_acra_intake import cron_job as singapore_acra_intake_cron
 from app.jobs.uk_companies_house_intake import cron_job as uk_companies_house_intake_cron
@@ -98,6 +102,9 @@ async def _on_startup(ctx: dict[str, Any]) -> None:
     # Jobs that start other runs (the industry refresh's news reads) enqueue
     # through the shared pool, same as the API.
     await startup_redis_pool()
+    await start_recording(ctx, WorkerSettings.cron_jobs)
+    ctx.update(scheduled_service="inroad-sourcing", scheduled_queue=settings.arq_queue_name)
+    await start_scheduled_recording(ctx, WorkerSettings.schedule_catalog)
 
 
 async def _on_shutdown(ctx: dict[str, Any]) -> None:
@@ -105,6 +112,7 @@ async def _on_shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
+    schedule_catalog: list[ScheduledJob]
     functions = [
         func(
             research_company,
@@ -223,3 +231,68 @@ class WorkerSettings:
     on_shutdown = _on_shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
+    timezone = UTC
+    health_check_interval = 60
+
+
+SCHEDULE_DESCRIPTIONS = {
+    "recover_signal_runs": (
+        "Recover signal runs",
+        "Resume existing signal reads after a worker stops.",
+    ),
+    "recover_people_runs": (
+        "Recover company people reads",
+        "Resume existing company people reads after a worker stops.",
+    ),
+    "recover_research_runs": (
+        "Recover company research",
+        "Resume existing company research after a worker stops.",
+    ),
+    "recover_discovery_runs": (
+        "Recover company discovery",
+        "Resume existing company discovery after a worker stops.",
+    ),
+    "recover_customer_searches": (
+        "Recover customer searches",
+        "Resume existing customer searches after a worker stops.",
+    ),
+    "recover_product_reads": (
+        "Recover product reads",
+        "Resume existing product website reads after a worker stops.",
+    ),
+    "recover_people_searches": (
+        "Recover people searches",
+        "Resume existing people searches after a worker stops.",
+    ),
+    "clear_stale_job_descriptions": (
+        "Clear old job descriptions",
+        "Remove job description text after its retention period.",
+    ),
+    "start_industry_refreshes": (
+        "Refresh industries",
+        "Start the daily refresh of published industry data.",
+    ),
+    "recover_industry_refreshes": (
+        "Recover industry refreshes",
+        "Resume industry refreshes whose worker stopped.",
+    ),
+    "project_opportunities": (
+        "Update opportunity index",
+        "Project public source data into the opportunity search index.",
+    ),
+}
+SCHEDULE_FLAGS: dict[str, str | tuple[str, ...]] = {
+    "recover_people_runs": ("people_collection_enabled", "people_provider_first_party_enabled"),
+    "clear_stale_job_descriptions": "job_description_retention_enabled",
+    "start_industry_refreshes": "industry_explore_enabled",
+    "recover_industry_refreshes": "industry_explore_enabled",
+    "project_opportunities": "opportunity_index_enabled",
+}
+WorkerSettings.schedule_catalog = configure(
+    WorkerSettings.cron_jobs,
+    service="inroad-sourcing",
+    queue=settings.arq_queue_name,
+    settings=settings,
+    descriptions=SCHEDULE_DESCRIPTIONS,
+    flags=SCHEDULE_FLAGS,
+)

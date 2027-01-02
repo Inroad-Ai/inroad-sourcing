@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from app.core import intake_log
 from app.domain.budget import Budget, BudgetExceededError
 from app.domain.website_discovery import DiscoveryFailureReason
 from app.net.identity import CRAWLER_USER_AGENT
@@ -158,6 +159,35 @@ class SafeFetcher:
         take POST, e.g. Workday). A redirect is then REDIRECT_REJECTED:
         following it would either silently turn the request into a GET or
         replay the body to another URL, and neither is wanted."""
+        try:
+            response = await self._fetch(
+                url,
+                budget=budget,
+                accept_content_types=accept_content_types,
+                allowed_hosts=allowed_hosts,
+                allow_redirect=allow_redirect,
+                json_body=json_body,
+            )
+        except FetchError as exc:
+            intake_log.note_failure(exc.reason.value)
+            raise
+        except BudgetExceededError:
+            intake_log.note_failure("request_limit_reached")
+            raise
+        if not response.is_success:
+            intake_log.note_failure(f"http_{response.status_code}")
+        return response
+
+    async def _fetch(
+        self,
+        url: str,
+        *,
+        budget: Budget,
+        accept_content_types: tuple[str, ...] | None,
+        allowed_hosts: frozenset[str] | None,
+        allow_redirect: Callable[[str], bool] | None,
+        json_body: bytes | None,
+    ) -> FetchedResponse:
         current_url = url
         for redirect_count in range(self._policy.max_redirects + 1):
             try:

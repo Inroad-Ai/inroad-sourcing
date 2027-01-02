@@ -126,7 +126,7 @@ def fake_model() -> FakeStructuredLLMProvider:
                     )
                 ],
                 unclear=[numbers["Gridly"]],
-                summary="IntroLee knows 3 companies.",
+                summary="Introlee knows 3 companies.",
             )
         if schema is PrimerAnswer:
             return PrimerAnswer(
@@ -185,7 +185,7 @@ async def test_a_refresh_builds_a_checked_package(db_session, stored_industries,
     placed = sorted(d for p in package.problems for d in p.domains)
     assert placed == ["cool.io", "gridly.io", "volt.io"]
     assert [p.kind for p in package.problems] == ["other", "unknown"]
-    assert package.summary == "IntroLee knows 3 companies."
+    assert package.summary == "Introlee knows 3 companies."
     assert package.primer.status == "ready"
     assert state.publish is False and state.hold_reason == "too_few_companies"
     assert state.usage["sort_llm_calls"] == 0  # the fake keeps no budget
