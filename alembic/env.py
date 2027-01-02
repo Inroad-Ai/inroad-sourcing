@@ -26,7 +26,7 @@ target_metadata = Base.metadata
 
 
 def include_name(name: str | None, type_: str, parent_names: dict) -> bool:
-    """The database is shared with every other IntroLee service (one cluster,
+    """The database is shared with every other Introlee service (one cluster,
     one schema per service - see inroad-docs docs/decisions/0001-separate-services-own-schemas.md).
     Without this filter, `include_schemas=True` makes autogenerate reflect
     and diff every schema on the connection, including inroad-api's

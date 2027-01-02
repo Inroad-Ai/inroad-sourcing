@@ -1,5 +1,5 @@
 """SQL for the admin view. Counts, states and timestamps only: no page text,
-no contact details, nothing tied to a person using IntroLee."""
+no contact details, nothing tied to a person using Introlee."""
 
 from __future__ import annotations
 

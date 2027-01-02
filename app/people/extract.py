@@ -192,7 +192,7 @@ def _text(value: str) -> str:
 
 
 def read_directives(html: str) -> frozenset[str]:
-    """Meta robots directives for us (robots and IntroLeeSourcingBot)."""
+    """Meta robots directives for us (robots and IntroleeSourcingBot)."""
     soup = BeautifulSoup(html, "html.parser")
     found: set[str] = set()
     for tag in soup.find_all("meta", attrs={"name": True, "content": True}):

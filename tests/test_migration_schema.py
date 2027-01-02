@@ -1,6 +1,6 @@
 """Proves the migration lands in sourcing's own schema, not public - the
 one thing that must never regress on a database shared with every other
-IntroLee service (see alembic/env.py's include_name filter)."""
+Introlee service (see alembic/env.py's include_name filter)."""
 
 from __future__ import annotations
 

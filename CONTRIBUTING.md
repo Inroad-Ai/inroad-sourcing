@@ -1,7 +1,7 @@
 # Contributing to introlee-sourcing
 
 Thanks for helping out. Please read this once before opening a pull request.
-The shared rules for every IntroLee repo (branch flow, hooks, commit messages)
+The shared rules for every Introlee repo (branch flow, hooks, commit messages)
 live in [introlee-api's guide](https://github.com/Introlee/introlee-api/blob/staging/CONTRIBUTING.md).
 This file covers what is specific to this repo.
 
