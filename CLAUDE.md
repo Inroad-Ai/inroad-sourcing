@@ -1,6 +1,6 @@
 # introlee-sourcing
 
-IntroLee's sourcing service: everything that fetches the outside world. It
+Introlee's sourcing service: everything that fetches the outside world. It
 acquires and normalizes public company data (websites, ATS job boards, hiring
 signals, register leads, public people a company names on its own pages) and
 stores it with evidence. It is a FastAPI API plus an arq worker, called only by

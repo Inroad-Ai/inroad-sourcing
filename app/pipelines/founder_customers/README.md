@@ -272,4 +272,4 @@ reading code:
    named on the site, and up to 4 kinds of customer.
 5. `steps/product/rules.py` keeps a value only when its words are on a page
    we read; customer names must appear on the site. Kinds of customer and
-   buyer titles without such words are IntroLee's judgement and say so.
+   buyer titles without such words are Introlee's judgement and say so.

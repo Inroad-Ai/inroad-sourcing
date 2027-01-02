@@ -298,7 +298,7 @@ class Settings(BaseSettings):
     uk_companies_house_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")
     # SEC asks every caller to identify itself: set a contact you own.
-    sec_edgar_user_agent: str = "IntroLee/1.0 (abdulmoiz3140@gmail.com)"
+    sec_edgar_user_agent: str = "Introlee/1.0 (abdulmoiz3140@gmail.com)"
     # Company discovery's open-web search for onsite requests, read by the
     # configured model (LLM_PROVIDER, gemini only for now) under a per-run
     # call budget. Off: discovery searches ATS boards only.

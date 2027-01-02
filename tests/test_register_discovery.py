@@ -92,13 +92,13 @@ async def test_edgar_intake_sends_user_agent_dedupes_and_caps_requests():
         return _json(_edgar_body("Acme Software LLC"))  # same filing for every query
 
     store = _Store()
-    fetcher = _fetcher(handler, extra_headers={"User-Agent": "IntroLee/1.0 (test@example.com)"})
+    fetcher = _fetcher(handler, extra_headers={"User-Agent": "Introlee/1.0 (test@example.com)"})
     outcome = await sec_edgar_intake.run(
         fetcher=fetcher, policy=API_POLICY, store=store, today=date(2026, 11, 28), sleep=_no_sleep
     )
     await fetcher.aclose()
     assert len(seen) == len(sec_edgar.TECH_QUERIES) <= sec_edgar_intake.MAX_REQUESTS
-    assert all(r.headers["user-agent"] == "IntroLee/1.0 (test@example.com)" for r in seen)
+    assert all(r.headers["user-agent"] == "Introlee/1.0 (test@example.com)" for r in seen)
     assert outcome.found == 1 and len(store.batches[0]) == 1
     assert store.batches[0][0].source == RegisterSource.SEC_EDGAR
 

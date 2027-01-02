@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="IntroLee Sourcing",
+        title="Introlee Sourcing",
         description="Everything that fetches the outside world.",
         version="0.1.0",
         lifespan=lifespan,

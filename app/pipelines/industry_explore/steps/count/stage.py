@@ -96,7 +96,7 @@ class CountStage:
             known_year=known_year(state.companies),
             started_recent=started_recent(state.companies, this_year=this_year),
             sources_note=(
-                "Counts cover the companies IntroLee knows in this industry, not every "
+                "Counts cover the companies Introlee knows in this industry, not every "
                 "company in the world: company lists, investor portfolio pages and "
                 f"job boards, read on {now.date().isoformat()}."
             ),

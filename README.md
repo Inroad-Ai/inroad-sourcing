@@ -1,14 +1,14 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/introlee-logo-dark.png">
-    <img alt="IntroLee" src=".github/assets/introlee-logo-light.png" height="56">
+    <img alt="Introlee" src=".github/assets/introlee-logo-light.png" height="56">
   </picture>
 </p>
 
 <h3 align="center">introlee-sourcing</h3>
 
 <p align="center">
-  Public company data for IntroLee: discovery, crawling, people, signals and job boards.
+  Public company data for Introlee: discovery, crawling, people, signals and job boards.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@ Everything that fetches the outside world. This service collects public
 company data (websites, ATS job boards, news, the people a company lists on
 its own site) and never holds user data: no user ids, resumes or profiles.
 
-IntroLee lets a job seeker build a profile once; the platform then finds
+Introlee lets a job seeker build a profile once; the platform then finds
 companies that fit, researches each one, and drafts outreach. This repo
 answers "what is publicly known about this company" for the other services.
 
@@ -164,10 +164,10 @@ issuer's subjects. Without the entry these routes answer `401`.
 ## Crawling and data policy
 
 - **Identity.** `SafeFetcher` sends
-  `User-Agent: IntroLeeSourcingBot/1.0 (+https://github.com/Introlee/introlee-sourcing#crawling-and-data-policy)`,
+  `User-Agent: IntroleeSourcingBot/1.0 (+https://github.com/Introlee/introlee-sourcing#crawling-and-data-policy)`,
   which links to this section; robots rules are matched against
-  `IntroLeeSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
-  disallow `IntroLeeSourcingBot` (or `*`) in your `robots.txt`.
+  `IntroleeSourcingBot` (`app/net/identity.py`). To keep the bot off your site,
+  disallow `IntroleeSourcingBot` (or `*`) in your `robots.txt`.
 - **robots.txt status codes (RFC 9309).** A 2xx `robots.txt` is parsed with
   protego (user-agent groups, Allow/Disallow longest match, `*` and `$`). A
   4xx other than 429 means no restrictions. A 5xx, a 429 or a network
@@ -355,7 +355,7 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 - `Crawl-delay` is honoured by the research crawl only. People, signal and
   discovery requests are a handful per site and are not paced by it.
 - The user agent points to this README; there is no dedicated bot page on an
-  IntroLee domain yet.
+  Introlee domain yet.
 - Every ATS completeness capability in `app/ats/capabilities.py` is
   `False`, so jobs are added and refreshed but never closed.
 - No jobs read endpoint; openings are only exposed through the dossier.
@@ -368,7 +368,7 @@ tests/         pytest suite; tests/contract/ holds the shared dossier fixture
 
 ## Contributing
 
-The shared guide for all IntroLee repos is
+The shared guide for all Introlee repos is
 [introlee-api's CONTRIBUTING.md](https://github.com/Introlee/introlee-api/blob/staging/CONTRIBUTING.md).
 Issues labelled `good first issue` are a good place to start. Run the tests,
 Ruff and mypy before opening a PR; CI runs the same.
@@ -380,9 +380,9 @@ Do not open a public issue.
 
 ## License
 
-IntroLee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for IntroLee. Two years after each release, that release becomes available under Apache-2.0.
+Introlee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Introlee. Two years after each release, that release becomes available under Apache-2.0.
 
-The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
+The Introlee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 
@@ -396,7 +396,7 @@ The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](T
 </p>
 
 <p align="center">
-  <strong>IntroLee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  <strong>Introlee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
   DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
 </p>
 
