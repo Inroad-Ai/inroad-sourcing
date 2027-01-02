@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.db import register_discoveries as register_db
 from app.domain.job_board import DEFAULT_JOB_BOARD_POLICY, JobBoardPolicy
@@ -30,6 +31,13 @@ async def store_entries(entries: list[RegisterEntry]) -> int:
 
 
 def log_outcome(event: str, outcome: IntakeOutcome) -> None:
+    intake_log.report(
+        reason=intake_log.QUOTA_USED_UP if outcome.quota_exhausted and not outcome.failed else None,
+        requests=outcome.requests,
+        failed=outcome.failed,
+        found=outcome.found,
+        stored=outcome.stored,
+    )
     logger.info(
         event,
         extra={

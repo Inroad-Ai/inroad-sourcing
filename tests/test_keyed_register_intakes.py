@@ -241,5 +241,5 @@ async def test_job_needs_flag_and_key_and_builds_no_fetcher_otherwise(
 
 
 def test_new_crons_are_registered():
-    ids = {c.job_id for c in worker.WorkerSettings.cron_jobs}
-    assert {"uk-companies-house-intake", "github-org-intake"} <= ids
+    names = {c.name for c in worker.WorkerSettings.cron_jobs}
+    assert {"cron:uk_companies_house_intake_job", "cron:github_org_intake_job"} <= names

@@ -337,6 +337,12 @@ class ProviderStatus:
     answered_today: int
 
 
+async def provider_history(redis: Any) -> list[dict[str, Any]]:
+    """Calls each provider answered per UTC day, for the admin usage charts."""
+    found = await WebKeyState(redis).answered_by_day(list(PROVIDERS))
+    return [{"day": day, "name": name, "answered": n} for day, name, n in found]
+
+
 async def provider_status(redis: Any) -> list[ProviderStatus]:
     """What the pool can use right now, for the admin view. Counts and states
     only: never a key, never a key id."""

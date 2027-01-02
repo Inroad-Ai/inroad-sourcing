@@ -363,9 +363,8 @@ def test_every_source_has_one_cron_with_its_own_job_id_and_flag():
 
 
 def test_worker_registers_every_open_source_cron():
-    ids = {c.job_id for c in worker.WorkerSettings.cron_jobs}
     names = [c.name for c in worker.WorkerSettings.cron_jobs]
-    assert {s.job_id for s in open_source_intakes.SCHEDULES} <= ids
+    assert {f"cron:{s.spec.source}_intake" for s in open_source_intakes.SCHEDULES} <= set(names)
     assert len(names) == len(set(names))
 
 

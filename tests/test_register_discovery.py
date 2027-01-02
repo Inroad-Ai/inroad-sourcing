@@ -239,15 +239,15 @@ def test_looks_like_tech():
     assert not looks_like_tech("Aircraft Dataless Bakery")
 
 
-def test_every_cron_is_registered_with_a_fixed_job_id():
-    ids = {c.job_id for c in worker.WorkerSettings.cron_jobs}
+def test_every_cron_is_registered():
+    names = {c.name for c in worker.WorkerSettings.cron_jobs}
     assert {
-        "sec-edgar-intake",
-        "ireland-cro-intake",
-        "singapore-acra-intake",
-        "canada-corporations-intake",
-        "bluesky-intake",
-    } <= ids
+        "cron:sec_edgar_intake_job",
+        "cron:ireland_cro_intake_job",
+        "cron:singapore_acra_intake_job",
+        "cron:canada_corporations_intake_job",
+        "cron:bluesky_intake_job",
+    } <= names
 
 
 def _entry(ext: str, source: str = RegisterSource.SEC_EDGAR) -> RegisterEntry:

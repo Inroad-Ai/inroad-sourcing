@@ -20,6 +20,7 @@ from arq.cron import CronJob, cron
 from arq.typing import WorkerCoroutine
 from pydantic import SecretStr
 
+from app.core import intake_log
 from app.core.database import async_session_factory
 from app.core.settings import settings
 from app.db import api_quota as quota_db
@@ -27,6 +28,7 @@ from app.discovery import open_sources
 from app.discovery.open_sources import insee_sirene, job_feeds
 from app.domain.job_board import JobBoardPolicy
 from app.domain.open_sources import OpenSource
+from app.jobs.intake_runs import tracked
 from app.jobs.register_common import API_POLICY, log_outcome, store_entries
 from app.net.fetcher import SafeFetcher
 from app.services import open_source_intake
@@ -181,6 +183,51 @@ SCHEDULES: tuple[Schedule, ...] = (
 )
 
 
+REGISTERS = "Company registers"
+JOB_FEEDS = "Jobs"
+# How the admin panel names each source; RegisterSource has the keys.
+LABELS = {
+    "gleif_lei": "GLEIF company ids",
+    "norway_brreg": "Norway Brreg",
+    "finland_prh": "Finland PRH",
+    "us_usaspending": "USAspending awards",
+    "eu_ted": "EU TED tenders",
+    "france_sirene": "France Sirene",
+    "israel_companies": "Israel companies",
+    "ats_board_list": "Public job board list",
+    "innovate_uk": "Innovate UK grants",
+    "nih_reporter": "US NIH grants",
+    "wikidata_founders": "Wikidata founders",
+    "remotive_jobs": "Remotive",
+    "remoteok_jobs": "Remote OK",
+    "jobboard_deutschland": "Jobboard Deutschland",
+    "jobtech_se": "JobTech Sweden",
+    "weworkremotely": "We Work Remotely",
+    "workingnomads": "Working Nomads",
+    "myjobmag": "MyJobMag",
+    "nodesk": "NoDesk",
+    "landingjobs": "Landing.jobs",
+    "eic_accelerator": "EIC Accelerator",
+    "czech_ares": "Czech ARES",
+    "estonia_ariregister": "Estonia e-Business Register",
+    "eu_cordis": "EU CORDIS projects",
+}
+JOB_SOURCES = {
+    "ats_board_list",
+    "remotive_jobs",
+    "remoteok_jobs",
+    "jobboard_deutschland",
+    "jobtech_se",
+    "weworkremotely",
+    "himalayas",
+    "jobicy",
+    "workingnomads",
+    "myjobmag",
+    "nodesk",
+    "landingjobs",
+}
+
+
 def make_job(schedule: Schedule) -> WorkerCoroutine:
     async def job(ctx: dict[str, Any]) -> None:
         if not getattr(settings, schedule.flag):
@@ -193,6 +240,7 @@ def make_job(schedule: Schedule) -> WorkerCoroutine:
                     "open_source_intake.no_api_key",
                     extra={"extra_fields": {"source": schedule.spec.source}},
                 )
+                intake_log.report(reason=intake_log.MISSING_KEY)
                 return
         spec = schedule.spec
 
@@ -217,7 +265,13 @@ def make_job(schedule: Schedule) -> WorkerCoroutine:
 
     # arq names a cron after its coroutine; each source needs its own name.
     job.__name__ = job.__qualname__ = f"{schedule.spec.source}_intake_job"
-    return job
+    source = schedule.spec.source
+    return tracked(
+        source,
+        label=LABELS.get(source, source.replace("_", " ").capitalize()),
+        group=JOB_FEEDS if source in JOB_SOURCES else REGISTERS,
+        flag=schedule.flag,
+    )(job)
 
 
 def cron_jobs() -> list[CronJob]:

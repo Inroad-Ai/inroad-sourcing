@@ -429,13 +429,17 @@ def test_the_worker_registers_the_job_without_arq_retries():
     assert people[0].max_tries == 1
     assert people[0].timeout_s == job.JOB_TIMEOUT_SECONDS
     assert job.JOB_TIMEOUT_SECONDS > job.RUN_TIMEOUT_SECONDS + job.CANCELLATION_ALLOWANCE_SECONDS
-    sweeps = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.recover_people_runs]
+    sweeps = [
+        c
+        for c in WorkerSettings.cron_jobs
+        if getattr(c.coroutine, "scheduled_original", c.coroutine) is job.recover_people_runs
+    ]
     assert len(sweeps) == 1 and sweeps[0].run_at_startup is False
 
 
 def test_no_cron_creates_or_dispatches_a_new_run():
     for cron in WorkerSettings.cron_jobs:
-        source = inspect.getsource(cron.coroutine)
+        source = inspect.getsource(getattr(cron.coroutine, "scheduled_original", cron.coroutine))
         assert "dispatch_people_run" not in source and "create_or_get_existing" not in source
 
 

@@ -44,6 +44,7 @@ from app.core.settings import settings
 from app.db import people_run as run_db
 from app.domain.people_outcomes import PeopleRunErrorCode
 from app.domain.people_suppression import Keyring, SuppressionUnavailableError
+from app.jobs.scheduled import report_job
 from app.services.company_people import (
     CANCELLATION_ALLOWANCE_SECONDS,
     CLAIM_TTL,
@@ -130,6 +131,7 @@ async def recover_people_runs(ctx: dict[str, Any]) -> None:
     try:
         keyring = load_keyring(settings)
     except SuppressionUnavailableError as exc:
+        report_job(ctx, error_code="suppression_unavailable")
         logger.error(
             "people.recovery.keyring_unavailable", extra=_fields(keyring_error=exc.code.value)
         )
